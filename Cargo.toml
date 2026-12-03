@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.34.3"
+log = "0.4"
 pollster = "0.4"
 wgpu = "30.0.2"
 winit = "0.30.13"
