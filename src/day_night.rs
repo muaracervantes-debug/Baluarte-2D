@@ -67,8 +67,8 @@ impl DayNightCycle {
             return;
         }
 
-        self.elapsed_seconds = (self.elapsed_seconds + delta_seconds as f64)
-            .rem_euclid(self.cycle_duration_seconds);
+        self.elapsed_seconds =
+            (self.elapsed_seconds + delta_seconds as f64).rem_euclid(self.cycle_duration_seconds);
     }
 
     /// Current in-game time as minutes since midnight, in the range 0..1440.
