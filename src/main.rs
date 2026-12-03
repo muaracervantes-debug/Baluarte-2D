@@ -99,7 +99,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => {
                 log::info!("Window close requested.");
                 event_loop.exit();
-            },
+            }
             WindowEvent::Resized(size) => {
                 log::debug!("Window resized to {}x{}.", size.width, size.height);
                 if let Some(renderer) = self.renderer.as_mut() {
