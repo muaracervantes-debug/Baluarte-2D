@@ -22,6 +22,18 @@ Para baixar:
 
 O executável é gerado automaticamente pelo CI para Windows x64; não é necessário instalar Rust para executá-lo. Uma GPU e drivers compatíveis continuam sendo necessários.
 
+### Arquivo de log para diagnosticar problemas
+
+Ao iniciar, o jogo cria ou atualiza `baluarte.log` **na mesma pasta do `baluarte-2d.exe`**.
+
+O arquivo registra:
+- Inicialização do jogo, janela, adaptador gráfico e dispositivo GPU.
+- Falhas ao criar a janela, inicializar o wgpu ou iniciar o loop principal.
+- Erros de validação e erros não tratados do wgpu.
+- Panics, incluindo backtrace quando disponível.
+
+O log é gravado e descarregado em disco a cada mensagem. Cada nova execução acrescenta informações ao arquivo, preservando o histórico. Caso o jogo feche sozinho, envie `baluarte.log` junto com a descrição do que aconteceu.
+
 ```bash
 cargo run
 cargo test
@@ -65,6 +77,7 @@ src/
   lib.rs              # coordenadas, tipos de célula, Chunk e Terrain
   game.rs             # jogador, entrada WASD e câmera
   day_night.rs        # relógio do jogo e progressão da iluminação
+  logging.rs          # log persistente e captura de panics
   renderer.rs         # renderização 2D com wgpu e grade de depuração
   main.rs             # janela, loop de jogo e eventos
   shaders/
