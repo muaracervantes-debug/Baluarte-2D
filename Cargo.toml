@@ -1,0 +1,25 @@
+[package]
+name = "baluarte-2d"
+version = "0.1.0"
+edition = "2021"
+description = "Baluarte 2D MVP - terrain chunk foundation"
+license = "MIT"
+
+[lib]
+name = "baluarte_2d"
+path = "src/lib.rs"
+
+[[bin]]
+name = "baluarte-2d"
+path = "src/main.rs"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
