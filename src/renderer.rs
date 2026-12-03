@@ -12,15 +12,17 @@ use crate::game::{Camera, Player};
 const WORLD_TILE_SIZE: f32 = 32.0;
 const INITIAL_VERTEX_CAPACITY: usize = 4096;
 
-const BACKGROUND: wgpu::Color = wgpu::Color {
-    r: 0.055,
-    g: 0.067,
-    b: 0.075,
-    a: 1.0,
-};
+const NIGHT_BACKGROUND: [f32; 4] = [0.010, 0.016, 0.038, 1.0];
+const TWILIGHT_BACKGROUND: [f32; 4] = [0.27, 0.13, 0.12, 1.0];
+const DAY_BACKGROUND: [f32; 4] = [0.24, 0.34, 0.37, 1.0];
 
-const CELL_GRID_COLOR: [f32; 4] = [0.13, 0.16, 0.18, 1.0];
-const CHUNK_GRID_COLOR: [f32; 4] = [0.24, 0.29, 0.32, 1.0];
+const NIGHT_CELL_GRID_COLOR: [f32; 4] = [0.055, 0.080, 0.145, 1.0];
+const TWILIGHT_CELL_GRID_COLOR: [f32; 4] = [0.48, 0.23, 0.16, 1.0];
+const DAY_CELL_GRID_COLOR: [f32; 4] = [0.18, 0.29, 0.25, 1.0];
+
+const NIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.12, 0.19, 0.31, 1.0];
+const TWILIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.72, 0.34, 0.18, 1.0];
+const DAY_CHUNK_GRID_COLOR: [f32; 4] = [0.34, 0.48, 0.36, 1.0];
 const PLAYER_BORDER_COLOR: [f32; 4] = [0.035, 0.045, 0.05, 1.0];
 const PLAYER_COLOR: [f32; 4] = [0.92, 0.12, 0.20, 1.0];
 
@@ -167,7 +169,7 @@ impl Renderer {
         self.surface.configure(&self.device, &self.config);
     }
 
-    pub fn render(&mut self, camera: &Camera, player: &Player) {
+    pub fn render(&mut self, camera: &Camera, player: &Player, daylight_factor: f32) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -189,7 +191,8 @@ impl Renderer {
         };
 
         let viewport = Vec2::new(self.config.width as f32, self.config.height as f32);
-        let vertices = build_world_vertices(camera, player, viewport);
+        let lighting = WorldLighting::from_daylight(daylight_factor);
+        let vertices = build_world_vertices(camera, player, viewport, lighting);
         self.ensure_vertex_capacity(vertices.len());
 
         if !vertices.is_empty() {
@@ -217,7 +220,12 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(BACKGROUND),
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: lighting.background[0] as f64,
+                            g: lighting.background[1] as f64,
+                            b: lighting.background[2] as f64,
+                            a: lighting.background[3] as f64,
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -259,7 +267,59 @@ fn create_vertex_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer 
 /// Builds a lightweight reference grid from the camera's visible world bounds,
 /// then adds the player square. This grid visualizes cell/chunk spacing only;
 /// it does not generate or populate terrain data.
-fn build_world_vertices(camera: &Camera, player: &Player, viewport: Vec2) -> Vec<Vertex> {
+#[derive(Debug, Clone, Copy)]
+struct WorldLighting {
+    background: [f32; 4],
+    cell_grid: [f32; 4],
+    chunk_grid: [f32; 4],
+}
+
+impl WorldLighting {
+    fn from_daylight(daylight_factor: f32) -> Self {
+        Self {
+            background: day_night_color(
+                NIGHT_BACKGROUND,
+                TWILIGHT_BACKGROUND,
+                DAY_BACKGROUND,
+                daylight_factor,
+            ),
+            cell_grid: day_night_color(
+                NIGHT_CELL_GRID_COLOR,
+                TWILIGHT_CELL_GRID_COLOR,
+                DAY_CELL_GRID_COLOR,
+                daylight_factor,
+            ),
+            chunk_grid: day_night_color(
+                NIGHT_CHUNK_GRID_COLOR,
+                TWILIGHT_CHUNK_GRID_COLOR,
+                DAY_CHUNK_GRID_COLOR,
+                daylight_factor,
+            ),
+        }
+    }
+}
+
+fn day_night_color(
+    night: [f32; 4],
+    twilight: [f32; 4],
+    day: [f32; 4],
+    daylight_factor: f32,
+) -> [f32; 4] {
+    let daylight = daylight_factor.clamp(0.0, 1.0);
+    let twilight_strength = 4.0 * daylight * (1.0 - daylight) * 0.42;
+
+    std::array::from_fn(|index| {
+        let base = night[index] + (day[index] - night[index]) * daylight;
+        base + (twilight[index] - base) * twilight_strength
+    })
+}
+
+fn build_world_vertices(
+    camera: &Camera,
+    player: &Player,
+    viewport: Vec2,
+    lighting: WorldLighting,
+) -> Vec<Vertex> {
     let half_view = camera.half_view_size(viewport);
     let min_world = camera.position() - half_view;
     let max_world = camera.position() + half_view;
@@ -284,9 +344,9 @@ fn build_world_vertices(camera: &Camera, player: &Player, viewport: Vec2) -> Vec
             Vec2::new(x, camera.position().y),
             Vec2::new(thickness_world, half_view.y * 2.0 + thickness_world),
             if is_chunk_edge {
-                CHUNK_GRID_COLOR
+                lighting.chunk_grid
             } else {
-                CELL_GRID_COLOR
+                lighting.cell_grid
             },
         );
     }
