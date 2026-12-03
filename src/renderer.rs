@@ -5,7 +5,6 @@ use std::{borrow::Cow, mem::size_of, sync::Arc};
 use baluarte_2d::CHUNK_SIZE;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
-use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::game::{Camera, Player};
