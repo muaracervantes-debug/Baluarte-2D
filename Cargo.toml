@@ -2,7 +2,7 @@
 name = "baluarte-2d"
 version = "0.1.0"
 edition = "2021"
-description = "Baluarte 2D MVP - terrain chunk foundation"
+description = "Baluarte 2D MVP - terrain chunks and basic player movement"
 license = "MIT"
 
 [lib]
@@ -12,6 +12,13 @@ path = "src/lib.rs"
 [[bin]]
 name = "baluarte-2d"
 path = "src/main.rs"
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = "0.34.3"
+pollster = "0.4"
+wgpu = "30.0.2"
+winit = "0.30.13"
 
 [profile.dev]
 opt-level = 1
