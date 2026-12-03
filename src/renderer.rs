@@ -58,9 +58,10 @@ impl Renderer {
     pub async fn new(window: Arc<Window>) -> Result<Self, String> {
         let window_size = window.inner_size();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance
-            .create_surface(window.clone())
-            .map_err(|error| format!("Could not create the window surface: {error}"))?;
+        let surface = instance.create_surface(window.clone()).map_err(|error| {
+            log::error!("Could not create the graphics surface: {error}");
+            format!("Could not create the window surface: {error}")
+        })?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -70,7 +71,20 @@ impl Renderer {
                 apply_limit_buckets: false,
             })
             .await
-            .map_err(|error| format!("Could not find a suitable graphics adapter: {error}"))?;
+            .map_err(|error| {
+                log::error!("No compatible graphics adapter was found: {error}");
+                format!("Could not find a suitable graphics adapter: {error}")
+            })?;
+
+        let adapter_info = adapter.get_info();
+        log::info!(
+            "Graphics adapter selected: '{}' (vendor: {}, device: {}, type: {:?}, backend: {:?}).",
+            adapter_info.name,
+            adapter_info.vendor,
+            adapter_info.device,
+            adapter_info.device_type,
+            adapter_info.backend
+        );
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -83,7 +97,17 @@ impl Renderer {
                 trace: wgpu::Trace::Off,
             })
             .await
-            .map_err(|error| format!("Could not create the graphics device: {error}"))?;
+            .map_err(|error| {
+                log::error!("Could not create the graphics device: {error}");
+                format!("Could not create the graphics device: {error}")
+            })?;
+
+        // Keep GPU validation/internal errors in the same file as startup errors and panics.
+        device.on_uncaptured_error(Arc::new(|error| {
+            log::error!("Uncaptured wgpu error: {error:?}");
+        }));
+
+        log::info!("GPU device and command queue created.");
 
         let config = surface
             .get_default_config(
@@ -92,8 +116,16 @@ impl Renderer {
                 window_size.height.max(1),
             )
             .ok_or_else(|| {
+                log::error!("The graphics adapter does not support the requested window surface.");
                 "The graphics adapter does not support this window surface.".to_owned()
             })?;
+        log::info!(
+            "Surface configured: {}x{}, format: {:?}, present mode: {:?}.",
+            config.width,
+            config.height,
+            config.format,
+            config.present_mode
+        );
         surface.configure(&device, &config);
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -185,7 +217,7 @@ impl Renderer {
                 return;
             }
             wgpu::CurrentSurfaceTexture::Validation => {
-                eprintln!("wgpu reported a surface validation error.");
+                log::error!("wgpu reported a surface validation error while acquiring the next frame.");
                 return;
             }
         };
