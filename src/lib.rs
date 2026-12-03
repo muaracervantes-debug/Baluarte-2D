@@ -206,19 +206,26 @@ impl Terrain {
         // A future chunk mesh may inspect neighboring cells at chunk borders.
         // Mark the corresponding loaded neighbor dirty when such a border cell
         // changes, so its mesh can be rebuilt without scanning the whole world.
-        let neighbor = if local.x == 0 {
-            Some(ChunkCoord::new(coord.x - 1, coord.y))
-        } else if local.x == CHUNK_SIZE - 1 {
-            Some(ChunkCoord::new(coord.x + 1, coord.y))
-        } else if local.y == 0 {
-            Some(ChunkCoord::new(coord.x, coord.y - 1))
-        } else if local.y == CHUNK_SIZE - 1 {
-            Some(ChunkCoord::new(coord.x, coord.y + 1))
-        } else {
-            None
-        };
+        let mut neighbors = [None; 2];
+        let mut count = 0;
 
-        if let Some(neighbor_coord) = neighbor {
+        if local.x == 0 {
+            neighbors[count] = Some(ChunkCoord::new(coord.x - 1, coord.y));
+            count += 1;
+        } else if local.x == CHUNK_SIZE - 1 {
+            neighbors[count] = Some(ChunkCoord::new(coord.x + 1, coord.y));
+            count += 1;
+        }
+
+        if local.y == 0 {
+            neighbors[count] = Some(ChunkCoord::new(coord.x, coord.y - 1));
+            count += 1;
+        } else if local.y == CHUNK_SIZE - 1 {
+            neighbors[count] = Some(ChunkCoord::new(coord.x, coord.y + 1));
+            count += 1;
+        }
+
+        for neighbor_coord in neighbors.into_iter().take(count).flatten() {
             if let Some(chunk) = self.chunks.get_mut(&neighbor_coord) {
                 chunk.dirty = true;
             }
