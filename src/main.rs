@@ -1,10 +1,144 @@
-use baluarte_2d::Terrain;
+mod game;
+mod renderer;
+
+use std::{sync::Arc, time::Instant};
+
+use game::{Camera, Player, PlayerInput};
+use renderer::Renderer;
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalSize,
+    event::{ElementState, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{Window, WindowId},
+};
+
+const WINDOW_WIDTH: u32 = 1280;
+const WINDOW_HEIGHT: u32 = 720;
+
+struct App {
+    window: Option<Arc<Window>>,
+    renderer: Option<Renderer>,
+    player: Player,
+    camera: Camera,
+    input: PlayerInput,
+    last_frame: Instant,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self {
+            window: None,
+            renderer: None,
+            player: Player::default(),
+            camera: Camera::default(),
+            input: PlayerInput::default(),
+            last_frame: Instant::now(),
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+
+        let window = Arc::new(
+            event_loop
+                .create_window(
+                    Window::default_attributes()
+                        .with_title("Baluarte 2D | WASD mover | Scroll zoom")
+                        .with_inner_size(PhysicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT)),
+                )
+                .expect("Could not create the application window."),
+        );
+
+        match pollster::block_on(Renderer::new(Arc::clone(&window))) {
+            Ok(renderer) => {
+                self.window = Some(window);
+                self.renderer = Some(renderer);
+                self.last_frame = Instant::now();
+            }
+            Err(error) => {
+                eprintln!("Could not initialize the renderer: {error}");
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+
+        if window.id() != window_id {
+            return;
+        }
+
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.resize(size);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(key) = event.physical_key {
+                    let pressed = event.state == ElementState::Pressed;
+
+                    if key == KeyCode::Escape && pressed {
+                        event_loop.exit();
+                        return;
+                    }
+
+                    self.input.set_key(key, pressed);
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let amount = match delta {
+                    MouseScrollDelta::LineDelta(_, vertical) => vertical,
+                    MouseScrollDelta::PixelDelta(position) => position.y as f32 / 100.0,
+                };
+                self.camera.zoom_by(amount);
+            }
+            WindowEvent::Focused(false) => self.input.reset(),
+            WindowEvent::Occluded(false) => window.request_redraw(),
+            WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                // Avoid a large movement jump after a window drag, pause or debugger stop.
+                let delta_seconds = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
+                self.last_frame = now;
+
+                self.player.update(self.input.direction(), delta_seconds);
+                self.camera.follow(self.player.position());
+
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.render(&self.camera, &self.player);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(window) = self.window.as_ref() {
+            window.request_redraw();
+        }
+    }
+}
 
 fn main() {
-    let terrain = Terrain::new();
+    let event_loop = EventLoop::new().expect("Could not create the event loop.");
+    event_loop.set_control_flow(ControlFlow::Poll);
 
-    println!("Baluarte 2D - terrain chunk foundation");
-    println!("Chunk size: 32x32 cells");
-    println!("Allocated chunks: {}", terrain.chunk_count());
-    println!("Terrain generation and rendering are not part of this milestone yet.");
+    if let Err(error) = event_loop.run_app(&mut App::default()) {
+        eprintln!("Application event loop failed: {error}");
+    }
 }
