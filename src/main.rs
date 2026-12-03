@@ -1,8 +1,10 @@
+mod day_night;
 mod game;
 mod renderer;
 
 use std::{sync::Arc, time::Instant};
 
+use day_night::DayNightCycle;
 use game::{Camera, Player, PlayerInput};
 use renderer::Renderer;
 use winit::{
@@ -23,6 +25,8 @@ struct App {
     player: Player,
     camera: Camera,
     input: PlayerInput,
+    day_night: DayNightCycle,
+    last_title_minute: Option<u32>,
     last_frame: Instant,
 }
 
@@ -34,6 +38,8 @@ impl Default for App {
             player: Player::default(),
             camera: Camera::default(),
             input: PlayerInput::default(),
+            day_night: DayNightCycle::default(),
+            last_title_minute: None,
             last_frame: Instant::now(),
         }
     }
@@ -49,7 +55,7 @@ impl ApplicationHandler for App {
             event_loop
                 .create_window(
                     Window::default_attributes()
-                        .with_title("Baluarte 2D | WASD mover | Scroll zoom")
+                        .with_title("Baluarte 2D | 08:00 | DIA | WASD mover | Scroll zoom")
                         .with_inner_size(PhysicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT)),
                 )
                 .expect("Could not create the application window."),
@@ -113,14 +119,32 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
                 // Avoid a large movement jump after a window drag, pause or debugger stop.
-                let delta_seconds = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
+                let elapsed_seconds = now.duration_since(self.last_frame).as_secs_f32();
                 self.last_frame = now;
 
-                self.player.update(self.input.direction(), delta_seconds);
+                // Keep movement stable after a long frame, but let the world clock
+                // account for the full elapsed time so the cycle is frame-rate independent.
+                self.player
+                    .update(self.input.direction(), elapsed_seconds.min(0.05));
+                self.day_night.update(elapsed_seconds);
                 self.camera.follow(self.player.position());
 
+                let current_minute = self.day_night.time_of_day_minutes();
+                if self.last_title_minute != Some(current_minute) {
+                    window.set_title(&format!(
+                        "Baluarte 2D | {} | {} | WASD mover | Scroll zoom",
+                        self.day_night.time_string(),
+                        self.day_night.period().label()
+                    ));
+                    self.last_title_minute = Some(current_minute);
+                }
+
                 if let Some(renderer) = self.renderer.as_mut() {
-                    renderer.render(&self.camera, &self.player);
+                    renderer.render(
+                        &self.camera,
+                        &self.player,
+                        self.day_night.daylight_factor(),
+                    );
                 }
             }
             _ => {}
