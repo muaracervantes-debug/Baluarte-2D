@@ -307,6 +307,20 @@ mod tests {
     }
 
     #[test]
+    fn changing_corner_cell_marks_both_loaded_neighbors_dirty() {
+        let mut terrain = Terrain::new();
+        terrain.ensure_chunk(ChunkCoord::new(0, 0)).mark_clean();
+        terrain.ensure_chunk(ChunkCoord::new(1, 0)).mark_clean();
+        terrain.ensure_chunk(ChunkCoord::new(0, 1)).mark_clean();
+
+        terrain.set_tile(TileCoord::new(31, 31), Tile::Stone);
+
+        assert!(terrain.get_chunk(ChunkCoord::new(0, 0)).unwrap().is_dirty());
+        assert!(terrain.get_chunk(ChunkCoord::new(1, 0)).unwrap().is_dirty());
+        assert!(terrain.get_chunk(ChunkCoord::new(0, 1)).unwrap().is_dirty());
+    }
+
+    #[test]
     fn chunks_can_be_unloaded() {
         let mut terrain = Terrain::new();
         terrain.ensure_chunk(ChunkCoord::new(-2, 3));
