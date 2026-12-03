@@ -28,3 +28,18 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run tests
         run: cargo test --all-targets
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Windows executable
+        run: cargo build --release --bin baluarte-2d
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Baluarte-2D-Windows-x64
+          path: target/release/baluarte-2d.exe
+          if-no-files-found: error
+          retention-days: 30
