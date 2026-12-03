@@ -140,11 +140,7 @@ impl ApplicationHandler for App {
                 }
 
                 if let Some(renderer) = self.renderer.as_mut() {
-                    renderer.render(
-                        &self.camera,
-                        &self.player,
-                        self.day_night.daylight_factor(),
-                    );
+                    renderer.render(&self.camera, &self.player, self.day_night.daylight_factor());
                 }
             }
             _ => {}
