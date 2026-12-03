@@ -10,6 +10,18 @@ O projeto já possui o armazenamento esparso de chunks 32 × 32 e agora abre uma
 
 Requer Rust stable e uma GPU/driver compatível com wgpu.
 
+### Baixar o executável para Windows
+
+A cada atualização enviada para esta branch ou para o Pull Request, o GitHub Actions compila a versão Windows x64 em modo `release` e publica o arquivo `baluarte-2d.exe` como artefato baixável por 30 dias.
+
+Para baixar:
+1. Abra a aba **Actions** do repositório.
+2. Entre na execução mais recente de **Rust checks**.
+3. Na seção **Artifacts**, baixe **Baluarte-2D-Windows-x64**.
+4. Extraia o ZIP e execute `baluarte-2d.exe`.
+
+O executável é gerado automaticamente pelo CI para Windows x64; não é necessário instalar Rust para executá-lo. Uma GPU e drivers compatíveis continuam sendo necessários.
+
 ```bash
 cargo run
 cargo test
