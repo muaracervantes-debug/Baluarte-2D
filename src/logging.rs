@@ -28,7 +28,10 @@ impl Log for FileLogger {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
 
-        let mut file = self.file.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut file = self
+            .file
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         // Flush every entry immediately: the application may abort after a panic,
         // and the last diagnostic must not remain only in a userspace buffer.
@@ -85,7 +88,10 @@ pub fn init() -> Result<PathBuf, String> {
 
     std::panic::set_hook(Box::new(|panic_info| {
         log::error!("APPLICATION PANIC: {panic_info}");
-        log::error!("PANIC BACKTRACE:\n{}", std::backtrace::Backtrace::force_capture());
+        log::error!(
+            "PANIC BACKTRACE:\n{}",
+            std::backtrace::Backtrace::force_capture()
+        );
     }));
 
     log::info!("============================================================");
@@ -93,7 +99,11 @@ pub fn init() -> Result<PathBuf, String> {
     log::info!("Version: {}", env!("CARGO_PKG_VERSION"));
     log::info!("Executable: {}", executable_path.display());
     log::info!("Working directory: {:?}", std::env::current_dir());
-    log::info!("Platform: {} / {}", std::env::consts::OS, std::env::consts::ARCH);
+    log::info!(
+        "Platform: {} / {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
     log::info!("Log file: {}", log_path.display());
 
     Ok(log_path)
