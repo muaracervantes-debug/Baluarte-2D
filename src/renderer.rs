@@ -83,8 +83,14 @@ impl Renderer {
             .map_err(|error| format!("Could not create the graphics device: {error}"))?;
 
         let config = surface
-            .get_default_config(&adapter, window_size.width.max(1), window_size.height.max(1))
-            .ok_or_else(|| "The graphics adapter does not support this window surface.".to_owned())?;
+            .get_default_config(
+                &adapter,
+                window_size.width.max(1),
+                window_size.height.max(1),
+            )
+            .ok_or_else(|| {
+                "The graphics adapter does not support this window surface.".to_owned()
+            })?;
         surface.configure(&device, &config);
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -98,8 +104,7 @@ impl Renderer {
             immediate_size: 0,
         });
 
-        let vertex_attributes =
-            wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4];
+        let vertex_attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4];
         let vertex_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
