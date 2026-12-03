@@ -57,7 +57,17 @@ pub struct Renderer {
 impl Renderer {
     pub async fn new(window: Arc<Window>) -> Result<Self, String> {
         let window_size = window.inner_size();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        // Intel UHD on the affected machine exposes both Vulkan and Direct3D 12,
+        // but the application log stops inside Vulkan device creation. Prefer DX12
+        // on Windows to avoid entering the failing Vulkan driver path.
+        let mut instance_descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_descriptor.backends = if cfg!(target_os = "windows") {
+            wgpu::Backends::DX12
+        } else {
+            wgpu::Backends::all()
+        };
+        log::info!("Enabled graphics backends: {:?}", instance_descriptor.backends);
+        let instance = wgpu::Instance::new(instance_descriptor);
         let surface = instance.create_surface(window.clone()).map_err(|error| {
             log::error!("Could not create the graphics surface: {error}");
             format!("Could not create the window surface: {error}")
