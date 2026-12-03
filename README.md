@@ -2,44 +2,67 @@
 
 MVP independente do projeto principal Baluarte 3D. Todo o código do projeto é escrito em Rust.
 
-## Marco atual: armazenamento de chunks do terreno
+## Marco atual: chunks, câmera e movimentação
 
-Esta primeira etapa implementa somente a estrutura de armazenamento do terreno. Não existe geração procedural, câmera, renderização ou entidades ainda.
+O projeto já possui o armazenamento esparso de chunks 32 × 32 e agora abre uma janela 2D com um marcador temporário de jogador.
 
-### Decisões
+### Executar
 
-- Chunks de tamanho fixo: **32 × 32 células**.
-- Armazenamento esparso: somente chunks solicitados são alocados.
-- Chunks armazenados em `HashMap<ChunkCoord, Chunk>`.
-- Células contíguas em memória, em ordem de linha (`x + y * 32`).
-- Coordenadas negativas tratadas com `div_euclid` e `rem_euclid`.
-- Espaço ainda não alocado é lido como `Tile::Empty`, sem criar chunks.
-- Alterações incrementam a revisão do chunk e marcam sua geometria futura como suja.
-- Alterações nas bordas também marcam os chunks vizinhos carregados como sujos.
+Requer Rust stable e uma GPU/driver compatível com wgpu.
+
+```bash
+cargo run
+cargo test
+cargo fmt --all -- --check
+```
+
+### Controles
+
+- **WASD:** movimentar o jogador.
+- **Scroll do mouse:** aproximar e afastar a câmera.
+- **Esc:** fechar a janela.
+
+A câmera acompanha a posição do jogador. A movimentação usa delta time e normaliza a direção diagonal para que andar na diagonal não seja mais rápido.
+
+### Visualização atual
+
+- O quadrado vermelho representa o jogador.
+- A grade fina representa o espaçamento de células (32 unidades de mundo por célula).
+- As linhas mais fortes delimitam chunks (32 × 32 células).
+- A grade é apenas uma referência visual para validar escala, câmera e deslocamento. Ela não cria nem preenche células do terreno.
+
+Ainda não há geração procedural, blocos de terreno renderizados, colisão, animação ou interação com o mundo.
 
 ### Estrutura
 
 ```text
 src/
-  lib.rs   # coordenadas, tipos de célula, Chunk e Terrain
-  main.rs  # executável mínimo para verificar a inicialização
+  lib.rs              # coordenadas, tipos de célula, Chunk e Terrain
+  game.rs             # jogador, entrada WASD e câmera
+  renderer.rs         # renderização 2D com wgpu e grade de depuração
+  main.rs             # janela, loop de jogo e eventos
+  shaders/
+    world.wgsl        # shader simples para vértices com cor
 ```
 
-### Executar
+### Tecnologias
 
-Requer Rust stable.
+- Rust stable
+- winit 0.30.13 — janela e eventos de entrada
+- wgpu 30.0.2 — renderização
+- glam 0.34.3 — vetores e transformação da câmera
+- bytemuck — envio seguro dos vértices ao GPU
+- pollster — inicialização síncrona do adaptador gráfico
 
-```bash
-cargo run
-cargo test
-cargo fmt --check
-```
+O renderizador reutiliza um buffer de vértices dinâmico e só o aumenta quando a quantidade de vértices necessária excede a capacidade atual.
 
-### Próximas etapas possíveis
+## Sistema de chunks
 
-1. Renderização 2D dos chunks.
-2. Câmera e seleção dos chunks visíveis.
-3. Alteração de células por entrada do jogador.
-4. Streaming e persistência em disco.
-
-Essas etapas ainda não fazem parte da implementação atual.
+- Chunks fixos de **32 × 32 células**.
+- Armazenamento esparso em `HashMap<ChunkCoord, Chunk>`.
+- Alocação sob demanda.
+- Células contíguas em memória, em ordem de linha (`x + y * 32`).
+- Coordenadas negativas tratadas com `div_euclid` e `rem_euclid`.
+- Consultar espaço não alocado não cria chunks.
+- Alterações incrementam a revisão do chunk e marcam sua geometria futura como suja.
+- Alterações nas bordas também marcam os chunks vizinhos carregados como sujos.
