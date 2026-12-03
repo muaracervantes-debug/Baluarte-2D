@@ -35,10 +35,8 @@ impl PlayerInput {
 
     /// Returns a normalized direction so diagonal movement is not faster.
     pub fn direction(self) -> Vec2 {
-        let x = (if self.right { 1.0 } else { 0.0 })
-            - (if self.left { 1.0 } else { 0.0 });
-        let y = (if self.up { 1.0 } else { 0.0 })
-            - (if self.down { 1.0 } else { 0.0 });
+        let x = (if self.right { 1.0 } else { 0.0 }) - (if self.left { 1.0 } else { 0.0 });
+        let y = (if self.up { 1.0 } else { 0.0 }) - (if self.down { 1.0 } else { 0.0 });
         Vec2::new(x, y).normalize_or_zero()
     }
 }
@@ -170,7 +168,10 @@ mod tests {
         camera.follow(target);
 
         assert_eq!(camera.position(), target);
-        assert_eq!(camera.world_to_ndc(target, Vec2::new(1280.0, 720.0)), Vec2::ZERO);
+        assert_eq!(
+            camera.world_to_ndc(target, Vec2::new(1280.0, 720.0)),
+            Vec2::ZERO
+        );
     }
 
     #[test]
