@@ -35,8 +35,10 @@ impl PlayerInput {
 
     /// Returns a normalized direction so diagonal movement is not faster.
     pub fn direction(self) -> Vec2 {
-        let x = f32::from(self.right) - f32::from(self.left);
-        let y = f32::from(self.up) - f32::from(self.down);
+        let x = (if self.right { 1.0 } else { 0.0 })
+            - (if self.left { 1.0 } else { 0.0 });
+        let y = (if self.up { 1.0 } else { 0.0 })
+            - (if self.down { 1.0 } else { 0.0 });
         Vec2::new(x, y).normalize_or_zero()
     }
 }
