@@ -217,7 +217,9 @@ impl Renderer {
                 return;
             }
             wgpu::CurrentSurfaceTexture::Validation => {
-                log::error!("wgpu reported a surface validation error while acquiring the next frame.");
+                log::error!(
+                    "wgpu reported a surface validation error while acquiring the next frame."
+                );
                 return;
             }
         };
