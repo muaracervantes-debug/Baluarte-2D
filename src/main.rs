@@ -1,5 +1,6 @@
 mod day_night;
 mod game;
+mod logging;
 mod renderer;
 
 use std::{sync::Arc, time::Instant};
@@ -51,24 +52,30 @@ impl ApplicationHandler for App {
             return;
         }
 
-        let window = Arc::new(
-            event_loop
-                .create_window(
-                    Window::default_attributes()
-                        .with_title("Baluarte 2D | 08:00 | DIA | WASD mover | Scroll zoom")
-                        .with_inner_size(PhysicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT)),
-                )
-                .expect("Could not create the application window."),
-        );
+        log::info!("Creating the game window.");
+        let window = match event_loop.create_window(
+            Window::default_attributes()
+                .with_title("Baluarte 2D | 08:00 | DIA | WASD mover | Scroll zoom")
+                .with_inner_size(PhysicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT)),
+        ) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                log::error!("Could not create the application window: {error}");
+                event_loop.exit();
+                return;
+            }
+        };
 
+        log::info!("Window created. Initializing the graphics renderer.");
         match pollster::block_on(Renderer::new(Arc::clone(&window))) {
             Ok(renderer) => {
+                log::info!("Renderer initialized successfully.");
                 self.window = Some(window);
                 self.renderer = Some(renderer);
                 self.last_frame = Instant::now();
             }
             Err(error) => {
-                eprintln!("Could not initialize the renderer: {error}");
+                log::error!("Could not initialize the renderer: {error}");
                 event_loop.exit();
             }
         }
@@ -89,8 +96,12 @@ impl ApplicationHandler for App {
         }
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                log::info!("Window close requested.");
+                event_loop.exit();
+            },
             WindowEvent::Resized(size) => {
+                log::debug!("Window resized to {}x{}.", size.width, size.height);
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.resize(size);
                 }
@@ -155,10 +166,30 @@ impl ApplicationHandler for App {
 }
 
 fn main() {
-    let event_loop = EventLoop::new().expect("Could not create the event loop.");
+    let log_path = match logging::init() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("{error}");
+            return;
+        }
+    };
+
+    log::info!("Diagnostics are being written to '{}'.", log_path.display());
+
+    let event_loop = match EventLoop::new() {
+        Ok(event_loop) => event_loop,
+        Err(error) => {
+            log::error!("Could not create the event loop: {error}");
+            return;
+        }
+    };
+
     event_loop.set_control_flow(ControlFlow::Poll);
+    log::info!("Event loop created. Starting application.");
 
     if let Err(error) = event_loop.run_app(&mut App::default()) {
-        eprintln!("Application event loop failed: {error}");
+        log::error!("Application event loop failed: {error}");
     }
+
+    log::info!("Application exited.");
 }
