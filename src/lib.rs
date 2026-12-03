@@ -291,7 +291,10 @@ mod tests {
         assert!(terrain.set_tile(TileCoord::new(4, 4), Tile::Grass));
         let revision = terrain.get_chunk(ChunkCoord::new(0, 0)).unwrap().revision();
         assert!(!terrain.set_tile(TileCoord::new(4, 4), Tile::Grass));
-        assert_eq!(terrain.get_chunk(ChunkCoord::new(0, 0)).unwrap().revision(), revision);
+        assert_eq!(
+            terrain.get_chunk(ChunkCoord::new(0, 0)).unwrap().revision(),
+            revision
+        );
     }
 
     #[test]
