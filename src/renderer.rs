@@ -264,9 +264,6 @@ fn create_vertex_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer 
     })
 }
 
-/// Builds a lightweight reference grid from the camera's visible world bounds,
-/// then adds the player square. This grid visualizes cell/chunk spacing only;
-/// it does not generate or populate terrain data.
 #[derive(Debug, Clone, Copy)]
 struct WorldLighting {
     background: [f32; 4],
@@ -314,6 +311,9 @@ fn day_night_color(
     })
 }
 
+/// Builds a lightweight reference grid from the camera's visible world bounds,
+/// then adds the player square. This grid visualizes cell/chunk spacing only;
+/// it does not generate or populate terrain data.
 fn build_world_vertices(
     camera: &Camera,
     player: &Player,
@@ -364,9 +364,9 @@ fn build_world_vertices(
             Vec2::new(camera.position().x, y),
             Vec2::new(half_view.x * 2.0 + thickness_world, thickness_world),
             if is_chunk_edge {
-                CHUNK_GRID_COLOR
+                lighting.chunk_grid
             } else {
-                CELL_GRID_COLOR
+                lighting.cell_grid
             },
         );
     }
