@@ -2,7 +2,7 @@
 
 MVP independente do projeto principal Baluarte 3D. Todo o código do projeto é escrito em Rust.
 
-## Marco atual: chunks, câmera e movimentação
+## Marco atual: chunks, câmera, movimentação e ciclo de dia/noite
 
 O projeto já possui o armazenamento esparso de chunks 32 × 32 e agora abre uma janela 2D com um marcador temporário de jogador.
 
@@ -34,6 +34,19 @@ cargo fmt --all -- --check
 - **Scroll do mouse:** aproximar e afastar a câmera.
 - **Esc:** fechar a janela.
 
+### Ciclo de dia e noite
+
+- Um ciclo completo de 24 horas dentro do jogo dura **8 minutos reais**.
+- O jogo começa às **08:00**.
+- **05:00–08:00:** amanhecer, com aumento gradual da iluminação.
+- **08:00–16:00:** dia.
+- **16:00–19:00:** anoitecer, com redução gradual da iluminação.
+- **19:00–05:00:** noite.
+- O relógio é próprio do jogo e não depende do horário do computador.
+- O horário e o período atual aparecem no título da janela.
+
+A iluminação ambiente altera a cor do fundo e da grade de referência, incluindo uma tonalidade quente durante o amanhecer e o anoitecer. O marcador do jogador permanece destacado para facilitar a visualização. O sistema já entrega um fator de luz entre 0 e 1 que poderá ser reutilizado posteriormente pelo terreno, construções e entidades.
+
 A câmera acompanha a posição do jogador. A movimentação usa delta time e normaliza a direção diagonal para que andar na diagonal não seja mais rápido.
 
 ### Visualização atual
@@ -51,6 +64,7 @@ Ainda não há geração procedural, blocos de terreno renderizados, colisão, a
 src/
   lib.rs              # coordenadas, tipos de célula, Chunk e Terrain
   game.rs             # jogador, entrada WASD e câmera
+  day_night.rs        # relógio do jogo e progressão da iluminação
   renderer.rs         # renderização 2D com wgpu e grade de depuração
   main.rs             # janela, loop de jogo e eventos
   shaders/
