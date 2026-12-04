@@ -173,9 +173,8 @@ impl ApplicationHandler for App {
                         // Prevent holding Enter from repeatedly spawning waves, but allow
                         // normal key repeat for numeric entry and backspace.
                         if !event.repeat || !matches!(key, KeyCode::Enter | KeyCode::NumpadEnter) {
-                            let action = self
-                                .pause_menu
-                                .handle_key(key, pressed, self.zombies.len());
+                            let action =
+                                self.pause_menu.handle_key(key, pressed, self.zombies.len());
                             self.handle_pause_action(action);
                         }
                         return;
