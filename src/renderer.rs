@@ -25,6 +25,9 @@ const TWILIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.72, 0.34, 0.18, 1.0];
 const DAY_CHUNK_GRID_COLOR: [f32; 4] = [0.34, 0.48, 0.36, 1.0];
 const PLAYER_BORDER_COLOR: [f32; 4] = [0.035, 0.045, 0.05, 1.0];
 const PLAYER_COLOR: [f32; 4] = [0.92, 0.12, 0.20, 1.0];
+const ZOMBIE_BORDER_COLOR: [f32; 4] = [0.025, 0.045, 0.028, 1.0];
+const ZOMBIE_COLOR: [f32; 4] = [0.24, 0.34, 0.20, 1.0];
+const ZOMBIE_SIZE: f32 = 13.0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -52,6 +55,7 @@ pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
+    vertices: Vec<Vertex>,
 }
 
 impl Renderer {
@@ -201,6 +205,7 @@ impl Renderer {
             pipeline,
             vertex_buffer,
             vertex_capacity,
+            vertices: Vec::with_capacity(INITIAL_VERTEX_CAPACITY),
         })
     }
 
@@ -214,7 +219,13 @@ impl Renderer {
         self.surface.configure(&self.device, &self.config);
     }
 
-    pub fn render(&mut self, camera: &Camera, player: &Player, daylight_factor: f32) {
+    pub fn render(
+        &mut self,
+        camera: &Camera,
+        player: &Player,
+        zombie_positions: &[Vec2],
+        daylight_factor: f32,
+    ) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -239,14 +250,23 @@ impl Renderer {
 
         let viewport = Vec2::new(self.config.width as f32, self.config.height as f32);
         let lighting = WorldLighting::from_daylight(daylight_factor);
-        let vertices = build_world_vertices(camera, player, viewport, lighting);
-        self.ensure_vertex_capacity(vertices.len());
+        self.vertices.clear();
+        build_world_vertices(
+            &mut self.vertices,
+            camera,
+            player,
+            zombie_positions,
+            viewport,
+            lighting,
+        );
+        let required_vertices = self.vertices.len();
+        self.ensure_vertex_capacity(required_vertices);
 
-        if !vertices.is_empty() {
+        if required_vertices > 0 {
             self.queue.write_buffer(
                 &self.vertex_buffer,
                 0,
-                bytemuck::cast_slice(vertices.as_slice()),
+                bytemuck::cast_slice(self.vertices.as_slice()),
             );
         }
 
@@ -284,7 +304,7 @@ impl Renderer {
 
             render_pass.set_pipeline(&self.pipeline);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            render_pass.draw(0..vertices.len() as u32, 0..1);
+            render_pass.draw(0..self.vertices.len() as u32, 0..1);
         }
 
         self.queue.submit(Some(encoder.finish()));
@@ -362,11 +382,13 @@ fn day_night_color(
 /// then adds the player square. This grid visualizes cell/chunk spacing only;
 /// it does not generate or populate terrain data.
 fn build_world_vertices(
+    vertices: &mut Vec<Vertex>,
     camera: &Camera,
     player: &Player,
+    zombie_positions: &[Vec2],
     viewport: Vec2,
     lighting: WorldLighting,
-) -> Vec<Vertex> {
+) {
     let half_view = camera.half_view_size(viewport);
     let min_world = camera.position() - half_view;
     let max_world = camera.position() + half_view;
@@ -376,8 +398,6 @@ fn build_world_vertices(
     let first_y = (min_world.y / WORLD_TILE_SIZE).floor() as i64;
     let last_y = (max_world.y / WORLD_TILE_SIZE).ceil() as i64;
 
-    let mut vertices = Vec::with_capacity(1024);
-
     for tile_x in first_x..=last_x {
         let is_chunk_edge = tile_x.rem_euclid(CHUNK_SIZE as i64) == 0;
         let thickness_pixels = if is_chunk_edge { 1.6 } else { 0.65 };
@@ -385,7 +405,7 @@ fn build_world_vertices(
         let x = tile_x as f32 * WORLD_TILE_SIZE;
 
         append_world_rect(
-            &mut vertices,
+            vertices,
             camera,
             viewport,
             Vec2::new(x, camera.position().y),
@@ -405,7 +425,7 @@ fn build_world_vertices(
         let y = tile_y as f32 * WORLD_TILE_SIZE;
 
         append_world_rect(
-            &mut vertices,
+            vertices,
             camera,
             viewport,
             Vec2::new(camera.position().x, y),
@@ -418,9 +438,30 @@ fn build_world_vertices(
         );
     }
 
+    // All zombies are appended to the same vertex batch: one draw call for
+    // the entire crowd, independent of the number of visible entities.
+    for &position in zombie_positions {
+        append_world_rect(
+            vertices,
+            camera,
+            viewport,
+            position,
+            Vec2::splat(ZOMBIE_SIZE + 2.0),
+            ZOMBIE_BORDER_COLOR,
+        );
+        append_world_rect(
+            vertices,
+            camera,
+            viewport,
+            position,
+            Vec2::splat(ZOMBIE_SIZE),
+            ZOMBIE_COLOR,
+        );
+    }
+
     // A dark edge makes the temporary player marker stand out from the grid.
     append_world_rect(
-        &mut vertices,
+        vertices,
         camera,
         viewport,
         player.position(),
@@ -428,7 +469,7 @@ fn build_world_vertices(
         PLAYER_BORDER_COLOR,
     );
     append_world_rect(
-        &mut vertices,
+        vertices,
         camera,
         viewport,
         player.position(),
@@ -436,7 +477,6 @@ fn build_world_vertices(
         PLAYER_COLOR,
     );
 
-    vertices
 }
 
 fn append_world_rect(
