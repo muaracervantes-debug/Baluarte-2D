@@ -32,7 +32,6 @@ const HORDE_MAX_SIZE: usize = 50;
 const PARALLEL_MIN_ZOMBIES: usize = 2_048;
 const DEBUG_WAVE_SIZE: usize = 1_000;
 const ZOMBIE_SPEED: f32 = 82.0;
-const PLAYER_ARRIVAL_RADIUS: f32 = 26.0;
 
 // Simulation LOD: close zombies receive full 20 Hz steering and collision;
 // medium zombies update that expensive logic at 10 Hz; distant zombies at 4 Hz.
@@ -1376,12 +1375,10 @@ impl ZombieCrowd {
                             index,
                             position,
                         );
-                        if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
-                            desired = separation;
-                        } else {
-                            desired =
-                                (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
-                        }
+                        // Keep target attraction active even when a zombie is close to
+                // the player. A fixed arrival radius creates an invisible
+                // ring: the front row stops and the crowd behind it compresses.
+                desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
                         *due = 1;
                         *next_velocity = desired * ZOMBIE_SPEED;
                     }
@@ -1441,11 +1438,10 @@ impl ZombieCrowd {
                     index,
                     position,
                 );
-                if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
-                    desired = separation;
-                } else {
-                    desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
-                }
+                // Keep target attraction active even when a zombie is close to
+                // the player. A fixed arrival radius creates an invisible
+                // ring: the front row stops and the crowd behind it compresses.
+                desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
                 self.collision_due[index] = 1;
                 self.next_velocities[index] = desired * ZOMBIE_SPEED;
             }
@@ -2064,6 +2060,28 @@ mod tests {
         crowd.update(0.05, Vec2::ZERO);
 
         assert!(crowd.positions[0].length() < start.length());
+    }
+
+    #[test]
+    fn zombies_inside_the_old_arrival_radius_keep_moving_toward_the_player() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+
+        // This was inside the old 26-unit arrival radius. With no neighbors,
+        // separation is zero, so the previous implementation stopped here.
+        let start = Vec2::new(20.0, 0.0);
+        crowd.positions[0] = start;
+        crowd.previous_positions[0] = start;
+        crowd.velocities[0] = Vec2::ZERO;
+        crowd.rebuild_spatial_hash();
+
+        crowd.update(0.05, Vec2::ZERO);
+
+        assert!(
+            crowd.positions[0].x < start.x,
+            "zombie stopped at the old invisible arrival boundary: {:?}",
+            crowd.positions[0]
+        );
     }
 
     #[test]
