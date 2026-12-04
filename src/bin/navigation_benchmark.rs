@@ -128,7 +128,15 @@ struct ScenarioReport {
     stages: StageSummary,
     caches_and_navigation: CacheSummary,
     resources: ResourceSummary,
+    frame_samples: Vec<FrameSample>,
     notes: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+struct FrameSample {
+    frame_index: usize,
+    wall_update_ms: f64,
+    diagnostics: ZombieFrameDiagnostics,
 }
 
 #[derive(Serialize)]
@@ -274,10 +282,12 @@ struct ResourceSummary {
     process_memory_start_bytes: Option<u64>,
     process_memory_end_bytes: Option<u64>,
     process_memory_peak_bytes: Option<u64>,
+    raw_samples: Vec<ResourceSample>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 struct ResourceSample {
+    frame_index: usize,
     system_cpu_percent: f64,
     process_cpu_percent: Option<f64>,
     system_memory_used_bytes: u64,
@@ -298,15 +308,15 @@ impl ResourceSampler {
             pid,
             samples: Vec::new(),
         };
-        sampler.capture();
+        sampler.capture(0);
         // CPU percentage is based on two samples; allow the first interval to settle.
         thread::sleep(Duration::from_millis(250));
-        sampler.capture();
+        sampler.capture(0);
         sampler.samples.clear();
         Ok(sampler)
     }
 
-    fn capture(&mut self) {
+    fn capture(&mut self, frame_index: usize) {
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
         let pids = [self.pid];
@@ -315,6 +325,7 @@ impl ResourceSampler {
 
         let process = self.system.process(self.pid);
         self.samples.push(ResourceSample {
+            frame_index,
             system_cpu_percent: self.system.global_cpu_usage() as f64,
             process_cpu_percent: process.map(|entry| entry.cpu_usage() as f64),
             system_memory_used_bytes: self.system.used_memory(),
@@ -386,6 +397,7 @@ impl ResourceSampler {
             process_memory_start_bytes: process_memory_start,
             process_memory_end_bytes: process_memory_end,
             process_memory_peak_bytes: process_memory.iter().copied().max(),
+            raw_samples: self.samples.clone(),
         }
     }
 }
@@ -428,7 +440,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let available_ram = system.available_memory();
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let report = Report {
-        schema_version: 1,
+        schema_version: 2,
         generated_at_unix_ms: now,
         project: "Baluarte 2D".to_owned(),
         project_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -469,6 +481,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "Process CPU can exceed 100 percent when multiple logical CPU threads are used.",
             "System CPU and system RAM include other programs; process CPU and process memory isolate this benchmark process.",
             "Stage timings are instrumented CPU timings; small measurement overhead is expected.",
+            "frame_samples stores every measured update; resources.raw_samples stores every system/process telemetry sample with its frame index.",
             "The benchmark does not measure FPS or GPU rendering performance.",
             "A non-zero unresolved_source_zombies value means some zombies outside the main flow field had no sector route/portal available during that update.",
         ],
@@ -620,6 +633,7 @@ fn run_scenario(
     let mut frame_times = Vec::with_capacity(frames);
     let mut internal_times = Vec::with_capacity(frames);
     let mut diagnostics = Vec::with_capacity(frames);
+    let mut frame_samples = Vec::with_capacity(frames);
     let wall_started = Instant::now();
     let resource_sample_interval = 10_usize;
 
@@ -631,9 +645,14 @@ fn run_scenario(
         let frame_diagnostics = crowd.diagnostics();
         internal_times.push(frame_diagnostics.total_update_ms);
         diagnostics.push(frame_diagnostics);
+        frame_samples.push(FrameSample {
+            frame_index: frame + 1,
+            wall_update_ms: frame_times[frame],
+            diagnostics: frame_diagnostics,
+        });
 
         if (frame + 1) % resource_sample_interval == 0 || frame + 1 == frames {
-            monitor.capture();
+            monitor.capture(frame + 1);
         }
     }
 
@@ -661,6 +680,7 @@ fn run_scenario(
         stages: StageSummary::from_diagnostics(&diagnostics),
         caches_and_navigation: CacheSummary::from_diagnostics(&diagnostics),
         resources: monitor.summary(),
+        frame_samples,
         notes: match scenario {
             Scenario::OpenCrowd => vec![
                 "Crowd placement is deterministic and spans multiple spatial-hash buckets.",

@@ -14,6 +14,7 @@ use std::{
 
 use glam::Vec2;
 use rayon::prelude::*;
+use serde::Serialize;
 
 const NAV_CELL_SIZE: f32 = 128.0;
 const FLOW_FIELD_RADIUS: i32 = 48;
@@ -538,7 +539,7 @@ struct Horde {
 
 /// Timings and cache counters from the most recently completed simulation update.
 /// Durations are CPU-side only; rendering and GPU work are deliberately excluded.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct ZombieFrameDiagnostics {
     pub zombie_count: usize,
     pub horde_count: usize,
@@ -1822,6 +1823,33 @@ mod tests {
 
         assert_eq!(portal, NavCell { x: 8, y: 5 });
         assert!(navigation.is_walkable(portal));
+    }
+
+
+    #[test]
+    fn crowd_update_uses_hierarchical_routes_and_portal_fields_for_distant_targets() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 256).unwrap();
+
+        // The wall sits outside the main player field. One opening forces the
+        // crowd to use sector connectivity and a local flow field toward a portal.
+        for y in -32..=32 {
+            if !(8..=12).contains(&y) {
+                crowd.navigation_mut().set_blocked(8, y, true);
+            }
+        }
+
+        crowd.update(0.05, Vec2::new(12_000.0, 0.0));
+
+        let diagnostics = crowd.diagnostics();
+        assert!(diagnostics.source_sector_count > 0);
+        assert!(diagnostics.distinct_portal_count > 0);
+        assert!(diagnostics.portal_cache_misses > 0);
+        assert!(diagnostics.portal_flow_cache_entries > 0);
+        assert_eq!(
+            diagnostics.unresolved_source_zombies, 0,
+            "all source sectors in this reachable layout should have a route"
+        );
     }
 
     #[test]
