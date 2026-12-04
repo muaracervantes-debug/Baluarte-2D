@@ -568,7 +568,6 @@ struct WorldLighting {
     grass: [f32; 4],
     coal: [f32; 4],
     iron: [f32; 4],
-    dirt: [f32; 4],
     stone: [f32; 4],
     water: [f32; 4],
     cell_grid: [f32; 4],
@@ -600,12 +599,6 @@ impl WorldLighting {
                 [0.20, 0.21, 0.22, 1.0],
                 [0.40, 0.42, 0.43, 1.0],
                 [0.67, 0.69, 0.70, 1.0],
-                daylight_factor,
-            ),
-            dirt: day_night_color(
-                [0.07, 0.045, 0.025, 1.0],
-                [0.24, 0.15, 0.08, 1.0],
-                [0.43, 0.28, 0.15, 1.0],
                 daylight_factor,
             ),
             stone: day_night_color(
@@ -677,7 +670,6 @@ fn build_world_vertices(
                 Tile::Empty | Tile::Grass => lighting.grass,
                 Tile::Coal => lighting.coal,
                 Tile::Iron => lighting.iron,
-                Tile::Dirt => lighting.dirt,
                 Tile::Stone => lighting.stone,
                 Tile::Water => lighting.water,
             };
