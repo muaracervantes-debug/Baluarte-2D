@@ -131,25 +131,68 @@ mod gpu_pdh {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    union PdhValue {
-        _long_value: i32,
-        double_value: f64,
-        _large_value: i64,
-        _ansi_string: *const i8,
-        _wide_string: *const u16,
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
     }
 
     #[repr(C)]
-    #[derive(Clone, Copy)]
+    struct PdhDataItemPathElementsW {
+        machine_name: *mut u16,
+        object_guid: Guid,
+        item_id: u32,
+        instance_name: *mut u16,
+    }
+
+    #[repr(C)]
+    struct PdhCounterPathElementsW {
+        machine_name: *mut u16,
+        object_name: *mut u16,
+        instance_name: *mut u16,
+        parent_instance: *mut u16,
+        instance_index: u32,
+        counter_name: *mut u16,
+    }
+
+    #[repr(C)]
+    union PdhCounterInfoPath {
+        data_item_path: PdhDataItemPathElementsW,
+        counter_path: PdhCounterPathElementsW,
+    }
+
+    // Layout follows PDH_COUNTER_INFO_W. The union keeps the pointer offsets
+    // correct on both 32-bit and 64-bit Windows targets.
+    #[repr(C)]
+    struct PdhCounterInfoW {
+        length: u32,
+        counter_type: u32,
+        version: u32,
+        status: u32,
+        scale: i32,
+        default_scale: i32,
+        user_data: usize,
+        query_user_data: usize,
+        full_path: *mut u16,
+        path: PdhCounterInfoPath,
+        explain_text: *mut u16,
+        data_buffer: [u32; 1],
+    }
+
+    #[repr(C)]
+    union PdhValue {
+        long_value: i32,
+        double_value: f64,
+        large_value: i64,
+        ansi_string: *const i8,
+        wide_string: *const u16,
+    }
+
+    #[repr(C)]
     struct PdhFormattedCounterValue {
         status: u32,
         value: PdhValue,
-    }
-
-    #[repr(C)]
-    struct PdhFormattedCounterValueItemW {
-        name: *mut u16,
-        value: PdhFormattedCounterValue,
     }
 
     #[link(name = "pdh")]
@@ -165,20 +208,39 @@ mod gpu_pdh {
             user_data: usize,
             counter: *mut PdhCounter,
         ) -> u32;
+        fn PdhGetCounterInfoW(
+            counter: PdhCounter,
+            retrieve_explain_text: i32,
+            buffer_size: *mut u32,
+            info: *mut PdhCounterInfoW,
+        ) -> u32;
+        fn PdhExpandWildCardPathW(
+            data_source: *const u16,
+            wildcard_path: *const u16,
+            expanded_path_list: *mut u16,
+            path_list_length: *mut u32,
+            flags: u32,
+        ) -> u32;
+        fn PdhAddCounterW(
+            query: PdhQuery,
+            full_counter_path: *const u16,
+            user_data: usize,
+            counter: *mut PdhCounter,
+        ) -> u32;
+        fn PdhRemoveCounter(counter: PdhCounter) -> u32;
         fn PdhCollectQueryData(query: PdhQuery) -> u32;
-        fn PdhGetFormattedCounterArrayW(
+        fn PdhGetFormattedCounterValue(
             counter: PdhCounter,
             format: u32,
-            buffer_size: *mut u32,
-            item_count: *mut u32,
-            items: *mut PdhFormattedCounterValueItemW,
+            counter_type: *mut u32,
+            value: *mut PdhFormattedCounterValue,
         ) -> u32;
         fn PdhCloseQuery(query: PdhQuery) -> u32;
     }
 
     pub struct GpuMonitor {
         query: PdhQuery,
-        counter: PdhCounter,
+        counters: Vec<PdhCounter>,
     }
 
     impl GpuMonitor {
@@ -190,21 +252,145 @@ mod gpu_pdh {
                 return None;
             }
 
-            let path: Vec<u16> = "\\\\GPU Engine(*)\\\\Utilization Percentage"
+            let mut monitor = Self {
+                query,
+                counters: Vec::new(),
+            };
+
+            // PdhAddEnglishCounterW localizes the fixed parts of this wildcard
+            // path. Windows requires retrieving that localized path, expanding
+            // the wildcard, then adding each concrete counter separately.
+            let wildcard: Vec<u16> = "\\GPU Engine(*)\\Utilization Percentage"
                 .encode_utf16()
                 .chain(std::iter::once(0))
                 .collect();
-            let mut counter = ptr::null_mut();
-            let add_status =
-                unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) };
+            let mut wildcard_counter = ptr::null_mut();
+            let add_status = unsafe {
+                PdhAddEnglishCounterW(query, wildcard.as_ptr(), 0, &mut wildcard_counter)
+            };
             if add_status != 0 {
-                log::warn!("Could not add the Windows GPU Engine counter: {add_status:#x}");
-                unsafe { PdhCloseQuery(query) };
+                log::warn!("Could not add Windows GPU Engine wildcard counter: {add_status:#x}");
                 return None;
             }
 
+            let mut info_size = 0_u32;
+            let info_status = unsafe {
+                PdhGetCounterInfoW(
+                    wildcard_counter,
+                    0,
+                    &mut info_size,
+                    ptr::null_mut(),
+                )
+            };
+            if info_status != PDH_MORE_DATA || info_size == 0 {
+                log::warn!("Could not query the localized GPU counter path: {info_status:#x}");
+                unsafe {
+                    PdhRemoveCounter(wildcard_counter);
+                }
+                return None;
+            }
+
+            let info_words = (info_size as usize).div_ceil(size_of::<usize>());
+            let mut info_storage = vec![0_usize; info_words];
+            let info_status = unsafe {
+                PdhGetCounterInfoW(
+                    wildcard_counter,
+                    0,
+                    &mut info_size,
+                    info_storage
+                        .as_mut_ptr()
+                        .cast::<PdhCounterInfoW>(),
+                )
+            };
+            if info_status != 0 {
+                log::warn!("Could not read the localized GPU counter path: {info_status:#x}");
+                unsafe {
+                    PdhRemoveCounter(wildcard_counter);
+                }
+                return None;
+            }
+
+            let info = info_storage
+                .as_ptr()
+                .cast::<PdhCounterInfoW>();
+            let localized_path = unsafe { wide_string((*info).full_path) };
+            unsafe {
+                PdhRemoveCounter(wildcard_counter);
+            }
+            if localized_path.is_empty() {
+                log::warn!("Windows returned an empty localized GPU counter path.");
+                return None;
+            }
+
+            let localized_path_wide: Vec<u16> = localized_path
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let mut expanded_size = 0_u32;
+            let expand_status = unsafe {
+                PdhExpandWildCardPathW(
+                    ptr::null(),
+                    localized_path_wide.as_ptr(),
+                    ptr::null_mut(),
+                    &mut expanded_size,
+                    0,
+                )
+            };
+            if expand_status != PDH_MORE_DATA || expanded_size == 0 {
+                log::warn!("Could not enumerate Windows GPU counters: {expand_status:#x}");
+                return None;
+            }
+
+            let mut expanded_paths = vec![0_u16; expanded_size as usize];
+            let expand_status = unsafe {
+                PdhExpandWildCardPathW(
+                    ptr::null(),
+                    localized_path_wide.as_ptr(),
+                    expanded_paths.as_mut_ptr(),
+                    &mut expanded_size,
+                    0,
+                )
+            };
+            if expand_status != 0 {
+                log::warn!("Could not read Windows GPU counter instances: {expand_status:#x}");
+                return None;
+            }
+
+            // The API returns a MULTI_SZ (one NUL-terminated path per counter).
+            let mut cursor = 0;
+            while cursor < expanded_paths.len() && expanded_paths[cursor] != 0 {
+                let start = cursor;
+                while cursor < expanded_paths.len() && expanded_paths[cursor] != 0 {
+                    cursor += 1;
+                }
+                let path = String::from_utf16_lossy(&expanded_paths[start..cursor]);
+                cursor += 1;
+
+                if !path.to_ascii_uppercase().contains("ENGTYPE_3D") {
+                    continue;
+                }
+
+                let path_wide: Vec<u16> = path
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
+                let mut counter = ptr::null_mut();
+                let status = unsafe {
+                    PdhAddCounterW(query, path_wide.as_ptr(), 0, &mut counter)
+                };
+                if status == 0 {
+                    monitor.counters.push(counter);
+                }
+            }
+
+            if monitor.counters.is_empty() {
+                log::warn!("No Windows GPU 3D engine counters were found.");
+                return None;
+            }
+
+            // Prime the counters; PDH needs successive samples for rate counters.
             let _ = unsafe { PdhCollectQueryData(query) };
-            Some(Self { query, counter })
+            Some(monitor)
         }
 
         pub fn sample(&mut self) -> Option<f32> {
@@ -212,66 +398,37 @@ mod gpu_pdh {
                 return None;
             }
 
-            let mut buffer_size = 0_u32;
-            let mut item_count = 0_u32;
-            let first_status = unsafe {
-                PdhGetFormattedCounterArrayW(
-                    self.counter,
-                    PDH_FMT_DOUBLE,
-                    &mut buffer_size,
-                    &mut item_count,
-                    ptr::null_mut(),
-                )
-            };
-            if first_status != PDH_MORE_DATA && first_status != 0 {
-                return None;
-            }
-            if buffer_size == 0 || item_count == 0 {
-                return None;
-            }
-
-            let word_count = (buffer_size as usize).div_ceil(size_of::<usize>());
-            let mut storage = vec![0_usize; word_count];
-            let read_status = unsafe {
-                PdhGetFormattedCounterArrayW(
-                    self.counter,
-                    PDH_FMT_DOUBLE,
-                    &mut buffer_size,
-                    &mut item_count,
-                    storage
-                        .as_mut_ptr()
-                        .cast::<PdhFormattedCounterValueItemW>(),
-                )
-            };
-            if read_status != 0 {
-                return None;
-            }
-
-            let items = storage.as_ptr().cast::<PdhFormattedCounterValueItemW>();
             let mut total_3d_usage = 0.0_f64;
-            let mut found_3d_engine = false;
+            let mut found_valid_counter = false;
 
-            for index in 0..item_count as usize {
-                let item = unsafe { &*items.add(index) };
-                if item.value.status != PDH_CSTATUS_VALID_DATA
-                    && item.value.status != PDH_CSTATUS_NEW_DATA
+            for &counter in &self.counters {
+                let mut formatted = PdhFormattedCounterValue {
+                    status: u32::MAX,
+                    value: PdhValue { double_value: 0.0 },
+                };
+                let status = unsafe {
+                    PdhGetFormattedCounterValue(
+                        counter,
+                        PDH_FMT_DOUBLE,
+                        ptr::null_mut(),
+                        &mut formatted,
+                    )
+                };
+                if status != 0
+                    || (formatted.status != PDH_CSTATUS_VALID_DATA
+                        && formatted.status != PDH_CSTATUS_NEW_DATA)
                 {
                     continue;
                 }
 
-                let instance_name = unsafe { wide_string(item.name) };
-                if !instance_name.to_ascii_uppercase().contains("ENGTYPE_3D") {
-                    continue;
-                }
-
-                let value = unsafe { item.value.value.double_value };
+                let value = unsafe { formatted.value.double_value };
                 if value.is_finite() {
                     total_3d_usage += value.max(0.0);
-                    found_3d_engine = true;
+                    found_valid_counter = true;
                 }
             }
 
-            found_3d_engine.then_some(total_3d_usage.clamp(0.0, 100.0) as f32)
+            found_valid_counter.then_some(total_3d_usage.clamp(0.0, 100.0) as f32)
         }
     }
 

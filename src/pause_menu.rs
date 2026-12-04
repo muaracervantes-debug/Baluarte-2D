@@ -138,7 +138,7 @@ impl PauseMenu {
         &mut self,
         key: KeyCode,
         pressed: bool,
-        current_zombie_count: usize,
+        _current_zombie_count: usize,
     ) -> PauseMenuAction {
         if !self.paused || !pressed {
             return PauseMenuAction::None;
@@ -220,7 +220,7 @@ impl PauseMenu {
         PauseMenuLayout::new(viewport)
     }
 
-    fn request_spawn(&mut self, current_zombie_count: usize) -> PauseMenuAction {
+        fn request_spawn(&mut self, _current_zombie_count: usize) -> PauseMenuAction { -> PauseMenuAction {
         if self.input_overflowed {
             self.message = "VALOR EXCEDE O TAMANHO PERMITIDO".to_owned();
             return PauseMenuAction::None;
