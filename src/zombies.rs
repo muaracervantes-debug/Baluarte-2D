@@ -850,12 +850,102 @@ impl ZombieCrowd {
         }
 
         let (index, _) = nearest?;
+        Some(self.mark_zombie_dead(index))
+    }
+
+    /// Finds the nearest living zombie inside a circular world-space radius.
+    /// The spatial hash bounds the search to nearby buckets and does not mutate the crowd.
+    pub fn nearest_zombie_position_in_range(
+        &self,
+        center: Vec2,
+        radius_world: f32,
+    ) -> Option<Vec2> {
+        let radius = radius_world.max(0.0);
+        let radius_squared = radius * radius;
+        let min_cell = Self::spatial_cell(center - Vec2::splat(radius));
+        let max_cell = Self::spatial_cell(center + Vec2::splat(radius));
+        let mut nearest: Option<(Vec2, f32)> = None;
+
+        for cell_y in min_cell.y..=max_cell.y {
+            for cell_x in min_cell.x..=max_cell.x {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell {
+                    x: cell_x,
+                    y: cell_y,
+                }) else {
+                    continue;
+                };
+                for &index in bucket {
+                    if self.alive[index] == 0 {
+                        continue;
+                    }
+                    let position = self.positions[index];
+                    let distance_squared = position.distance_squared(center);
+                    if distance_squared <= radius_squared
+                        && nearest.is_none_or(|(_, best)| distance_squared < best)
+                    {
+                        nearest = Some((position, distance_squared));
+                    }
+                }
+            }
+        }
+        nearest.map(|(position, _)| position)
+    }
+
+    /// Kills one living zombie touched by the projectile's swept segment.
+    /// Testing the whole segment prevents fast projectiles from tunnelling through targets.
+    pub fn kill_zombie_intersecting_segment(
+        &mut self,
+        start: Vec2,
+        end: Vec2,
+        hit_radius: f32,
+    ) -> Option<Vec2> {
+        let radius = hit_radius.max(0.0);
+        let padding = Vec2::splat(radius);
+        let min_cell = Self::spatial_cell(start.min(end) - padding);
+        let max_cell = Self::spatial_cell(start.max(end) + padding);
+        let segment = end - start;
+        let segment_length_squared = segment.length_squared();
+        let radius_squared = radius * radius;
+        let mut hit: Option<(usize, f32)> = None;
+
+        for cell_y in min_cell.y..=max_cell.y {
+            for cell_x in min_cell.x..=max_cell.x {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell {
+                    x: cell_x,
+                    y: cell_y,
+                }) else {
+                    continue;
+                };
+                for &index in bucket {
+                    if self.alive[index] == 0 {
+                        continue;
+                    }
+                    let position = self.positions[index];
+                    let t = if segment_length_squared > 0.0001 {
+                        ((position - start).dot(segment) / segment_length_squared).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let closest = start + segment * t;
+                    let distance_squared = position.distance_squared(closest);
+                    if distance_squared <= radius_squared
+                        && hit.is_none_or(|(_, best)| distance_squared < best)
+                    {
+                        hit = Some((index, distance_squared));
+                    }
+                }
+            }
+        }
+
+        let (index, _) = hit?;
+        Some(self.mark_zombie_dead(index))
+    }
+
+    fn mark_zombie_dead(&mut self, index: usize) -> Vec2 {
         let killed_position = self.positions[index];
         self.alive[index] = 0;
         self.alive_count = self.alive_count.saturating_sub(1);
 
-        // Remove the killed index from its local bucket immediately. That keeps
-        // rendering and placement-occupancy checks correct before the next tick.
         let bucket_cell = Self::spatial_cell(killed_position);
         if let Some(bucket) = self.spatial_buckets.get_mut(&bucket_cell) {
             bucket.retain(|&other_index| other_index != index);
@@ -865,8 +955,7 @@ impl ZombieCrowd {
         if self.alive_count == 0 || dead_count >= 128.max(self.positions.len() / 8) {
             self.compact_dead_slots();
         }
-
-        Some(killed_position)
+        killed_position
     }
 
     /// Packs living entities only after enough turret kills have accumulated.
