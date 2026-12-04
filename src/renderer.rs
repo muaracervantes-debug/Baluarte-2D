@@ -686,7 +686,7 @@ fn append_bitmap_text(
         let glyph = bitmap_glyph(character);
         for (row_index, row) in glyph.iter().enumerate() {
             for column in 0..5 {
-                if row & (1 << (4 - column)) != 0 {
+                if *row & (1 << (4 - column)) != 0 {
                     append_screen_rect(
                         vertices,
                         viewport,
