@@ -99,6 +99,7 @@ src/
   lib.rs              # coordenadas, tipos de célula, Chunk e Terrain
   game.rs             # jogador, entrada WASD e câmera
   day_night.rs        # relógio do jogo e progressão da iluminação
+  pause_menu.rs       # menu de pausa, entrada numérica e ações de spawn
   logging.rs          # log persistente e captura de panics
   renderer.rs         # renderização 2D em lote, grade e marcadores das entidades
   zombies.rs          # hordas, navegação, flow field e separação espacial
