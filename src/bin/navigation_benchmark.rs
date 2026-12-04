@@ -12,8 +12,8 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
-    thread,
     process::Command,
+    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -586,22 +586,23 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
                 let value = args
                     .next()
                     .ok_or("--scenario requires open, obstacles or all")?;
-                options.scenarios = match value.as_str() {
-                    "open" | "open_spread" => vec![Scenario::OpenCrowd],
-                    "obstacles" | "obstacle_spread" => vec![Scenario::ObstacleCorridor],
-                    "dense" | "dense_swarm" => vec![Scenario::DenseSwarm],
-                    "portals" | "many_portals" => vec![Scenario::ManyPortals],
-                    "all" => vec![
-                        Scenario::OpenCrowd,
-                        Scenario::ObstacleCorridor,
-                        Scenario::DenseSwarm,
-                        Scenario::ManyPortals,
-                    ],
-                    _ => return Err(
-                        "invalid --scenario value (use open, obstacles, dense, portals or all)"
-                            .into(),
-                    ),
-                };
+                options.scenarios =
+                    match value.as_str() {
+                        "open" | "open_spread" => vec![Scenario::OpenCrowd],
+                        "obstacles" | "obstacle_spread" => vec![Scenario::ObstacleCorridor],
+                        "dense" | "dense_swarm" => vec![Scenario::DenseSwarm],
+                        "portals" | "many_portals" => vec![Scenario::ManyPortals],
+                        "all" => vec![
+                            Scenario::OpenCrowd,
+                            Scenario::ObstacleCorridor,
+                            Scenario::DenseSwarm,
+                            Scenario::ManyPortals,
+                        ],
+                        _ => return Err(
+                            "invalid --scenario value (use open, obstacles, dense, portals or all)"
+                                .into(),
+                        ),
+                    };
             }
             "--threads" => {
                 options.rayon_threads =
