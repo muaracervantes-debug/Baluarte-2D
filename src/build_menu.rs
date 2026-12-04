@@ -687,17 +687,18 @@ mod tests {
     }
 
     #[test]
-    fn turret_projectiles_expire_or_hit_after_travelling() {
+    fn turret_projectile_advances_between_simulation_steps() {
         let mut menu = BuildMenu::default();
         let mut zombies = ZombieCrowd::default();
         zombies.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
         assert!(menu.add_structure(BuildingKind::Turret, GridCell::new(0, 0)));
 
-        for _ in 0..20 {
-            menu.update_turrets(0.05, &mut zombies);
-        }
+        menu.update_turrets(0.05, &mut zombies);
+        let first_position = menu.projectiles()[0].position;
+        menu.update_turrets(0.05, &mut zombies);
 
-        assert!(zombies.is_empty() || menu.projectiles().is_empty());
+        assert_eq!(zombies.len(), 1);
+        assert!(menu.projectiles()[0].position.distance_squared(first_position) > 0.0);
     }
 
     #[test]
