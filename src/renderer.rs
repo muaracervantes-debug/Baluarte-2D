@@ -10,6 +10,7 @@ use winit::{dpi::PhysicalSize, window::Window};
 use crate::{
     build_menu::{BuildMenu, BuildMenuLayout, WallCell},
     game::{Camera, Player},
+    zombies,
     metrics::PerformanceSnapshot,
     pause_menu::{PauseMenu, UiRect},
 };
@@ -406,12 +407,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             if build_menu.is_placing_wall() {
                 append_build_hint(&mut self.vertices, viewport);
             }
-            if build_menu.is_open() {
-                append_build_menu(&mut self.vertices, viewport, build_menu);
-            }
             grid_vertex_count
         };
         append_performance_hud(&mut self.vertices, viewport, performance);
+        if pause_menu.is_none() && build_menu.is_open() {
+            append_build_menu(&mut self.vertices, viewport, build_menu);
+        }
         let required_vertices = self.vertices.len();
         self.ensure_vertex_capacity(required_vertices);
         self.ensure_zombie_instance_capacity(self.zombie_instances.len());
@@ -845,19 +846,28 @@ fn append_build_hint(vertices: &mut Vec<Vertex>, viewport: Vec2) {
         .clamp(0.65, 1.25);
     let panel = UiRect {
         left: (viewport.x - 390.0 * scale) * 0.5,
-        top: viewport.y - 58.0 * scale,
+        top: viewport.y - 68.0 * scale,
         width: 390.0 * scale,
-        height: 42.0 * scale,
+        height: 54.0 * scale,
     };
     append_screen_rect(vertices, viewport, panel, BUILD_MENU_PANEL_COLOR);
     append_centered_text(
         vertices,
         viewport,
         panel.center_x(),
-        panel.top + 7.0 * scale,
+        panel.top + 5.0 * scale,
         "CLIQUE PARA COLOCAR MURO",
-        1.7 * scale,
+        1.55 * scale,
         BUILD_MENU_TEXT_COLOR,
+    );
+    append_centered_text(
+        vertices,
+        viewport,
+        panel.center_x(),
+        panel.top + 30.0 * scale,
+        "BOTAO DIREITO CANCELA",
+        1.35 * scale,
+        PAUSE_MUTED_TEXT_COLOR,
     );
 }
 
