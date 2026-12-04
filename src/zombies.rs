@@ -123,21 +123,20 @@ struct SectorNode {
 }
 
 #[derive(Debug)]
-struct SectorNavigator<'a> {
-    navigation: &'a NavigationGrid,
-    // A sector can contain disconnected walkable islands. Each island is a
-    // separate graph node, so the high-level route cannot teleport between them.
-    components: HashMap<(i32, i32), Vec<Vec<NavCell>>>,
+struct SectorData {
+    // -1 = not visited, -2 = blocked, >= 0 = component index.
+    // Direct indexing makes cell-to-component lookup O(1).
+    component_ids: [i16; (NAV_SECTOR_SIZE * NAV_SECTOR_SIZE) as usize],
+    components: Vec<Vec<NavCell>>,
 }
 
-impl<'a> SectorNavigator<'a> {
-    fn new(navigation: &'a NavigationGrid) -> Self {
-        Self {
-            navigation,
-            components: HashMap::new(),
-        }
-    }
+#[derive(Debug, Default)]
+struct SectorNavigator {
+    // Persistent across simulation ticks. Cleared only when navigation topology changes.
+    sectors: HashMap<(i32, i32), SectorData>,
+}
 
+impl SectorNavigator {
     fn sector_of(cell: NavCell) -> (i32, i32) {
         (
             cell.x.div_euclid(NAV_SECTOR_SIZE),
@@ -145,25 +144,33 @@ impl<'a> SectorNavigator<'a> {
         )
     }
 
-    fn components_for(&mut self, sector: (i32, i32)) -> &Vec<Vec<NavCell>> {
-        self.components.entry(sector).or_insert_with(|| {
-            let mut visited = [false; (NAV_SECTOR_SIZE * NAV_SECTOR_SIZE) as usize];
-            let mut result = Vec::new();
+    fn sector_data<'a>(
+        &'a mut self,
+        sector: (i32, i32),
+        navigation: &NavigationGrid,
+    ) -> &'a SectorData {
+        self.sectors.entry(sector).or_insert_with(|| {
+            let mut data = SectorData {
+                component_ids: [-1; (NAV_SECTOR_SIZE * NAV_SECTOR_SIZE) as usize],
+                components: Vec::new(),
+            };
             for local_y in 0..NAV_SECTOR_SIZE {
                 for local_x in 0..NAV_SECTOR_SIZE {
                     let index = (local_x + local_y * NAV_SECTOR_SIZE) as usize;
-                    if visited[index] {
+                    if data.component_ids[index] != -1 {
                         continue;
                     }
                     let seed = NavCell {
                         x: sector.0 * NAV_SECTOR_SIZE + local_x,
                         y: sector.1 * NAV_SECTOR_SIZE + local_y,
                     };
-                    if !self.navigation.is_walkable(seed) {
-                        visited[index] = true;
+                    if !navigation.is_walkable(seed) {
+                        data.component_ids[index] = -2;
                         continue;
                     }
-                    visited[index] = true;
+
+                    let component_id = data.components.len() as i16;
+                    data.component_ids[index] = component_id;
                     let mut queue = VecDeque::from([seed]);
                     let mut component = Vec::new();
                     while let Some(cell) = queue.pop_front() {
@@ -179,30 +186,42 @@ impl<'a> SectorNavigator<'a> {
                             let lx = next.x.rem_euclid(NAV_SECTOR_SIZE);
                             let ly = next.y.rem_euclid(NAV_SECTOR_SIZE);
                             let next_index = (lx + ly * NAV_SECTOR_SIZE) as usize;
-                            if visited[next_index] || !self.navigation.is_walkable(next) {
+                            if data.component_ids[next_index] != -1 {
                                 continue;
                             }
-                            visited[next_index] = true;
+                            if !navigation.is_walkable(next) {
+                                data.component_ids[next_index] = -2;
+                                continue;
+                            }
+                            data.component_ids[next_index] = component_id;
                             queue.push_back(next);
                         }
                     }
-                    result.push(component);
+                    data.components.push(component);
                 }
             }
-            result
+            data
         })
     }
 
-    fn node_for_cell(&mut self, cell: NavCell) -> Option<SectorNode> {
-        if !self.navigation.is_walkable(cell) {
+    fn node_for_cell(
+        &mut self,
+        cell: NavCell,
+        navigation: &NavigationGrid,
+    ) -> Option<SectorNode> {
+        if !navigation.is_walkable(cell) {
             return None;
         }
         let (x, y) = Self::sector_of(cell);
-        let component = self
-            .components_for((x, y))
-            .iter()
-            .position(|cells| cells.contains(&cell))?;
-        Some(SectorNode { x, y, component })
+        let lx = cell.x.rem_euclid(NAV_SECTOR_SIZE);
+        let ly = cell.y.rem_euclid(NAV_SECTOR_SIZE);
+        let index = (lx + ly * NAV_SECTOR_SIZE) as usize;
+        let component = self.sector_data((x, y), navigation).component_ids[index];
+        (component >= 0).then_some(SectorNode {
+            x,
+            y,
+            component: component as usize,
+        })
     }
 
     fn heuristic(a: SectorNode, b: SectorNode) -> u32 {
@@ -211,13 +230,14 @@ impl<'a> SectorNavigator<'a> {
             .saturating_mul(100)
     }
 
-    /// Searches the graph of connected sector-components. An edge exists only
-    /// where two walkable cells actually cross a shared sector boundary.
+    /// Searches connected sector-components. Edges exist only at real,
+    /// walkable crossings between adjacent sectors.
     fn route_waypoint(
         &mut self,
         start: SectorNode,
         goal: SectorNode,
         goal_cell: NavCell,
+        navigation: &NavigationGrid,
     ) -> Option<Vec2> {
         if start == goal {
             return Some(Self::cell_center(goal_cell));
@@ -244,7 +264,8 @@ impl<'a> SectorNavigator<'a> {
             }
 
             let cells = self
-                .components_for((current.x, current.y))
+                .sector_data((current.x, current.y), navigation)
+                .components
                 .get(current.component)?
                 .clone();
             for cell in cells {
@@ -264,10 +285,10 @@ impl<'a> SectorNavigator<'a> {
                         x: cell.x + dx,
                         y: cell.y + dy,
                     };
-                    if !self.navigation.is_walkable(neighbor) {
+                    if !navigation.is_walkable(neighbor) {
                         continue;
                     }
-                    let Some(next) = self.node_for_cell(neighbor) else {
+                    let Some(next) = self.node_for_cell(neighbor, navigation) else {
                         continue;
                     };
                     let next_cost = cost.saturating_add(100);
@@ -534,6 +555,7 @@ pub struct ZombieCrowd {
     simulation_tick: u64,
     sector_route_cache: HashMap<(SectorNode, SectorNode), Option<Vec2>>,
     sector_cache_revision: u64,
+    sector_navigator: SectorNavigator,
 }
 
 impl ZombieCrowd {
@@ -676,9 +698,13 @@ impl ZombieCrowd {
             self.sector_route_cache.clear();
             self.sector_cache_revision = self.navigation.revision;
         }
-        let mut sector_navigator = SectorNavigator::new(&self.navigation);
+        if self.sector_cache_revision != self.navigation.revision {
+            self.sector_route_cache.clear();
+            self.sector_navigator.sectors.clear();
+            self.sector_cache_revision = self.navigation.revision;
+        }
         let goal_cell = flow_field.goal_cell.unwrap_or(flow_anchor);
-        let goal_node = sector_navigator.node_for_cell(goal_cell);
+        let goal_node = self.sector_navigator.node_for_cell(goal_cell, &self.navigation);
         let mut source_nodes = Vec::with_capacity(zombie_count);
         let mut route_waypoints: HashMap<SectorNode, Option<Vec2>> = HashMap::new();
 
@@ -688,7 +714,7 @@ impl ZombieCrowd {
                 source_nodes.push(None);
                 continue;
             }
-            let source_node = sector_navigator.node_for_cell(source_cell);
+            let source_node = self.sector_navigator.node_for_cell(source_cell, &self.navigation);
             if let (Some(source_node), Some(goal_node)) = (source_node, goal_node) {
                 if !route_waypoints.contains_key(&source_node) {
                     let key = (source_node, goal_node);
@@ -696,7 +722,12 @@ impl ZombieCrowd {
                         *cached
                     } else {
                         let calculated =
-                            sector_navigator.route_waypoint(source_node, goal_node, goal_cell);
+                            self.sector_navigator.route_waypoint(
+                                source_node,
+                                goal_node,
+                                goal_cell,
+                                &self.navigation,
+                            );
                         if self.sector_route_cache.len() >= SECTOR_ROUTE_CACHE_CAPACITY {
                             self.sector_route_cache.clear();
                         }
@@ -1359,11 +1390,11 @@ mod tests {
     #[test]
     fn sector_navigation_returns_a_real_portal_between_open_sectors() {
         let navigation = NavigationGrid::default();
-        let mut navigator = SectorNavigator::new(&navigation);
-        let start = navigator.node_for_cell(NavCell { x: -20, y: 2 }).unwrap();
-        let goal = navigator.node_for_cell(NavCell { x: 20, y: 2 }).unwrap();
+        let mut navigator = SectorNavigator::default();
+        let start = navigator.node_for_cell(NavCell { x: -20, y: 2 }, &navigation).unwrap();
+        let goal = navigator.node_for_cell(NavCell { x: 20, y: 2 }, &navigation).unwrap();
         let waypoint = navigator
-            .route_waypoint(start, goal, NavCell { x: 20, y: 2 })
+            .route_waypoint(start, goal, NavCell { x: 20, y: 2 }, &navigation)
             .unwrap();
         let portal = NavCell::from_world(waypoint);
         assert!(navigation.is_walkable(portal));
@@ -1379,11 +1410,11 @@ mod tests {
             navigation.set_blocked(coordinate, 0, true);
             navigation.set_blocked(coordinate, NAV_SECTOR_SIZE - 1, true);
         }
-        let mut navigator = SectorNavigator::new(&navigation);
-        let start = navigator.node_for_cell(NavCell { x: 3, y: 3 }).unwrap();
-        let goal = navigator.node_for_cell(NavCell { x: 12, y: 3 }).unwrap();
+        let mut navigator = SectorNavigator::default();
+        let start = navigator.node_for_cell(NavCell { x: 3, y: 3 }, &navigation).unwrap();
+        let goal = navigator.node_for_cell(NavCell { x: 12, y: 3 }, &navigation).unwrap();
         assert!(navigator
-            .route_waypoint(start, goal, NavCell { x: 12, y: 3 })
+            .route_waypoint(start, goal, NavCell { x: 12, y: 3 }, &navigation)
             .is_none());
     }
 
