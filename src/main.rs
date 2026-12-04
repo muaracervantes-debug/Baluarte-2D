@@ -10,7 +10,7 @@ mod zombies;
 
 use std::{sync::Arc, time::Instant};
 
-use baluarte_2d::Terrain;
+use baluarte_2d::{Terrain, TileCoord};
 use glam::Vec2;
 
 use build_menu::{BuildMenu, BuildMenuAction};
@@ -44,6 +44,10 @@ struct App {
     build_menu: BuildMenu,
     resources: ResourceInventory,
     terrain: Terrain,
+    mouse_left_held: bool,
+    manual_mining_active: bool,
+    manual_mining_timer: f32,
+    manual_mining_target: Option<build_menu::GridCell>,
     performance: PerformanceMonitor,
     day_night: DayNightCycle,
     night_wave_director: NightWaveDirector,
@@ -67,6 +71,10 @@ impl Default for App {
             build_menu: BuildMenu::default(),
             resources: ResourceInventory::default(),
             terrain: Terrain::new(),
+            mouse_left_held: false,
+            manual_mining_active: false,
+            manual_mining_timer: 0.0,
+            manual_mining_target: None,
             performance: PerformanceMonitor::new(),
             day_night: DayNightCycle::default(),
             night_wave_director: NightWaveDirector::default(),
@@ -177,6 +185,46 @@ impl App {
         }
     }
 
+    fn stop_manual_mining(&mut self) {
+        self.mouse_left_held = false;
+        self.manual_mining_active = false;
+        self.manual_mining_timer = 0.0;
+        self.manual_mining_target = None;
+    }
+
+    /// Holding the left mouse button on a terrain cell yields one resource per
+    /// second. Changing the hovered cell restarts the one-second mining timer.
+    fn update_manual_mining(&mut self, delta_seconds: f32, viewport: Vec2) {
+        if !self.mouse_left_held
+            || !self.manual_mining_active
+            || self.pause_menu.is_paused()
+            || self.build_menu.is_open()
+            || self.build_menu.is_placing_structure()
+        {
+            self.manual_mining_timer = 0.0;
+            self.manual_mining_target = None;
+            return;
+        }
+
+        let cell = self.build_menu.cell_under_cursor(viewport, &self.camera);
+        if self.manual_mining_target != Some(cell) {
+            self.manual_mining_target = Some(cell);
+            self.manual_mining_timer = 0.0;
+        }
+
+        if self.build_menu.is_cell_occupied(cell) {
+            self.manual_mining_timer = 0.0;
+            return;
+        }
+
+        self.manual_mining_timer += delta_seconds.max(0.0);
+        while self.manual_mining_timer >= 1.0 {
+            self.manual_mining_timer -= 1.0;
+            let tile = self.terrain.get_tile(TileCoord::new(cell.x, cell.y));
+            self.resources.add(ResourceInventory::mined_from(tile));
+        }
+    }
+
     fn handle_build_menu_action(&mut self, action: BuildMenuAction) {
         match action {
             BuildMenuAction::None => {}
@@ -196,6 +244,21 @@ impl App {
                 log::debug!("Construction menu closed.");
             }
             BuildMenuAction::PlaceStructure(kind, anchor) => {
+                let cost = kind.crafting_cost();
+                if !self.resources.can_afford(cost) {
+                    log::warn!(
+                        "Cannot craft {:?}: insufficient resources. Required iron={}, stone={}, coal={}; available iron={}, stone={}, coal={}",
+                        kind,
+                        cost.iron,
+                        cost.stone,
+                        cost.coal,
+                        self.resources.iron,
+                        self.resources.stone,
+                        self.resources.coal
+                    );
+                    return;
+                }
+
                 if !self.build_menu.can_place(kind, anchor) {
                     log::warn!(
                         "Cannot place {:?} at ({}, {}): the footprint overlaps another structure.",
@@ -221,6 +284,10 @@ impl App {
                 }
 
                 if self.build_menu.add_structure(kind, anchor) {
+                    // The resource check above and this deduction run on the
+                    // same event thread, so the recipe cannot become stale here.
+                    let spent = self.resources.try_spend(cost);
+                    debug_assert!(spent, "resources changed between recipe check and deduction");
                     for cell in footprint {
                         self.zombies
                             .set_navigation_cell_blocked(cell.x, cell.y, true);
@@ -339,6 +406,7 @@ impl ApplicationHandler for App {
                     if pressed && !event.repeat {
                         match key {
                             KeyCode::KeyE => {
+                                self.stop_manual_mining();
                                 let open = self.build_menu.toggle();
                                 log::info!(
                                     "Construction menu {}.",
@@ -377,14 +445,28 @@ impl ApplicationHandler for App {
             } => {
                 let size = window.inner_size();
                 let viewport = Vec2::new(size.width as f32, size.height as f32);
+                self.mouse_left_held = true;
+                self.manual_mining_timer = 0.0;
+                self.manual_mining_target = None;
                 if self.pause_menu.is_paused() {
+                    self.manual_mining_active = false;
                     let action = self.pause_menu.handle_mouse_click(viewport);
                     self.handle_pause_action(action);
                 } else {
+                    let was_menu_open = self.build_menu.is_open();
+                    let was_placing = self.build_menu.is_placing_structure();
                     let action = self.build_menu.left_click(viewport, &self.camera);
+                    self.manual_mining_active = !was_menu_open
+                        && !was_placing
+                        && action == BuildMenuAction::None;
                     self.handle_build_menu_action(action);
                 }
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => self.stop_manual_mining(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
@@ -406,7 +488,10 @@ impl ApplicationHandler for App {
                     self.camera.zoom_by(amount);
                 }
             }
-            WindowEvent::Focused(false) => self.input.reset(),
+            WindowEvent::Focused(false) => {
+                self.input.reset();
+                self.stop_manual_mining();
+            }
             WindowEvent::Occluded(false) => window.request_redraw(),
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
@@ -420,6 +505,7 @@ impl ApplicationHandler for App {
                 let frame_delta = elapsed_seconds.min(0.05);
                 if !self.pause_menu.is_paused() {
                     self.player.update(self.input.direction(), frame_delta);
+                    self.camera.follow(self.player.position());
                     self.day_night.update(elapsed_seconds);
                     let night_groups = self.night_wave_director.update(
                         frame_delta,
@@ -434,7 +520,12 @@ impl ApplicationHandler for App {
                     // A small step cap prevents a spiral of death after a long stall.
                     self.simulation_accumulator =
                         (self.simulation_accumulator + frame_delta).min(ZOMBIE_FIXED_STEP * 4.0);
+                    let mining_viewport = Vec2::new(
+                        window.inner_size().width as f32,
+                        window.inner_size().height as f32,
+                    );
                     while self.simulation_accumulator >= ZOMBIE_FIXED_STEP {
+                        self.update_manual_mining(ZOMBIE_FIXED_STEP, mining_viewport);
                         self.zombies
                             .set_structure_targets(self.build_menu.zombie_attraction_targets());
                         self.zombies
@@ -465,7 +556,6 @@ impl ApplicationHandler for App {
                             .update_turrets(ZOMBIE_FIXED_STEP, &mut self.zombies);
                         self.simulation_accumulator -= ZOMBIE_FIXED_STEP;
                     }
-                    self.camera.follow(self.player.position());
                     let viewport = Vec2::new(
                         window.inner_size().width as f32,
                         window.inner_size().height as f32,
