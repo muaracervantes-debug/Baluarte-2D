@@ -1233,11 +1233,8 @@ impl ZombieCrowd {
                             continue;
                         }
                         let position = positions[index];
-                        let (zombie_target, special_target) = Self::preferred_target(
-                            position,
-                            target,
-                            structure_targets,
-                        );
+                        let (zombie_target, special_target) =
+                            Self::preferred_target(position, target, structure_targets);
                         let to_target = zombie_target - position;
                         let distance_squared = to_target.length_squared();
                         let interval = Self::update_interval(distance_squared);
@@ -1302,11 +1299,8 @@ impl ZombieCrowd {
                     continue;
                 }
                 let position = self.positions[index];
-                let (zombie_target, special_target) = Self::preferred_target(
-                    position,
-                    target,
-                    &self.structure_targets,
-                );
+                let (zombie_target, special_target) =
+                    Self::preferred_target(position, target, &self.structure_targets);
                 let to_target = zombie_target - position;
                 let distance_squared = to_target.length_squared();
                 let interval = Self::update_interval(distance_squared);
@@ -2387,19 +2381,13 @@ mod tests {
     fn alarm_splits_group_members_between_alarm_and_player_targets() {
         let alarm = Vec2::new(100.0, 0.0);
         let player_target = Vec2::new(-900.0, 0.0);
-        let (inside, special) = ZombieCrowd::preferred_target(
-            Vec2::ZERO,
-            player_target,
-            &[(alarm, true)],
-        );
+        let (inside, special) =
+            ZombieCrowd::preferred_target(Vec2::ZERO, player_target, &[(alarm, true)]);
         assert_eq!(inside, alarm);
         assert!(special);
 
-        let (outside, is_special) = ZombieCrowd::preferred_target(
-            Vec2::new(3_000.0, 0.0),
-            player_target,
-            &[(alarm, true)],
-        );
+        let (outside, is_special) =
+            ZombieCrowd::preferred_target(Vec2::new(3_000.0, 0.0), player_target, &[(alarm, true)]);
         assert_eq!(outside, player_target);
         assert!(!is_special);
     }
