@@ -660,7 +660,7 @@ mod tests {
     fn holding_left_mouse_mines_ground_once_per_second_until_released() {
         let mut app = App::default();
         let viewport = Vec2::new(1280.0, 720.0);
-        app.terrain.set_tile(TileCoord::new(0, 0), Tile::Grass);
+        app.terrain.set_tile(TileCoord::new(0, 0), Tile::Dirt);
         app.build_menu.set_cursor_position(viewport * 0.5);
         app.mouse_left_held = true;
         app.manual_mining_active = true;
@@ -675,6 +675,20 @@ mod tests {
         app.stop_manual_mining();
         app.update_manual_mining(2.0, viewport);
         assert_eq!(app.resources.stone, 2);
+    }
+
+    #[test]
+    fn holding_left_mouse_on_grass_does_not_give_resources() {
+        let mut app = App::default();
+        let viewport = Vec2::new(1280.0, 720.0);
+        app.terrain.set_tile(TileCoord::new(0, 0), Tile::Grass);
+        app.build_menu.set_cursor_position(viewport * 0.5);
+        app.mouse_left_held = true;
+        app.manual_mining_active = true;
+
+        app.update_manual_mining(2.0, viewport);
+
+        assert_eq!(app.resources, ResourceInventory::EMPTY);
     }
 
     #[test]
