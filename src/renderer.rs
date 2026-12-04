@@ -672,7 +672,14 @@ fn append_centered_text(
     let character_advance = 6.0 * pixel_size;
     let width = text.chars().count() as f32 * character_advance - pixel_size;
     let left = center_x - width * 0.5;
-    append_bitmap_text(vertices, viewport, Vec2::new(left, top), text, pixel_size, color);
+    append_bitmap_text(
+        vertices,
+        viewport,
+        Vec2::new(left, top),
+        text,
+        pixel_size,
+        color,
+    );
 }
 
 fn append_bitmap_text(
@@ -750,18 +757,10 @@ fn bitmap_glyph(character: char) -> [u8; 7] {
     }
 }
 
-fn append_screen_rect(
-    vertices: &mut Vec<Vertex>,
-    viewport: Vec2,
-    rect: UiRect,
-    color: [f32; 4],
-) {
+fn append_screen_rect(vertices: &mut Vec<Vertex>, viewport: Vec2, rect: UiRect, color: [f32; 4]) {
     let width = viewport.x.max(1.0);
     let height = viewport.y.max(1.0);
-    let min = Vec2::new(
-        rect.left * 2.0 / width - 1.0,
-        1.0 - rect.top * 2.0 / height,
-    );
+    let min = Vec2::new(rect.left * 2.0 / width - 1.0, 1.0 - rect.top * 2.0 / height);
     let max = Vec2::new(
         (rect.left + rect.width) * 2.0 / width - 1.0,
         1.0 - (rect.top + rect.height) * 2.0 / height,
