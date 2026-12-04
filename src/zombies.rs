@@ -1450,7 +1450,8 @@ mod tests {
             .sector_navigator
             .node_for_cell(cell, &crowd.navigation)
             .is_none());
-        assert_eq!(crowd.sector_navigator.sectors.len(), 1);
+        // A blocked cell is rejected before sector data needs to be rebuilt.
+        assert_eq!(crowd.sector_navigator.sectors.len(), 0);
     }
 
     #[test]
