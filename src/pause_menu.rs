@@ -334,11 +334,13 @@ mod tests {
         );
         assert_eq!(menu.quantity_input().len(), MAX_INPUT_DIGITS);
 
-        menu.handle_key(KeyCode::Backspace, true, 0);
-        assert_eq!(menu.message(), "");
+        menu.handle_key(KeyCode::Delete, true, 0);
+        for key in [KeyCode::Digit2, KeyCode::Digit5, KeyCode::Digit0] {
+            menu.handle_key(key, true, 0);
+        }
         assert_eq!(
             menu.handle_key(KeyCode::Enter, true, 0),
-            PauseMenuAction::Spawn(1_111_111_111)
+            PauseMenuAction::Spawn(250)
         );
     }
 
