@@ -44,7 +44,7 @@ cargo fmt --all -- --check
 
 - **WASD:** movimentar o jogador.
 - **Scroll do mouse:** aproximar e afastar a câmera.
-- **Z:** adicionar manualmente uma onda de até 1.000 zumbis de teste (limite total atual: 5.000).
+- **Z:** adicionar manualmente uma onda de até 1.000 zumbis de teste (limite total atual: 1.000).
 - **X:** remover todos os zumbis de teste.
 - **Esc:** fechar a janela.
 
