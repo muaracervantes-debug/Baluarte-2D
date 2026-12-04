@@ -84,8 +84,18 @@ impl App {
             .zombies
             .spawn_debug_zombies(self.player.position(), requested)
             .map_err(|error| format!("Memória insuficiente para criar os zumbis: {error}"))?;
-        self.zombies
-            .fill_render_positions(1.0, &mut self.render_positions);
+        self.zombies.fill_render_positions_in_bounds(
+            1.0,
+            self.camera.position() - self.camera.half_view_size(Vec2::new(
+                WINDOW_WIDTH as f32,
+                WINDOW_HEIGHT as f32,
+            )),
+            self.camera.position() + self.camera.half_view_size(Vec2::new(
+                WINDOW_WIDTH as f32,
+                WINDOW_HEIGHT as f32,
+            )),
+            &mut self.render_positions,
+        );
         Ok(added)
     }
 
@@ -280,13 +290,27 @@ impl ApplicationHandler for App {
                             .update(ZOMBIE_FIXED_STEP, self.player.position());
                         self.simulation_accumulator -= ZOMBIE_FIXED_STEP;
                     }
+                    self.camera.follow(self.player.position());
+                    let viewport = Vec2::new(
+                        window.inner_size().width as f32,
+                        window.inner_size().height as f32,
+                    );
+                    let half_view = self.camera.half_view_size(viewport);
+                    // Add a small margin so zombies entering the screen are
+                    // already in the render list on the next frame.
+                    let render_margin = Vec2::splat(13.0);
+                    let min_world = self.camera.position() - half_view - render_margin;
+                    let max_world = self.camera.position() + half_view + render_margin;
                     let interpolation = self.simulation_accumulator / ZOMBIE_FIXED_STEP;
-                    self.zombies
-                        .fill_render_positions(interpolation, &mut self.render_positions);
+                    self.zombies.fill_render_positions_in_bounds(
+                        interpolation,
+                        min_world,
+                        max_world,
+                        &mut self.render_positions,
+                    );
                 } else {
                     self.simulation_accumulator = 0.0;
                 }
-                self.camera.follow(self.player.position());
 
                 let current_minute = self.day_night.time_of_day_minutes();
                 let zombie_count = self.zombies.len();
