@@ -1,3 +1,4 @@
+mod build_menu;
 mod day_night;
 mod game;
 mod logging;
@@ -10,6 +11,7 @@ use std::{sync::Arc, time::Instant};
 
 use glam::Vec2;
 
+use build_menu::{BuildMenu, BuildMenuAction};
 use day_night::DayNightCycle;
 use game::{Camera, Player, PlayerInput};
 use metrics::PerformanceMonitor;
@@ -36,6 +38,7 @@ struct App {
     camera: Camera,
     input: PlayerInput,
     pause_menu: PauseMenu,
+    build_menu: BuildMenu,
     performance: PerformanceMonitor,
     day_night: DayNightCycle,
     zombies: ZombieCrowd,
@@ -55,6 +58,7 @@ impl Default for App {
             camera: Camera::default(),
             input: PlayerInput::default(),
             pause_menu: PauseMenu::default(),
+            build_menu: BuildMenu::default(),
             performance: PerformanceMonitor::new(),
             day_night: DayNightCycle::default(),
             zombies: ZombieCrowd::default(),
@@ -127,6 +131,38 @@ impl App {
             },
         }
     }
+
+    fn handle_build_menu_action(&mut self, action: BuildMenuAction, viewport: Vec2) {
+        match action {
+            BuildMenuAction::None => {}
+            BuildMenuAction::WallSelected => {
+                log::info!("Wall selected. Click on the ground to place it; right-click cancels.");
+            }
+            BuildMenuAction::MenuClosed => {
+                log::debug!("Construction menu closed.");
+            }
+            BuildMenuAction::PlaceWall(cell) => {
+                if self.zombies.is_navigation_cell_occupied(cell.x, cell.y) {
+                    log::warn!(
+                        "Cannot place a wall at ({}, {}): a zombie is occupying that cell.",
+                        cell.x,
+                        cell.y
+                    );
+                    return;
+                }
+                if self.build_menu.add_wall(cell) {
+                    self.zombies.set_navigation_cell_blocked(cell.x, cell.y, true);
+                    log::info!(
+                        "Wall placed at navigation cell ({}, {}) / world center {:?}.",
+                        cell.x,
+                        cell.y,
+                        cell.world_center()
+                    );
+                }
+            }
+        }
+        let _ = viewport;
+    }
 }
 
 impl ApplicationHandler for App {
@@ -194,6 +230,7 @@ impl ApplicationHandler for App {
                     let pressed = event.state == ElementState::Pressed;
 
                     if key == KeyCode::Escape && pressed && !event.repeat {
+                        self.build_menu.cancel();
                         self.pause_menu.toggle();
                         self.input.reset();
                         self.simulation_accumulator = 0.0;
@@ -220,6 +257,13 @@ impl ApplicationHandler for App {
 
                     if pressed && !event.repeat {
                         match key {
+                            KeyCode::KeyE => {
+                                let open = self.build_menu.toggle();
+                                log::info!(
+                                    "Construction menu {}.",
+                                    if open { "opened" } else { "closed" }
+                                );
+                            }
                             KeyCode::KeyZ => match self.spawn_zombies(1_000) {
                                 Ok(added) => log::info!(
                                     "Manual debug spawn: {added} zombies added; total: {} in {} hordes.",
@@ -241,20 +285,32 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.pause_menu
-                    .set_cursor_position(Vec2::new(position.x as f32, position.y as f32));
+                let cursor = Vec2::new(position.x as f32, position.y as f32);
+                self.pause_menu.set_cursor_position(cursor);
+                self.build_menu.set_cursor_position(cursor);
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
             } => {
+                let size = window.inner_size();
+                let viewport = Vec2::new(size.width as f32, size.height as f32);
                 if self.pause_menu.is_paused() {
-                    let size = window.inner_size();
-                    let action = self
-                        .pause_menu
-                        .handle_mouse_click(Vec2::new(size.width as f32, size.height as f32));
+                    let action = self.pause_menu.handle_mouse_click(viewport);
                     self.handle_pause_action(action);
+                } else {
+                    let action = self.build_menu.left_click(viewport, &self.camera);
+                    self.handle_build_menu_action(action, viewport);
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                if !self.pause_menu.is_paused() && self.build_menu.right_click() {
+                    log::info!("Wall placement cancelled.");
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -319,7 +375,7 @@ impl ApplicationHandler for App {
                     || self.last_title_zombie_count != Some(zombie_count)
                 {
                     window.set_title(&format!(
-                        "Baluarte 2D | {} | {} | Zumbis: {} | Z: +1000 | X: limpar | Esc: pausar",
+                        "Baluarte 2D | {} | {} | Zumbis: {} | E: construir | Z: +1000 | X: limpar | Esc: pausar",
                         self.day_night.time_string(),
                         self.day_night.period().label(),
                         zombie_count
@@ -338,6 +394,7 @@ impl ApplicationHandler for App {
                         self.day_night.daylight_factor(),
                         &performance_snapshot,
                         self.pause_menu.is_paused().then_some(&self.pause_menu),
+                        &self.build_menu,
                     );
                 }
             }
