@@ -139,6 +139,7 @@ mod gpu_pdh {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct PdhDataItemPathElementsW {
         machine_name: *mut u16,
         object_guid: Guid,
@@ -147,6 +148,7 @@ mod gpu_pdh {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct PdhCounterPathElementsW {
         machine_name: *mut u16,
         object_name: *mut u16,

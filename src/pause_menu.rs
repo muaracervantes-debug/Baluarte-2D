@@ -138,7 +138,7 @@ impl PauseMenu {
         &mut self,
         key: KeyCode,
         pressed: bool,
-        _current_zombie_count: usize,
+        __current_zombie_count: usize,
     ) -> PauseMenuAction {
         if !self.paused || !pressed {
             return PauseMenuAction::None;
@@ -146,7 +146,7 @@ impl PauseMenu {
 
         match key {
             KeyCode::Enter | KeyCode::NumpadEnter => {
-                return self.request_spawn(current_zombie_count);
+                return self.request_spawn(_current_zombie_count);
             }
             KeyCode::Backspace => {
                 if self.input_focused {
@@ -190,7 +190,7 @@ impl PauseMenu {
     pub fn handle_mouse_click(
         &mut self,
         viewport: Vec2,
-        current_zombie_count: usize,
+        _current_zombie_count: usize,
     ) -> PauseMenuAction {
         if !self.paused {
             return PauseMenuAction::None;
@@ -198,7 +198,7 @@ impl PauseMenu {
 
         let layout = PauseMenuLayout::new(viewport);
         if layout.spawn_button.contains(self.cursor_position) {
-            return self.request_spawn(current_zombie_count);
+            return self.request_spawn(_current_zombie_count);
         }
 
         if layout.resume_button.contains(self.cursor_position) {
@@ -220,7 +220,7 @@ impl PauseMenu {
         PauseMenuLayout::new(viewport)
     }
 
-        fn request_spawn(&mut self, _current_zombie_count: usize) -> PauseMenuAction { -> PauseMenuAction {
+        fn request_spawn(&mut self, __current_zombie_count: usize) -> PauseMenuAction { -> PauseMenuAction {
         if self.input_overflowed {
             self.message = "VALOR EXCEDE O TAMANHO PERMITIDO".to_owned();
             return PauseMenuAction::None;
