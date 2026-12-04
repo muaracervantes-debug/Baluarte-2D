@@ -389,10 +389,9 @@ impl ZombieCrowd {
         if rebuild {
             self.flow_field = Some(FlowField::build(target_cell, &self.navigation));
         }
-        let flow_field = self.flow_field.as_ref().expect("flow field was initialized");
-
         self.rebuild_spatial_hash();
         self.next_velocities.resize(self.len(), Vec2::ZERO);
+        let flow_field = self.flow_field.as_ref().expect("flow field was initialized");
 
         // Hordes are processed as contiguous ranges. All currently use the same
         // target and therefore share the same flow field and navigation solve.
@@ -432,7 +431,7 @@ impl ZombieCrowd {
     /// Fills a caller-owned render buffer; capacity is reused across frames.
     pub fn fill_render_positions(&self, alpha: f32, output: &mut Vec<Vec2>) {
         output.clear();
-        output.reserve(self.len().saturating_sub(output.capacity()));
+        output.reserve(self.len());
         let alpha = alpha.clamp(0.0, 1.0);
         for index in 0..self.len() {
             output.push(
