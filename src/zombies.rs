@@ -487,12 +487,13 @@ impl ZombieCrowd {
         // immutable position/spatial snapshots from the start of this phase.
         let worker_count = Self::parallel_worker_count(zombie_count);
         let positions = &self.positions;
+        let velocities = &self.velocities;
         let spatial_buckets = &self.spatial_buckets;
         let flow_field = self
             .flow_fields
             .front()
             .expect("flow field cache was initialized");
-        let mut update_steering = |start: usize,
+        let update_steering = |start: usize,
                                    next_velocities: &mut [Vec2],
                                    collision_due: &mut [u8]| {
             for (offset, (next_velocity, due)) in next_velocities
@@ -506,7 +507,7 @@ impl ZombieCrowd {
                 let distance_squared = to_target.length_squared();
                 let interval = Self::update_interval(distance_squared);
                 if !Self::should_update(index, tick, interval) {
-                    *next_velocity = self.velocities[index];
+                    *next_velocity = velocities[index];
                     *due = 0;
                     continue;
                 }
@@ -550,7 +551,7 @@ impl ZombieCrowd {
                     .enumerate()
                 {
                     let start = chunk_index * chunk_size;
-                    let update = &mut update_steering;
+                    let update = &update_steering;
                     scope.spawn(move || update(start, velocity_chunk, due_chunk));
                 }
             });
@@ -558,24 +559,12 @@ impl ZombieCrowd {
 
         // Integrate positions in parallel. Every worker owns a disjoint range;
         // no zombie reads another zombie's partially-updated position.
-        let integrate = |start: usize,
-                         positions_chunk: &mut [Vec2],
-                         previous_chunk: &mut [Vec2],
-                         velocities_chunk: &mut [Vec2]| {
-            for offset in 0..positions_chunk.len() {
-                let index = start + offset;
-                previous_chunk[offset] = positions_chunk[offset];
-                velocities_chunk[offset] = self.next_velocities[index];
-                positions_chunk[offset] += velocities_chunk[offset] * delta_seconds;
-            }
-        };
         if worker_count == 1 {
-            integrate(
-                0,
-                &mut self.positions[..zombie_count],
-                &mut self.previous_positions[..zombie_count],
-                &mut self.velocities[..zombie_count],
-            );
+            for index in 0..zombie_count {
+                self.previous_positions[index] = self.positions[index];
+                self.velocities[index] = self.next_velocities[index];
+                self.positions[index] += self.velocities[index] * delta_seconds;
+            }
         } else {
             let chunk_size = zombie_count.div_ceil(worker_count);
             std::thread::scope(|scope| {
@@ -604,10 +593,11 @@ impl ZombieCrowd {
         self.rebuild_spatial_hash();
         let positions = &self.positions;
         let spatial_buckets = &self.spatial_buckets;
-        let mut calculate_collisions = |start: usize, corrections: &mut [Vec2]| {
+        let collision_due = &self.collision_due;
+        let calculate_collisions = |start: usize, corrections: &mut [Vec2]| {
             for (offset, correction) in corrections.iter_mut().enumerate() {
                 let index = start + offset;
-                *correction = if self.collision_due[index] != 0 {
+                *correction = if collision_due[index] != 0 {
                     Self::collision_correction_from(
                         positions,
                         spatial_buckets,
@@ -629,7 +619,7 @@ impl ZombieCrowd {
                     .enumerate()
                 {
                     let start = chunk_index * chunk_size;
-                    let calculate = &mut calculate_collisions;
+                    let calculate = &calculate_collisions;
                     scope.spawn(move || calculate(start, correction_chunk));
                 }
             });
