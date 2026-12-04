@@ -398,9 +398,9 @@ impl BuildMenu {
             .collect()
     }
 
-    /// Each mineradora produces once per second. Every tile below its 2x2
-    /// footprint contributes one unit: grass gives stone, coal gives coal,
-    /// and iron gives iron. Mixed deposits therefore produce mixed output.
+    /// Each mineradora produces once per second from resource deposits under
+    /// its 2x2 footprint: exposed stone, coal and iron. Grass and dirt are not
+    /// automated resource nodes; those tiles can only be mined manually.
     pub fn update_mineradoras(
         &mut self,
         delta_seconds: f32,
