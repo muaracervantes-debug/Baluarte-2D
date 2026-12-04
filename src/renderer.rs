@@ -66,7 +66,10 @@ impl Renderer {
         } else {
             wgpu::Backends::all()
         };
-        log::info!("Enabled graphics backends: {:?}", instance_descriptor.backends);
+        log::info!(
+            "Enabled graphics backends: {:?}",
+            instance_descriptor.backends
+        );
         let instance = wgpu::Instance::new(instance_descriptor);
         let surface = instance.create_surface(window.clone()).map_err(|error| {
             log::error!("Could not create the graphics surface: {error}");
