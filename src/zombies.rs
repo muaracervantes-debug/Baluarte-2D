@@ -2033,13 +2033,4 @@ mod tests {
         assert!(crowd.is_empty());
         assert_eq!(crowd.horde_count(), 0);
     }
-}    #[test]
-    fn clear_keeps_the_crowd_ready_for_reuse() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_wave(Vec2::ZERO).unwrap();
-        crowd.clear();
-
-        assert!(crowd.is_empty());
-        assert_eq!(crowd.horde_count(), 0);
-    }
 }
