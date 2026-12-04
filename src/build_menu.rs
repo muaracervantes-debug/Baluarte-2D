@@ -206,7 +206,7 @@ impl BuildMenuLayout {
                 left: 16.0 * scale,
                 top: 128.0 * scale,
                 width: 304.0 * scale,
-                height: 132.0 * scale,
+                height: 188.0 * scale,
             },
             wall_button: UiRect {
                 left: 28.0 * scale,
@@ -354,6 +354,10 @@ impl BuildMenu {
         kind.footprint_cells(anchor)
             .iter()
             .all(|cell| !self.occupied_cells.contains_key(cell))
+    }
+
+    pub fn is_cell_occupied(&self, cell: GridCell) -> bool {
+        self.occupied_cells.contains_key(&cell)
     }
 
     /// Inserts a structure and reserves every cell in its footprint.
