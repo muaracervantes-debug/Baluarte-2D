@@ -231,7 +231,7 @@ struct StageSummary {
 }
 
 impl StageSummary {
-    fn from_diagnostics(samples: &[ZombieFrameDiagnostics], portal_capacity: usize) -> Self {
+    fn from_diagnostics(samples: &[ZombieFrameDiagnostics]) -> Self {
         let collect = |select: fn(&ZombieFrameDiagnostics) -> f64| {
             TimingSummary::from_samples(&samples.iter().map(select).collect::<Vec<_>>())
         };
@@ -269,7 +269,7 @@ struct CacheSummary {
 }
 
 impl CacheSummary {
-    fn from_diagnostics(samples: &[ZombieFrameDiagnostics]) -> Self {
+    fn from_diagnostics(samples: &[ZombieFrameDiagnostics], portal_capacity: usize) -> Self {
         let count = samples.len().max(1) as f64;
         let sum = |select: fn(&ZombieFrameDiagnostics) -> usize| {
             samples.iter().map(select).sum::<usize>() as f64 / count
