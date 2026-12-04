@@ -666,7 +666,8 @@ impl ZombieCrowd {
         // after the last spatial-hash rebuild. Inspect a one-bucket margin so
         // placement validation cannot miss a zombie crossing a bucket edge.
         for bucket_y in first_y.saturating_sub(1)..first_y.saturating_add(buckets_per_cell + 1) {
-            for bucket_x in first_x.saturating_sub(1)..first_x.saturating_add(buckets_per_cell + 1) {
+            for bucket_x in first_x.saturating_sub(1)..first_x.saturating_add(buckets_per_cell + 1)
+            {
                 let bucket = NavCell {
                     x: bucket_x,
                     y: bucket_y,
@@ -1998,14 +1999,8 @@ mod tests {
         let mut navigation = NavigationGrid::default();
         navigation.set_blocked(0, 0, true);
 
-        assert!(!navigation.has_clear_line(
-            NavCell { x: -1, y: 0 },
-            NavCell { x: 1, y: 0 },
-        ));
-        assert!(navigation.has_clear_line(
-            NavCell { x: -1, y: 1 },
-            NavCell { x: 1, y: 1 },
-        ));
+        assert!(!navigation.has_clear_line(NavCell { x: -1, y: 0 }, NavCell { x: 1, y: 0 },));
+        assert!(navigation.has_clear_line(NavCell { x: -1, y: 1 }, NavCell { x: 1, y: 1 },));
     }
 
     #[test]

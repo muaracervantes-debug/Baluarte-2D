@@ -10,9 +10,9 @@ use winit::{dpi::PhysicalSize, window::Window};
 use crate::{
     build_menu::{BuildMenu, BuildMenuLayout, WallCell},
     game::{Camera, Player},
-    zombies,
     metrics::PerformanceSnapshot,
     pause_menu::{PauseMenu, UiRect},
+    zombies,
 };
 
 const WORLD_TILE_SIZE: f32 = 32.0;
