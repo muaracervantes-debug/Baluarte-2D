@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, mem::size_of, sync::Arc};
 
-use baluarte_2d::CHUNK_SIZE;
+use baluarte_2d::{Terrain, Tile, TileCoord, CHUNK_SIZE};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 use winit::{dpi::PhysicalSize, window::Window};
@@ -359,6 +359,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         pause_menu: Option<&PauseMenu>,
         build_menu: &BuildMenu,
         resources: &ResourceInventory,
+        terrain: &Terrain,
     ) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -392,7 +393,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             append_pause_menu(&mut self.vertices, viewport, zombie_count, menu);
             self.vertices.len()
         } else {
-            build_world_vertices(&mut self.vertices, camera, viewport, lighting);
+            build_world_vertices(&mut self.vertices, camera, viewport, lighting, terrain);
             append_placed_structures(&mut self.vertices, camera, viewport, build_menu);
             if let Some((kind, anchor)) = build_menu.preview(viewport, camera) {
                 append_structure_preview(&mut self.vertices, camera, viewport, kind, anchor);
@@ -532,6 +533,12 @@ fn create_zombie_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu
 #[derive(Debug, Clone, Copy)]
 struct WorldLighting {
     background: [f32; 4],
+    grass: [f32; 4],
+    coal: [f32; 4],
+    iron: [f32; 4],
+    dirt: [f32; 4],
+    stone: [f32; 4],
+    water: [f32; 4],
     cell_grid: [f32; 4],
     chunk_grid: [f32; 4],
 }
@@ -543,6 +550,42 @@ impl WorldLighting {
                 NIGHT_BACKGROUND,
                 TWILIGHT_BACKGROUND,
                 DAY_BACKGROUND,
+                daylight_factor,
+            ),
+            grass: day_night_color(
+                [0.025, 0.075, 0.028, 1.0],
+                [0.12, 0.26, 0.10, 1.0],
+                [0.22, 0.46, 0.19, 1.0],
+                daylight_factor,
+            ),
+            coal: day_night_color(
+                [0.055, 0.060, 0.062, 1.0],
+                [0.14, 0.15, 0.15, 1.0],
+                [0.24, 0.25, 0.25, 1.0],
+                daylight_factor,
+            ),
+            iron: day_night_color(
+                [0.20, 0.21, 0.22, 1.0],
+                [0.40, 0.42, 0.43, 1.0],
+                [0.67, 0.69, 0.70, 1.0],
+                daylight_factor,
+            ),
+            dirt: day_night_color(
+                [0.07, 0.045, 0.025, 1.0],
+                [0.24, 0.15, 0.08, 1.0],
+                [0.43, 0.28, 0.15, 1.0],
+                daylight_factor,
+            ),
+            stone: day_night_color(
+                [0.10, 0.11, 0.12, 1.0],
+                [0.30, 0.31, 0.32, 1.0],
+                [0.52, 0.54, 0.56, 1.0],
+                daylight_factor,
+            ),
+            water: day_night_color(
+                [0.015, 0.035, 0.10, 1.0],
+                [0.04, 0.17, 0.28, 1.0],
+                [0.08, 0.35, 0.62, 1.0],
                 daylight_factor,
             ),
             cell_grid: day_night_color(
@@ -576,14 +619,13 @@ fn day_night_color(
     })
 }
 
-/// Builds a lightweight reference grid from the camera's visible world bounds,
-/// then adds the player square. This grid visualizes cell/chunk spacing only;
-/// it does not generate or populate terrain data.
+/// Draws procedural terrain tiles first, then overlays the cell/chunk grid.
 fn build_world_vertices(
     vertices: &mut Vec<Vertex>,
     camera: &Camera,
     viewport: Vec2,
     lighting: WorldLighting,
+    terrain: &Terrain,
 ) {
     let half_view = camera.half_view_size(viewport);
     let min_world = camera.position() - half_view;
@@ -593,6 +635,33 @@ fn build_world_vertices(
     let last_x = (max_world.x / WORLD_TILE_SIZE).ceil() as i64;
     let first_y = (min_world.y / WORLD_TILE_SIZE).floor() as i64;
     let last_y = (max_world.y / WORLD_TILE_SIZE).ceil() as i64;
+
+    // Fill only visible cells; reads from unallocated terrain are generated
+    // deterministically and never allocate chunks.
+    for tile_y in first_y..last_y {
+        for tile_x in first_x..last_x {
+            let tile = terrain.get_tile(TileCoord::new(tile_x as i32, tile_y as i32));
+            let color = match tile {
+                Tile::Empty | Tile::Grass => lighting.grass,
+                Tile::Coal => lighting.coal,
+                Tile::Iron => lighting.iron,
+                Tile::Dirt => lighting.dirt,
+                Tile::Stone => lighting.stone,
+                Tile::Water => lighting.water,
+            };
+            append_world_rect(
+                vertices,
+                camera,
+                viewport,
+                Vec2::new(
+                    (tile_x as f32 + 0.5) * WORLD_TILE_SIZE,
+                    (tile_y as f32 + 0.5) * WORLD_TILE_SIZE,
+                ),
+                Vec2::splat(WORLD_TILE_SIZE),
+                color,
+            );
+        }
+    }
 
     for tile_x in first_x..=last_x {
         let is_chunk_edge = tile_x.rem_euclid(CHUNK_SIZE as i64) == 0;
