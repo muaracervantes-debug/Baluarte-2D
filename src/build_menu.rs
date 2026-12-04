@@ -273,6 +273,10 @@ impl BuildMenu {
     /// instantly kills the nearest target and the turret waits half a second
     /// before firing again. No bullets or projectile entities are created.
     pub fn update_turrets(&mut self, delta_seconds: f32, zombies: &mut ZombieCrowd) {
+        if zombies.is_empty() {
+            return;
+        }
+
         let range = TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE;
         for (&anchor, structure) in &mut self.structures {
             if structure.kind != BuildingKind::Turret {
