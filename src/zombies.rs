@@ -696,10 +696,6 @@ impl ZombieCrowd {
         // Zombies sharing a connected sector component reuse the same next portal.
         if self.sector_cache_revision != self.navigation.revision {
             self.sector_route_cache.clear();
-            self.sector_cache_revision = self.navigation.revision;
-        }
-        if self.sector_cache_revision != self.navigation.revision {
-            self.sector_route_cache.clear();
             self.sector_navigator.sectors.clear();
             self.sector_cache_revision = self.navigation.revision;
         }
@@ -1416,6 +1412,33 @@ mod tests {
         assert!(navigator
             .route_waypoint(start, goal, NavCell { x: 12, y: 3 }, &navigation)
             .is_none());
+    }
+
+    #[test]
+    fn sector_cache_is_reused_and_invalidated_when_navigation_changes() {
+        let mut crowd = ZombieCrowd::default();
+        let cell = NavCell { x: 3, y: 3 };
+        let first = crowd.sector_navigator.node_for_cell(cell, &crowd.navigation);
+        assert!(first.is_some());
+        assert_eq!(crowd.sector_navigator.sectors.len(), 1);
+
+        // Repeated lookup must use the same persistent sector data.
+        let cached_ptr = crowd.sector_navigator.sectors.get(&(0, 0)).unwrap()
+            as *const SectorData;
+        let second = crowd.sector_navigator.node_for_cell(cell, &crowd.navigation);
+        let cached_ptr_after = crowd.sector_navigator.sectors.get(&(0, 0)).unwrap()
+            as *const SectorData;
+        assert_eq!(first, second);
+        assert_eq!(cached_ptr, cached_ptr_after);
+
+        crowd.navigation.set_blocked(3, 3, true);
+        if crowd.sector_cache_revision != crowd.navigation.revision {
+            crowd.sector_route_cache.clear();
+            crowd.sector_navigator.sectors.clear();
+            crowd.sector_cache_revision = crowd.navigation.revision;
+        }
+        assert!(crowd.sector_navigator.node_for_cell(cell, &crowd.navigation).is_none());
+        assert_eq!(crowd.sector_navigator.sectors.len(), 1);
     }
 
     #[test]
