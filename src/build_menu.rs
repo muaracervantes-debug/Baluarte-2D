@@ -398,8 +398,4 @@ mod tests {
     fn turret_range_is_sixteen_construction_blocks() {
         assert_eq!(TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE, 512.0);
     }
-}    #[test]
-    fn turret_range_is_sixteen_construction_blocks() {
-        assert_eq!(TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE, 512.0);
-    }
 }
