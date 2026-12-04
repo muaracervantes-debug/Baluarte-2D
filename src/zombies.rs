@@ -841,9 +841,9 @@ mod tests {
         crowd.positions[0] = Vec2::new(2_000.0, 0.0);
         crowd.previous_positions[0] = crowd.positions[0];
         crowd.velocities[0] = Vec2::new(-ZOMBIE_SPEED, 0.0);
-        crowd.simulation_tick = 0;
+        crowd.simulation_tick = 1;
 
-        // Index zero is not scheduled on the first far-band tick.
+        // Index zero is not scheduled on this far-band tick.
         crowd.update(0.05, Vec2::ZERO);
         let after_first_tick = crowd.positions[0].x;
         crowd.update(0.05, Vec2::ZERO);
