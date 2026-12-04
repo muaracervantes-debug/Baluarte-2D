@@ -204,11 +204,7 @@ impl SectorNavigator {
         })
     }
 
-    fn node_for_cell(
-        &mut self,
-        cell: NavCell,
-        navigation: &NavigationGrid,
-    ) -> Option<SectorNode> {
+    fn node_for_cell(&mut self, cell: NavCell, navigation: &NavigationGrid) -> Option<SectorNode> {
         if !navigation.is_walkable(cell) {
             return None;
         }
@@ -696,7 +692,9 @@ impl ZombieCrowd {
         // Zombies sharing a connected sector component reuse the same next portal.
         self.invalidate_navigation_caches();
         let goal_cell = flow_field.goal_cell.unwrap_or(flow_anchor);
-        let goal_node = self.sector_navigator.node_for_cell(goal_cell, &self.navigation);
+        let goal_node = self
+            .sector_navigator
+            .node_for_cell(goal_cell, &self.navigation);
         let mut source_nodes = Vec::with_capacity(zombie_count);
         let mut route_waypoints: HashMap<SectorNode, Option<Vec2>> = HashMap::new();
 
@@ -706,20 +704,21 @@ impl ZombieCrowd {
                 source_nodes.push(None);
                 continue;
             }
-            let source_node = self.sector_navigator.node_for_cell(source_cell, &self.navigation);
+            let source_node = self
+                .sector_navigator
+                .node_for_cell(source_cell, &self.navigation);
             if let (Some(source_node), Some(goal_node)) = (source_node, goal_node) {
                 if !route_waypoints.contains_key(&source_node) {
                     let key = (source_node, goal_node);
                     let waypoint = if let Some(cached) = self.sector_route_cache.get(&key) {
                         *cached
                     } else {
-                        let calculated =
-                            self.sector_navigator.route_waypoint(
-                                source_node,
-                                goal_node,
-                                goal_cell,
-                                &self.navigation,
-                            );
+                        let calculated = self.sector_navigator.route_waypoint(
+                            source_node,
+                            goal_node,
+                            goal_cell,
+                            &self.navigation,
+                        );
                         if self.sector_route_cache.len() >= SECTOR_ROUTE_CACHE_CAPACITY {
                             self.sector_route_cache.clear();
                         }
@@ -1391,8 +1390,12 @@ mod tests {
     fn sector_navigation_returns_a_real_portal_between_open_sectors() {
         let navigation = NavigationGrid::default();
         let mut navigator = SectorNavigator::default();
-        let start = navigator.node_for_cell(NavCell { x: -20, y: 2 }, &navigation).unwrap();
-        let goal = navigator.node_for_cell(NavCell { x: 20, y: 2 }, &navigation).unwrap();
+        let start = navigator
+            .node_for_cell(NavCell { x: -20, y: 2 }, &navigation)
+            .unwrap();
+        let goal = navigator
+            .node_for_cell(NavCell { x: 20, y: 2 }, &navigation)
+            .unwrap();
         let waypoint = navigator
             .route_waypoint(start, goal, NavCell { x: 20, y: 2 }, &navigation)
             .unwrap();
@@ -1411,8 +1414,12 @@ mod tests {
             navigation.set_blocked(coordinate, NAV_SECTOR_SIZE - 1, true);
         }
         let mut navigator = SectorNavigator::default();
-        let start = navigator.node_for_cell(NavCell { x: 3, y: 3 }, &navigation).unwrap();
-        let goal = navigator.node_for_cell(NavCell { x: 12, y: 3 }, &navigation).unwrap();
+        let start = navigator
+            .node_for_cell(NavCell { x: 3, y: 3 }, &navigation)
+            .unwrap();
+        let goal = navigator
+            .node_for_cell(NavCell { x: 12, y: 3 }, &navigation)
+            .unwrap();
         assert!(navigator
             .route_waypoint(start, goal, NavCell { x: 12, y: 3 }, &navigation)
             .is_none());
@@ -1422,22 +1429,28 @@ mod tests {
     fn sector_cache_is_reused_and_invalidated_when_navigation_changes() {
         let mut crowd = ZombieCrowd::default();
         let cell = NavCell { x: 3, y: 3 };
-        let first = crowd.sector_navigator.node_for_cell(cell, &crowd.navigation);
+        let first = crowd
+            .sector_navigator
+            .node_for_cell(cell, &crowd.navigation);
         assert!(first.is_some());
         assert_eq!(crowd.sector_navigator.sectors.len(), 1);
 
         // Repeated lookup must use the same persistent sector data.
-        let cached_ptr = crowd.sector_navigator.sectors.get(&(0, 0)).unwrap()
-            as *const SectorData;
-        let second = crowd.sector_navigator.node_for_cell(cell, &crowd.navigation);
-        let cached_ptr_after = crowd.sector_navigator.sectors.get(&(0, 0)).unwrap()
-            as *const SectorData;
+        let cached_ptr = crowd.sector_navigator.sectors.get(&(0, 0)).unwrap() as *const SectorData;
+        let second = crowd
+            .sector_navigator
+            .node_for_cell(cell, &crowd.navigation);
+        let cached_ptr_after =
+            crowd.sector_navigator.sectors.get(&(0, 0)).unwrap() as *const SectorData;
         assert_eq!(first, second);
         assert_eq!(cached_ptr, cached_ptr_after);
 
         crowd.navigation.set_blocked(3, 3, true);
         crowd.invalidate_navigation_caches();
-        assert!(crowd.sector_navigator.node_for_cell(cell, &crowd.navigation).is_none());
+        assert!(crowd
+            .sector_navigator
+            .node_for_cell(cell, &crowd.navigation)
+            .is_none());
         assert_eq!(crowd.sector_navigator.sectors.len(), 1);
     }
 
