@@ -581,6 +581,8 @@ pub struct ZombieCrowd {
     navigation: NavigationGrid,
     flow_fields: VecDeque<FlowField>,
     portal_flow_fields: VecDeque<FlowField>,
+    // None preserves the production default; benchmarks may override it per crowd.
+    portal_flow_cache_capacity_override: Option<usize>,
     simulation_tick: u64,
     sector_route_cache: HashMap<(SectorNode, SectorNode), Option<Vec2>>,
     sector_cache_revision: u64,
@@ -604,6 +606,15 @@ impl ZombieCrowd {
     /// Returns diagnostics for the most recently completed simulation update.
     pub fn diagnostics(&self) -> ZombieFrameDiagnostics {
         self.last_diagnostics
+    }
+
+    /// Overrides the portal Flow Field LRU capacity for controlled benchmarks.
+    /// Production crowds keep the conservative default unless explicitly changed.
+    pub fn set_portal_flow_field_cache_capacity(&mut self, capacity: usize) {
+        self.portal_flow_cache_capacity_override = Some(capacity.max(1));
+        while self.portal_flow_fields.len() > capacity.max(1) {
+            self.portal_flow_fields.pop_back();
+        }
     }
 
     /// Repositions debug zombies in a deterministic square grid for repeatable
@@ -1170,7 +1181,10 @@ impl ZombieCrowd {
 
         self.portal_flow_fields
             .push_front(FlowField::build(portal_cell, &self.navigation));
-        while self.portal_flow_fields.len() > PORTAL_FLOW_FIELD_CACHE_CAPACITY {
+        let capacity = self
+            .portal_flow_cache_capacity_override
+            .unwrap_or(PORTAL_FLOW_FIELD_CACHE_CAPACITY);
+        while self.portal_flow_fields.len() > capacity {
             self.portal_flow_fields.pop_back();
         }
         false

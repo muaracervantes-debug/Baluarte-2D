@@ -35,6 +35,7 @@ struct Options {
     scenarios: Vec<Scenario>,
     tests_passed: bool,
     rayon_threads: Option<usize>,
+    portal_cache_capacity: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -105,6 +106,7 @@ struct ReportConfiguration {
     fixed_simulation_hz: u32,
     simulation_budget_ms: f64,
     rayon_worker_threads: usize,
+    portal_flow_field_cache_capacity: usize,
 }
 
 #[derive(Serialize)]
@@ -229,7 +231,7 @@ struct StageSummary {
 }
 
 impl StageSummary {
-    fn from_diagnostics(samples: &[ZombieFrameDiagnostics]) -> Self {
+    fn from_diagnostics(samples: &[ZombieFrameDiagnostics], portal_capacity: usize) -> Self {
         let collect = |select: fn(&ZombieFrameDiagnostics) -> f64| {
             TimingSummary::from_samples(&samples.iter().map(select).collect::<Vec<_>>())
         };
@@ -276,8 +278,6 @@ impl CacheSummary {
 
         let average_buckets = sum(|d| d.spatial_bucket_count);
         let average_zombies = sum(|d| d.zombie_count);
-        let portal_capacity = zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY;
-
         Self {
             average_spatial_buckets: average_buckets,
             average_loaded_sector_cache_entries: sum(|d| d.sector_cache_entries),
@@ -464,8 +464,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 scenario.name(),
                 options.frames
             );
-            let result =
-                run_scenario(*scenario, population, options.frames, options.warmup_frames)?;
+            let result = run_scenario(
+                *scenario,
+                population,
+                options.frames,
+                options.warmup_frames,
+                options.portal_cache_capacity,
+            )?;
             println!(
                 "  média: {:.3} ms | p95: {:.3} ms | CPU do processo: {:?}% | RAM do processo: {:?} MB",
                 result.update_time.mean_ms,
@@ -505,6 +510,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             fixed_simulation_hz: 20,
             simulation_budget_ms: SIMULATION_BUDGET_MS,
             rayon_worker_threads: rayon_threads,
+            portal_flow_field_cache_capacity: options.portal_cache_capacity,
         },
         system: SystemInfo {
             operating_system: env::consts::OS,
@@ -559,6 +565,7 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
         ],
         tests_passed: false,
         rayon_threads: None,
+        portal_cache_capacity: zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
     };
 
     let mut args = env::args().skip(1);
@@ -608,6 +615,12 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
                 options.rayon_threads =
                     Some(args.next().ok_or("--threads requires a number")?.parse()?);
             }
+            "--portal-cache-capacity" => {
+                options.portal_cache_capacity = args
+                    .next()
+                    .ok_or("--portal-cache-capacity requires a number")?
+                    .parse()?;
+            }
             "--tests-passed" => options.tests_passed = true,
             "--quick" => {
                 options.frames = 20;
@@ -634,6 +647,9 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
     if options.rayon_threads == Some(0) {
         return Err("--threads must be greater than zero".into());
     }
+    if options.portal_cache_capacity == 0 || options.portal_cache_capacity > 4_096 {
+        return Err("--portal-cache-capacity must be between 1 and 4096".into());
+    }
 
     Ok(options)
 }
@@ -651,6 +667,7 @@ fn print_help() {
            --frames N              measured simulation updates per case\n\
            --warmup N              warmup updates after the cold sample\n\
            --threads N             Rayon worker thread count\n\
+           --portal-cache-capacity N  portal Flow Field LRU capacity (default 8)\n\
            --output PATH           JSON destination\n\
            --tests-passed          set by the launcher after cargo test succeeds\n\
            --help                  show this help\n"
@@ -669,8 +686,10 @@ struct ScenarioSetup {
 fn prepare_scenario(
     scenario: Scenario,
     population: usize,
+    portal_cache_capacity: usize,
 ) -> Result<ScenarioSetup, Box<dyn Error>> {
     let mut crowd = ZombieCrowd::default();
+    crowd.set_portal_flow_field_cache_capacity(portal_cache_capacity);
     crowd.spawn_debug_zombies(Vec2::ZERO, population)?;
 
     let (target, blocked_cells, layout, spacing_world_units, notes) = match scenario {
@@ -743,9 +762,10 @@ fn run_scenario(
     population: usize,
     frames: usize,
     warmup_frames: usize,
+    portal_cache_capacity: usize,
 ) -> Result<ScenarioReport, Box<dyn Error>> {
     let setup_started = Instant::now();
-    let mut setup = prepare_scenario(scenario, population)?;
+    let mut setup = prepare_scenario(scenario, population, portal_cache_capacity)?;
     let setup_ms = setup_started.elapsed().as_secs_f64() * 1_000.0;
 
     // Capture the first update on genuinely cold navigation caches.
@@ -810,7 +830,7 @@ fn run_scenario(
         update_time: TimingSummary::from_samples(&frame_times),
         internal_update_time: TimingSummary::from_samples(&internal_times),
         stages: StageSummary::from_diagnostics(&diagnostics),
-        caches_and_navigation: CacheSummary::from_diagnostics(&diagnostics),
+        caches_and_navigation: CacheSummary::from_diagnostics(&diagnostics, portal_cache_capacity),
         cold_cache_first_update,
         resources: monitor.summary(),
         frame_samples,
@@ -904,8 +924,8 @@ mod benchmark_scenario_tests {
 
     #[test]
     fn open_and_obstacle_scenarios_use_a_matched_starting_layout() {
-        let open = prepare_scenario(Scenario::OpenCrowd, 10_000).unwrap();
-        let obstacles = prepare_scenario(Scenario::ObstacleCorridor, 10_000).unwrap();
+        let open = prepare_scenario(Scenario::OpenCrowd, 10_000, zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY).unwrap();
+        let obstacles = prepare_scenario(Scenario::ObstacleCorridor, 10_000, zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY).unwrap();
 
         assert_eq!(open.crowd.len(), obstacles.crowd.len());
         assert_eq!(open.target, obstacles.target);
@@ -918,7 +938,7 @@ mod benchmark_scenario_tests {
 
     #[test]
     fn many_portals_scenario_exceeds_the_portal_cache_without_stranding_zombies() {
-        let mut setup = prepare_scenario(Scenario::ManyPortals, 20_000).unwrap();
+        let mut setup = prepare_scenario(Scenario::ManyPortals, 20_000, zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY).unwrap();
         setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
         let diagnostics = setup.crowd.diagnostics();
         let capacity = zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY;
