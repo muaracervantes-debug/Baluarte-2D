@@ -419,12 +419,10 @@ impl BuildMenu {
                     for x in 0..BuildingKind::Mineradora.footprint_size() {
                         let tile = terrain.get_tile(TileCoord::new(anchor.x + x, anchor.y + y));
                         match tile {
-                            Tile::Grass | Tile::Stone => {
-                                produced.stone = produced.stone.saturating_add(1);
-                            }
+                            Tile::Stone => produced.stone = produced.stone.saturating_add(1),
                             Tile::Coal => produced.coal = produced.coal.saturating_add(1),
                             Tile::Iron => produced.iron = produced.iron.saturating_add(1),
-                            Tile::Dirt | Tile::Water | Tile::Empty => {}
+                            Tile::Grass | Tile::Dirt | Tile::Water | Tile::Empty => {}
                         }
                     }
                 }
@@ -633,7 +631,7 @@ mod tests {
         let anchor = GridCell::new(0, 0);
         terrain.set_tile(TileCoord::new(0, 0), Tile::Coal);
         terrain.set_tile(TileCoord::new(1, 0), Tile::Iron);
-        terrain.set_tile(TileCoord::new(0, 1), Tile::Grass);
+        terrain.set_tile(TileCoord::new(0, 1), Tile::Stone);
         terrain.set_tile(TileCoord::new(1, 1), Tile::Coal);
         assert!(menu.add_structure(BuildingKind::Mineradora, anchor));
 
@@ -647,6 +645,22 @@ mod tests {
         assert_eq!(produced.stone, 1);
         assert_eq!(produced.wood, 0);
         assert_eq!(menu.update_mineradoras(1.0, &terrain), produced);
+    }
+
+    #[test]
+    fn mineradora_does_not_produce_from_grass_or_dirt() {
+        let mut menu = BuildMenu::default();
+        let mut terrain = Terrain::with_seed(0);
+        terrain.set_tile(TileCoord::new(0, 0), Tile::Grass);
+        terrain.set_tile(TileCoord::new(1, 0), Tile::Dirt);
+        terrain.set_tile(TileCoord::new(0, 1), Tile::Grass);
+        terrain.set_tile(TileCoord::new(1, 1), Tile::Dirt);
+        assert!(menu.add_structure(BuildingKind::Mineradora, GridCell::new(0, 0)));
+
+        assert_eq!(
+            menu.update_mineradoras(1.0, &terrain),
+            ResourceInventory::EMPTY
+        );
     }
 
     #[test]
