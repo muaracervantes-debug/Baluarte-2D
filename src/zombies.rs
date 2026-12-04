@@ -454,7 +454,10 @@ impl ZombieCrowd {
             .position(|field| !field.is_stale(flow_anchor, &self.navigation))
         {
             if cached_index != 0 {
-                let cached = self.flow_fields.remove(cached_index).expect("cache index exists");
+                let cached = self
+                    .flow_fields
+                    .remove(cached_index)
+                    .expect("cache index exists");
                 self.flow_fields.push_front(cached);
             }
         } else {
