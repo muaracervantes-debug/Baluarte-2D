@@ -2165,7 +2165,6 @@ mod tests {
     }
 
     #[test]
-    fn diagnostics_report_workload_and_cache_state_after_update() {    #[test]
     fn diagnostics_report_workload_and_cache_state_after_update() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 128).unwrap();
