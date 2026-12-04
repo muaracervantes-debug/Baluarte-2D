@@ -1,0 +1,586 @@
+//! Horde movement built around shared flow fields rather than per-zombie pathfinding.
+//!
+//! Zombies are stored in dense arrays and partitioned into small contiguous hordes.
+//! Every horde currently shares the player's destination, so the whole crowd uses
+//! one cached reverse-Dijkstra flow field. A spatial hash provides bounded local
+//! separation without an all-pairs neighbor scan.
+
+use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap, HashSet},
+};
+
+use glam::Vec2;
+
+const NAV_CELL_SIZE: f32 = 128.0;
+const FLOW_FIELD_RADIUS: i32 = 48;
+const FLOW_FIELD_WIDTH: usize = (FLOW_FIELD_RADIUS as usize) * 2 + 1;
+const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
+
+const HORDE_MAX_SIZE: usize = 50;
+const DEBUG_WAVE_SIZE: usize = 1_000;
+const MAX_ZOMBIES: usize = 5_000;
+const ZOMBIE_SPEED: f32 = 82.0;
+const PLAYER_ARRIVAL_RADIUS: f32 = 26.0;
+
+const SPATIAL_CELL_SIZE: f32 = 32.0;
+const SEPARATION_RADIUS: f32 = 22.0;
+const MAX_NEIGHBORS_CHECKED: usize = 12;
+const SEPARATION_WEIGHT: f32 = 0.9;
+
+const GOLDEN_ANGLE: f32 = 2.399_963_1;
+const NEIGHBORS: [(i32, i32, u32); 8] = [
+    (1, 0, 100),
+    (-1, 0, 100),
+    (0, 1, 100),
+    (0, -1, 100),
+    (1, 1, 141),
+    (1, -1, 141),
+    (-1, 1, 141),
+    (-1, -1, 141),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct NavCell {
+    x: i32,
+    y: i32,
+}
+
+impl NavCell {
+    fn from_world(position: Vec2) -> Self {
+        Self {
+            x: (position.x / NAV_CELL_SIZE).floor() as i32,
+            y: (position.y / NAV_CELL_SIZE).floor() as i32,
+        }
+    }
+}
+
+/// Sparse walkability data. It is empty in the current prototype because there
+/// are no solid terrain cells yet. Terrain/building systems can mark blocked
+/// navigation cells later; changing one invalidates cached flow fields.
+#[derive(Debug, Default)]
+pub struct NavigationGrid {
+    blocked: HashSet<NavCell>,
+    revision: u64,
+}
+
+impl NavigationGrid {
+    pub fn set_blocked(&mut self, world_cell_x: i32, world_cell_y: i32, blocked: bool) {
+        let cell = NavCell {
+            x: world_cell_x,
+            y: world_cell_y,
+        };
+        let changed = if blocked {
+            self.blocked.insert(cell)
+        } else {
+            self.blocked.remove(&cell)
+        };
+
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn is_walkable(&self, cell: NavCell) -> bool {
+        !self.blocked.contains(&cell)
+    }
+}
+
+/// Reverse-Dijkstra integration field for one destination cell. Distances are
+/// computed once from the goal; each zombie then samples a local direction in O(1).
+#[derive(Debug)]
+struct FlowField {
+    target_cell: NavCell,
+    origin: NavCell,
+    distances: Vec<u32>,
+    directions: Vec<Vec2>,
+    navigation_revision: u64,
+}
+
+impl FlowField {
+    fn build(target_cell: NavCell, navigation: &NavigationGrid) -> Self {
+        let origin = NavCell {
+            x: target_cell.x - FLOW_FIELD_RADIUS,
+            y: target_cell.y - FLOW_FIELD_RADIUS,
+        };
+        let mut distances = vec![u32::MAX; FLOW_FIELD_AREA];
+        let mut directions = vec![Vec2::ZERO; FLOW_FIELD_AREA];
+
+        let goal = Self::nearest_walkable_goal(target_cell, origin, navigation);
+        if let Some(goal) = goal {
+            let goal_index = Self::index_in(origin, goal).expect("goal is inside the flow field");
+            let mut open = BinaryHeap::new();
+            distances[goal_index] = 0;
+            open.push(Reverse((0_u32, goal_index)));
+
+            while let Some(Reverse((cost, index))) = open.pop() {
+                if cost != distances[index] {
+                    continue;
+                }
+
+                let current = Self::cell_from_index(origin, index);
+                for (dx, dy, step_cost) in NEIGHBORS {
+                    let next = NavCell {
+                        x: current.x + dx,
+                        y: current.y + dy,
+                    };
+
+                    if Self::index_in(origin, next).is_none() || !navigation.is_walkable(next) {
+                        continue;
+                    }
+
+                    // Do not allow diagonal movement through the corner of two walls.
+                    if dx != 0
+                        && dy != 0
+                        && (!navigation.is_walkable(NavCell {
+                            x: current.x + dx,
+                            y: current.y,
+                        }) || !navigation.is_walkable(NavCell {
+                            x: current.x,
+                            y: current.y + dy,
+                        }))
+                    {
+                        continue;
+                    }
+
+                    let next_index =
+                        Self::index_in(origin, next).expect("next cell was bounds-checked");
+                    let next_cost = cost.saturating_add(step_cost);
+                    if next_cost < distances[next_index] {
+                        distances[next_index] = next_cost;
+                        open.push(Reverse((next_cost, next_index)));
+                    }
+                }
+            }
+
+            // Convert the scalar integration field into a direction per cell.
+            // Each direction points to a neighbor with strictly lower travel cost.
+            for index in 0..FLOW_FIELD_AREA {
+                let current_cost = distances[index];
+                if current_cost == u32::MAX || current_cost == 0 {
+                    continue;
+                }
+
+                let current = Self::cell_from_index(origin, index);
+                let mut best_cost = current_cost;
+                let mut best_direction = Vec2::ZERO;
+
+                for (dx, dy, _) in NEIGHBORS {
+                    let next = NavCell {
+                        x: current.x + dx,
+                        y: current.y + dy,
+                    };
+                    let Some(next_index) = Self::index_in(origin, next) else {
+                        continue;
+                    };
+                    if !navigation.is_walkable(next) {
+                        continue;
+                    }
+                    if dx != 0
+                        && dy != 0
+                        && (!navigation.is_walkable(NavCell {
+                            x: current.x + dx,
+                            y: current.y,
+                        }) || !navigation.is_walkable(NavCell {
+                            x: current.x,
+                            y: current.y + dy,
+                        }))
+                    {
+                        continue;
+                    }
+
+                    let next_cost = distances[next_index];
+                    if next_cost < best_cost {
+                        best_cost = next_cost;
+                        best_direction =
+                            Vec2::new(dx as f32, dy as f32).normalize_or_zero();
+                    }
+                }
+
+                directions[index] = best_direction;
+            }
+        }
+
+        Self {
+            target_cell,
+            origin,
+            distances,
+            directions,
+            navigation_revision: navigation.revision,
+        }
+    }
+
+    fn nearest_walkable_goal(
+        target: NavCell,
+        origin: NavCell,
+        navigation: &NavigationGrid,
+    ) -> Option<NavCell> {
+        if navigation.is_walkable(target) {
+            return Some(target);
+        }
+
+        // If a future building occupies the player's exact cell, use the closest
+        // reachable cell inside this field instead of generating an invalid goal.
+        for radius in 1..=FLOW_FIELD_RADIUS {
+            for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    if dx.abs() + dy.abs() != radius {
+                        continue;
+                    }
+                    let candidate = NavCell {
+                        x: target.x + dx,
+                        y: target.y + dy,
+                    };
+                    if Self::index_in(origin, candidate).is_some()
+                        && navigation.is_walkable(candidate)
+                    {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn index_in(origin: NavCell, cell: NavCell) -> Option<usize> {
+        let x = cell.x - origin.x;
+        let y = cell.y - origin.y;
+        if !(0..FLOW_FIELD_WIDTH as i32).contains(&x)
+            || !(0..FLOW_FIELD_WIDTH as i32).contains(&y)
+        {
+            return None;
+        }
+        Some(x as usize + y as usize * FLOW_FIELD_WIDTH)
+    }
+
+    fn cell_from_index(origin: NavCell, index: usize) -> NavCell {
+        NavCell {
+            x: origin.x + (index % FLOW_FIELD_WIDTH) as i32,
+            y: origin.y + (index / FLOW_FIELD_WIDTH) as i32,
+        }
+    }
+
+    fn sample_direction(&self, world_position: Vec2) -> Vec2 {
+        // Bilinear interpolation between cell-center directions softens the
+        // 8-direction field and avoids visible right-angle steering changes.
+        let grid_x = world_position.x / NAV_CELL_SIZE - self.origin.x as f32 - 0.5;
+        let grid_y = world_position.y / NAV_CELL_SIZE - self.origin.y as f32 - 0.5;
+        let x0 = grid_x.floor() as i32;
+        let y0 = grid_y.floor() as i32;
+        let tx = (grid_x - x0 as f32).clamp(0.0, 1.0);
+        let ty = (grid_y - y0 as f32).clamp(0.0, 1.0);
+
+        let sample = |x: i32, y: i32| {
+            let x = x.clamp(0, FLOW_FIELD_WIDTH as i32 - 1);
+            let y = y.clamp(0, FLOW_FIELD_WIDTH as i32 - 1);
+            self.directions[x as usize + y as usize * FLOW_FIELD_WIDTH]
+        };
+
+        let top = sample(x0, y0).lerp(sample(x0 + 1, y0), tx);
+        let bottom = sample(x0, y0 + 1).lerp(sample(x0 + 1, y0 + 1), tx);
+        top.lerp(bottom, ty).normalize_or_zero()
+    }
+
+    fn is_stale(&self, target_cell: NavCell, navigation: &NavigationGrid) -> bool {
+        self.target_cell != target_cell || self.navigation_revision != navigation.revision
+    }
+
+    #[cfg(test)]
+    fn distance_at_world_cell(&self, cell: NavCell) -> Option<u32> {
+        Self::index_in(self.origin, cell).map(|index| self.distances[index])
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Horde {
+    start: usize,
+    len: usize,
+}
+
+/// Data-oriented crowd storage. Positions are contiguous and hordes are ranges
+/// into those arrays, keeping iteration cache-friendly and avoiding one heap
+/// allocation per zombie.
+#[derive(Debug, Default)]
+pub struct ZombieCrowd {
+    positions: Vec<Vec2>,
+    previous_positions: Vec<Vec2>,
+    velocities: Vec<Vec2>,
+    next_velocities: Vec<Vec2>,
+    hordes: Vec<Horde>,
+    spatial_buckets: HashMap<NavCell, Vec<usize>>,
+    navigation: NavigationGrid,
+    flow_field: Option<FlowField>,
+}
+
+impl ZombieCrowd {
+    pub fn len(&self) -> usize {
+        self.positions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
+    pub fn horde_count(&self) -> usize {
+        self.hordes.len()
+    }
+
+    /// Adds one manually requested debug wave. There is intentionally no timer,
+    /// world event, day/night hook, or automatic spawn system in this prototype.
+    pub fn spawn_debug_wave(&mut self, center: Vec2) -> usize {
+        let available = MAX_ZOMBIES.saturating_sub(self.len());
+        let amount = DEBUG_WAVE_SIZE.min(available);
+        if amount == 0 {
+            return 0;
+        }
+
+        let initial_index = self.positions.len();
+        for local_index in 0..amount {
+            if local_index % HORDE_MAX_SIZE == 0 {
+                self.hordes.push(Horde {
+                    start: self.positions.len(),
+                    len: 0,
+                });
+            }
+
+            let index = initial_index + local_index;
+            let angle = index as f32 * GOLDEN_ANGLE;
+            let radial_fraction = ((index * 37 % 997) as f32 / 996.0).sqrt();
+            let radius = 220.0 + radial_fraction * 420.0;
+            let direction = Vec2::new(angle.cos(), angle.sin());
+            let position = center + direction * radius;
+
+            self.positions.push(position);
+            self.previous_positions.push(position);
+            self.velocities.push(Vec2::ZERO);
+            self.next_velocities.push(Vec2::ZERO);
+
+            if let Some(horde) = self.hordes.last_mut() {
+                horde.len += 1;
+            }
+        }
+
+        amount
+    }
+
+    /// Removes all test zombies but retains vector/hash capacities for reuse.
+    pub fn clear(&mut self) {
+        self.positions.clear();
+        self.previous_positions.clear();
+        self.velocities.clear();
+        self.next_velocities.clear();
+        self.hordes.clear();
+        for bucket in self.spatial_buckets.values_mut() {
+            bucket.clear();
+        }
+        self.flow_field = None;
+    }
+
+    pub fn update(&mut self, delta_seconds: f32, target: Vec2) {
+        if self.is_empty() || delta_seconds <= 0.0 {
+            return;
+        }
+
+        let target_cell = NavCell::from_world(target);
+        let rebuild = self
+            .flow_field
+            .as_ref()
+            .map_or(true, |field| field.is_stale(target_cell, &self.navigation));
+        if rebuild {
+            self.flow_field = Some(FlowField::build(target_cell, &self.navigation));
+        }
+        let flow_field = self.flow_field.as_ref().expect("flow field was initialized");
+
+        self.rebuild_spatial_hash();
+        self.next_velocities.resize(self.len(), Vec2::ZERO);
+
+        // Hordes are processed as contiguous ranges. All currently use the same
+        // target and therefore share the same flow field and navigation solve.
+        for horde in &self.hordes {
+            let end = horde.start + horde.len;
+            for index in horde.start..end {
+                let position = self.positions[index];
+                let to_target = target - position;
+                let distance_squared = to_target.length_squared();
+
+                let mut desired = flow_field.sample_direction(position);
+                if distance_squared < (NAV_CELL_SIZE * 0.75).powi(2) {
+                    desired = to_target.normalize_or_zero();
+                }
+
+                if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
+                    desired = Vec2::ZERO;
+                } else {
+                    desired = (desired
+                        + self.separation_direction(index, position) * SEPARATION_WEIGHT)
+                        .normalize_or_zero();
+                }
+
+                self.next_velocities[index] = desired * ZOMBIE_SPEED;
+            }
+        }
+
+        // Apply movement in a second pass so all separation queries observe the
+        // same pre-step positions rather than partially updated entities.
+        for index in 0..self.len() {
+            self.previous_positions[index] = self.positions[index];
+            self.velocities[index] = self.next_velocities[index];
+            self.positions[index] += self.velocities[index] * delta_seconds;
+        }
+    }
+
+    /// Fills a caller-owned render buffer; capacity is reused across frames.
+    pub fn fill_render_positions(&self, alpha: f32, output: &mut Vec<Vec2>) {
+        output.clear();
+        output.reserve(self.len().saturating_sub(output.capacity()));
+        let alpha = alpha.clamp(0.0, 1.0);
+        for index in 0..self.len() {
+            output.push(
+                self.previous_positions[index]
+                    .lerp(self.positions[index], alpha),
+            );
+        }
+    }
+
+    pub fn navigation_mut(&mut self) -> &mut NavigationGrid {
+        &mut self.navigation
+    }
+
+    fn rebuild_spatial_hash(&mut self) {
+        for bucket in self.spatial_buckets.values_mut() {
+            bucket.clear();
+        }
+
+        for (index, position) in self.positions.iter().enumerate() {
+            let cell = NavCell {
+                x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
+                y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
+            };
+            self.spatial_buckets.entry(cell).or_default().push(index);
+        }
+    }
+
+    fn separation_direction(&self, index: usize, position: Vec2) -> Vec2 {
+        let cell = NavCell {
+            x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
+            y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
+        };
+        let radius_squared = SEPARATION_RADIUS * SEPARATION_RADIUS;
+        let mut separation = Vec2::ZERO;
+        let mut checked = 0;
+
+        'buckets: for offset_y in -1..=1 {
+            for offset_x in -1..=1 {
+                let neighbor_cell = NavCell {
+                    x: cell.x + offset_x,
+                    y: cell.y + offset_y,
+                };
+                let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else {
+                    continue;
+                };
+
+                for &other_index in bucket {
+                    if other_index == index {
+                        continue;
+                    }
+                    checked += 1;
+                    let delta = position - self.positions[other_index];
+                    let distance_squared = delta.length_squared();
+
+                    if distance_squared < radius_squared {
+                        if distance_squared > 0.0001 {
+                            let distance = distance_squared.sqrt();
+                            separation += delta / distance * (1.0 - distance / SEPARATION_RADIUS);
+                        } else {
+                            // Stable pair-based jitter separates exact overlaps without
+                            // consuming random numbers or storing per-zombie RNG state.
+                            let low = index.min(other_index) as u64;
+                            let high = index.max(other_index) as u64;
+                            let seed = low.wrapping_mul(1_103_515_245) ^ high.wrapping_mul(12_345);
+                            let angle = (seed % 6_283) as f32 / 1_000.0;
+                            let direction = Vec2::new(angle.cos(), angle.sin());
+                            separation += if index < other_index {
+                                direction
+                            } else {
+                                -direction
+                            };
+                        }
+                    }
+
+                    if checked >= MAX_NEIGHBORS_CHECKED {
+                        break 'buckets;
+                    }
+                }
+            }
+        }
+
+        separation.normalize_or_zero()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flow_field_points_toward_an_open_destination() {
+        let navigation = NavigationGrid::default();
+        let field = FlowField::build(NavCell { x: 0, y: 0 }, &navigation);
+        let direction = field.sample_direction(Vec2::new(NAV_CELL_SIZE * 4.5, NAV_CELL_SIZE * 0.5));
+
+        assert!(direction.x < -0.5);
+        assert!(direction.y.abs() < 0.5);
+    }
+
+    #[test]
+    fn flow_field_routes_around_a_blocked_barrier() {
+        let mut navigation = NavigationGrid::default();
+        for y in -3..=3 {
+            navigation.set_blocked(0, y, true);
+        }
+
+        let field = FlowField::build(NavCell { x: 4, y: 0 }, &navigation);
+        let direction = field.sample_direction(Vec2::new(
+            NAV_CELL_SIZE * -3.5,
+            NAV_CELL_SIZE * 0.5,
+        ));
+
+        assert!(direction.y.abs() > 0.1);
+        assert_ne!(
+            field.distance_at_world_cell(NavCell { x: -4, y: 0 }),
+            Some(u32::MAX)
+        );
+    }
+
+    #[test]
+    fn debug_wave_creates_groups_without_automatic_spawning() {
+        let mut crowd = ZombieCrowd::default();
+
+        assert!(crowd.is_empty());
+        assert_eq!(crowd.spawn_debug_wave(Vec2::ZERO), DEBUG_WAVE_SIZE);
+        assert_eq!(crowd.len(), DEBUG_WAVE_SIZE);
+        assert_eq!(crowd.horde_count(), DEBUG_WAVE_SIZE / HORDE_MAX_SIZE);
+        assert!(crowd.hordes.iter().all(|horde| horde.len <= HORDE_MAX_SIZE));
+    }
+
+    #[test]
+    fn zombies_move_toward_the_target() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_wave(Vec2::ZERO);
+        let initial = crowd.positions[0].length();
+
+        crowd.update(0.05, Vec2::ZERO);
+
+        assert!(crowd.positions[0].length() < initial);
+    }
+
+    #[test]
+    fn clear_keeps_the_crowd_ready_for_reuse() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_wave(Vec2::ZERO);
+        crowd.clear();
+
+        assert!(crowd.is_empty());
+        assert_eq!(crowd.horde_count(), 0);
+    }
+}
