@@ -1132,6 +1132,9 @@ impl ZombieCrowd {
         let positions = &self.positions;
         let spatial_buckets = &self.spatial_buckets;
         let collision_due = &self.collision_due;
+        // Reborrow navigation after rebuilding the spatial hash; the previous
+        // borrow was used by movement integration above.
+        let navigation = &self.navigation;
         if parallel {
             let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
             self.next_velocities[..zombie_count]
