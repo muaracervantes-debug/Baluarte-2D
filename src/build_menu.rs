@@ -1,18 +1,27 @@
-//! Build-menu state and the first placeable structure.
+//! Construction catalogue, placed structures and turret behavior.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use glam::Vec2;
 
-use crate::{game::Camera, pause_menu::UiRect, zombies::NAV_CELL_WORLD_SIZE};
+use crate::{
+    game::Camera,
+    pause_menu::UiRect,
+    zombies::{ZombieCrowd, NAV_CELL_WORLD_SIZE},
+};
 
+/// A cell on the 32-unit construction grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct WallCell {
+pub struct GridCell {
     pub x: i32,
     pub y: i32,
 }
 
-impl WallCell {
+impl GridCell {
+    pub const fn new(x: i32, y: i32) -> Self {
+        Self { x, y }
+    }
+
     pub fn world_center(self) -> Vec2 {
         Vec2::new(
             (self.x as f32 + 0.5) * NAV_CELL_WORLD_SIZE,
@@ -21,18 +30,85 @@ impl WallCell {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BuildingKind {
+    Wall,
+    Turret,
+}
+
+impl BuildingKind {
+    pub const fn footprint_size(self) -> i32 {
+        match self {
+            Self::Wall => 2,
+            Self::Turret => 1,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Wall => "MURO",
+            Self::Turret => "TORRETA",
+        }
+    }
+
+    /// Returns all navigation cells occupied by this structure.
+    pub fn footprint_cells(self, anchor: GridCell) -> Vec<GridCell> {
+        let size = self.footprint_size();
+        let mut cells = Vec::with_capacity((size * size) as usize);
+        for y in 0..size {
+            for x in 0..size {
+                cells.push(GridCell::new(anchor.x + x, anchor.y + y));
+            }
+        }
+        cells
+    }
+
+    pub fn world_center(self, anchor: GridCell) -> Vec2 {
+        let offset = self.footprint_size() as f32 * 0.5;
+        Vec2::new(
+            (anchor.x as f32 + offset) * NAV_CELL_WORLD_SIZE,
+            (anchor.y as f32 + offset) * NAV_CELL_WORLD_SIZE,
+        )
+    }
+
+    pub fn world_size(self) -> f32 {
+        self.footprint_size() as f32 * NAV_CELL_WORLD_SIZE
+    }
+}
+
+pub const TURRET_RANGE_BLOCKS: f32 = 16.0;
+pub const TURRET_FIRE_INTERVAL_SECONDS: f32 = 0.5;
+
+#[derive(Debug, Clone, Copy)]
+pub struct PlacedStructure {
+    pub kind: BuildingKind,
+    fire_cooldown: f32,
+}
+
+impl PlacedStructure {
+    fn new(kind: BuildingKind) -> Self {
+        Self {
+            kind,
+            fire_cooldown: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildMenuAction {
     None,
     WallSelected,
+    TurretSelected,
     MenuClosed,
-    PlaceWall(WallCell),
+    PlaceStructure(BuildingKind, GridCell),
+    RemoveStructure(BuildingKind, GridCell),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BuildMenuLayout {
     pub panel: UiRect,
     pub wall_button: UiRect,
+    pub turret_button: UiRect,
     pub scale: f32,
 }
 
@@ -47,32 +123,35 @@ impl BuildMenuLayout {
             panel: UiRect {
                 left: 16.0 * scale,
                 top: 128.0 * scale,
-                width: 144.0 * scale,
-                height: 164.0 * scale,
+                width: 160.0 * scale,
+                height: 132.0 * scale,
             },
             wall_button: UiRect {
-                left: 50.0 * scale,
-                top: 174.0 * scale,
-                width: 76.0 * scale,
-                height: 76.0 * scale,
+                left: 28.0 * scale,
+                top: 180.0 * scale,
+                width: 64.0 * scale,
+                height: 64.0 * scale,
+            },
+            turret_button: UiRect {
+                left: 100.0 * scale,
+                top: 180.0 * scale,
+                width: 64.0 * scale,
+                height: 64.0 * scale,
             },
             scale,
         }
     }
 }
 
-/// Owns placed wall cells and the small construction-menu interaction state.
-///
-/// Walls use the same 128-world-unit cell size as zombie navigation. This keeps
-/// the visual footprint and walkability grid aligned, so a wall cannot leave a
-/// smaller passable navigation gap beneath it.
+/// Keeps structure data separate from navigation storage. The occupancy map
+/// provides O(1) lookup for overlap checks and left-click removal.
 #[derive(Debug, Default)]
 pub struct BuildMenu {
     open: bool,
-    placing_wall: bool,
+    selected: Option<BuildingKind>,
     cursor_position: Vec2,
-    walls: Vec<WallCell>,
-    wall_lookup: HashSet<WallCell>,
+    structures: HashMap<GridCell, PlacedStructure>,
+    occupied_cells: HashMap<GridCell, GridCell>,
 }
 
 impl BuildMenu {
@@ -80,86 +159,147 @@ impl BuildMenu {
         self.open
     }
 
-    pub fn is_placing_wall(&self) -> bool {
-        self.placing_wall
+    pub fn selected(&self) -> Option<BuildingKind> {
+        self.selected
+    }
+
+    pub fn is_placing_structure(&self) -> bool {
+        self.selected.is_some()
     }
 
     pub fn cursor_position(&self) -> Vec2 {
         self.cursor_position
     }
 
-    pub fn walls(&self) -> &[WallCell] {
-        &self.walls
+    pub fn structures(
+        &self,
+    ) -> impl Iterator<Item = (GridCell, PlacedStructure)> + '_ {
+        self.structures
+            .iter()
+            .map(|(&cell, &structure)| (cell, structure))
     }
 
     pub fn set_cursor_position(&mut self, position: Vec2) {
         self.cursor_position = position;
     }
 
-    /// E opens/closes the catalogue. Opening it exits the current placement
-    /// mode, making the next selection explicit.
+    /// E opens/closes the catalogue and clears the previous selection.
     pub fn toggle(&mut self) -> bool {
         if self.open {
             self.open = false;
         } else {
             self.open = true;
-            self.placing_wall = false;
+            self.selected = None;
         }
         self.open
     }
 
     pub fn cancel(&mut self) -> bool {
-        let was_active = self.open || self.placing_wall;
+        let was_active = self.open || self.selected.is_some();
         self.open = false;
-        self.placing_wall = false;
+        self.selected = None;
         was_active
     }
 
+    /// Left-click selects an item while the catalogue is open. In the world,
+    /// left-click removes the complete structure under the cursor.
     pub fn left_click(&mut self, viewport: Vec2, camera: &Camera) -> BuildMenuAction {
         if self.open {
+            let layout = BuildMenuLayout::new(viewport);
+            let selected = if layout.wall_button.contains(self.cursor_position) {
+                Some(BuildingKind::Wall)
+            } else if layout.turret_button.contains(self.cursor_position) {
+                Some(BuildingKind::Turret)
+            } else {
+                None
+            };
+
             self.open = false;
-            if BuildMenuLayout::new(viewport)
-                .wall_button
-                .contains(self.cursor_position)
-            {
-                self.placing_wall = true;
-                return BuildMenuAction::WallSelected;
-            }
-            return BuildMenuAction::MenuClosed;
+            self.selected = selected;
+            return match selected {
+                Some(BuildingKind::Wall) => BuildMenuAction::WallSelected,
+                Some(BuildingKind::Turret) => BuildMenuAction::TurretSelected,
+                None => BuildMenuAction::MenuClosed,
+            };
         }
 
-        if self.placing_wall {
-            return BuildMenuAction::PlaceWall(self.wall_cell_under_cursor(viewport, camera));
+        let cell = self.cell_under_cursor(viewport, camera);
+        let Some(anchor) = self.occupied_cells.get(&cell).copied() else {
+            return BuildMenuAction::None;
+        };
+        let Some(structure) = self.structures.remove(&anchor) else {
+            return BuildMenuAction::None;
+        };
+
+        for occupied in structure.kind.footprint_cells(anchor) {
+            self.occupied_cells.remove(&occupied);
         }
-
-        BuildMenuAction::None
+        BuildMenuAction::RemoveStructure(structure.kind, anchor)
     }
 
-    pub fn right_click(&mut self) -> bool {
-        self.cancel()
+    /// Right-click places the currently selected item. Selection remains active
+    /// so consecutive right-clicks can construct a row or group of structures.
+    pub fn right_click(&self, viewport: Vec2, camera: &Camera) -> BuildMenuAction {
+        self.selected
+            .map(|kind| {
+                BuildMenuAction::PlaceStructure(kind, self.cell_under_cursor(viewport, camera))
+            })
+            .unwrap_or(BuildMenuAction::None)
     }
 
-    /// Adds a wall after the caller has validated the navigation cell.
-    /// Returns false when the same cell already contains a wall.
-    pub fn add_wall(&mut self, cell: WallCell) -> bool {
-        if !self.wall_lookup.insert(cell) {
+    pub fn can_place(&self, kind: BuildingKind, anchor: GridCell) -> bool {
+        kind.footprint_cells(anchor)
+            .iter()
+            .all(|cell| !self.occupied_cells.contains_key(cell))
+    }
+
+    /// Inserts a structure and reserves every cell in its footprint.
+    pub fn add_structure(&mut self, kind: BuildingKind, anchor: GridCell) -> bool {
+        if !self.can_place(kind, anchor) {
             return false;
         }
-        self.walls.push(cell);
+
+        for cell in kind.footprint_cells(anchor) {
+            self.occupied_cells.insert(cell, anchor);
+        }
+        self.structures.insert(anchor, PlacedStructure::new(kind));
         true
     }
 
-    pub fn preview_wall(&self, viewport: Vec2, camera: &Camera) -> Option<WallCell> {
-        self.placing_wall
-            .then(|| self.wall_cell_under_cursor(viewport, camera))
+    pub fn preview(&self, viewport: Vec2, camera: &Camera) -> Option<(BuildingKind, GridCell)> {
+        self.selected
+            .map(|kind| (kind, self.cell_under_cursor(viewport, camera)))
     }
 
-    fn wall_cell_under_cursor(&self, viewport: Vec2, camera: &Camera) -> WallCell {
+    /// Each turret checks only the spatial-hash cells inside its range. A hit
+    /// instantly kills the nearest target and the turret waits half a second
+    /// before firing again. No bullets or projectile entities are created.
+    pub fn update_turrets(&mut self, delta_seconds: f32, zombies: &mut ZombieCrowd) {
+        let range = TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE;
+        for (&anchor, structure) in &mut self.structures {
+            if structure.kind != BuildingKind::Turret {
+                continue;
+            }
+
+            structure.fire_cooldown = (structure.fire_cooldown - delta_seconds.max(0.0)).max(0.0);
+            if structure.fire_cooldown > 0.0 {
+                continue;
+            }
+
+            let center = BuildingKind::Turret.world_center(anchor);
+            if zombies.kill_nearest_zombie_in_range(center, range).is_some() {
+                structure.fire_cooldown = TURRET_FIRE_INTERVAL_SECONDS;
+            }
+        }
+    }
+
+    fn cell_under_cursor(&self, viewport: Vec2, camera: &Camera) -> GridCell {
         let viewport = viewport.max(Vec2::ONE);
         let offset = self.cursor_position - viewport * 0.5;
         // Screen Y grows downwards while world Y grows upwards.
-        let world = camera.position() + Vec2::new(offset.x, -offset.y) / camera.zoom().max(0.001);
-        WallCell {
+        let world =
+            camera.position() + Vec2::new(offset.x, -offset.y) / camera.zoom().max(0.001);
+        GridCell {
             x: (world.x / NAV_CELL_WORLD_SIZE).floor() as i32,
             y: (world.y / NAV_CELL_WORLD_SIZE).floor() as i32,
         }
@@ -171,53 +311,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selecting_wall_enters_placement_mode_and_snaps_to_navigation_cells() {
-        let mut menu = BuildMenu::default();
-        let camera = Camera::default();
+    fn wall_uses_a_two_by_two_footprint_and_turret_uses_one_cell() {
+        let anchor = GridCell::new(-2, 3);
+        assert_eq!(BuildingKind::Wall.footprint_cells(anchor).len(), 4);
+        assert_eq!(BuildingKind::Wall.world_size(), 64.0);
+        assert_eq!(BuildingKind::Turret.footprint_cells(anchor).len(), 1);
+        assert_eq!(BuildingKind::Turret.world_size(), 32.0);
+    }
+
+    #[test]
+    fn selecting_wall_and_turret_uses_separate_square_slots() {
         let viewport = Vec2::new(1280.0, 720.0);
         let layout = BuildMenuLayout::new(viewport);
-
+        let camera = Camera::default();
+        let mut menu = BuildMenu::default();
         menu.toggle();
-        menu.set_cursor_position(Vec2::new(
-            layout.wall_button.left + layout.wall_button.width * 0.5,
-            layout.wall_button.top + layout.wall_button.height * 0.5,
-        ));
+
+        menu.set_cursor_position(layout.wall_button.center());
         assert_eq!(
             menu.left_click(viewport, &camera),
             BuildMenuAction::WallSelected
         );
-        assert!(menu.is_placing_wall());
-        assert!(!menu.is_open());
+        assert_eq!(menu.selected(), Some(BuildingKind::Wall));
 
-        menu.set_cursor_position(Vec2::new(640.0, 360.0));
+        menu.toggle();
+        menu.set_cursor_position(layout.turret_button.center());
         assert_eq!(
             menu.left_click(viewport, &camera),
-            BuildMenuAction::PlaceWall(WallCell { x: 0, y: 0 })
+            BuildMenuAction::TurretSelected
         );
-
-        assert!(menu.add_wall(WallCell { x: 0, y: 0 }));
-        assert!(!menu.add_wall(WallCell { x: 0, y: 0 }));
-        assert_eq!(menu.walls().len(), 1);
+        assert_eq!(menu.selected(), Some(BuildingKind::Turret));
     }
 
     #[test]
-    fn opening_the_menu_exits_placement_mode_and_right_click_cancels() {
-        let mut menu = BuildMenu::default();
+    fn right_click_places_and_left_click_removes_a_structure() {
         let viewport = Vec2::new(1280.0, 720.0);
+        let camera = Camera::default();
         let layout = BuildMenuLayout::new(viewport);
+        let mut menu = BuildMenu::default();
+
         menu.toggle();
-        menu.set_cursor_position(Vec2::new(
-            layout.wall_button.left + layout.wall_button.width * 0.5,
-            layout.wall_button.top + layout.wall_button.height * 0.5,
-        ));
-        menu.left_click(viewport, &Camera::default());
-        assert!(menu.is_placing_wall());
+        menu.set_cursor_position(layout.wall_button.center());
+        menu.left_click(viewport, &camera);
+        menu.set_cursor_position(Vec2::new(640.0, 360.0));
 
-        assert!(menu.toggle());
-        assert!(menu.is_open());
-        assert!(!menu.is_placing_wall());
+        assert_eq!(
+            menu.right_click(viewport, &camera),
+            BuildMenuAction::PlaceStructure(BuildingKind::Wall, GridCell::new(0, 0))
+        );
+        assert!(menu.add_structure(BuildingKind::Wall, GridCell::new(0, 0)));
+        assert!(!menu.can_place(BuildingKind::Turret, GridCell::new(1, 1)));
 
-        assert!(menu.right_click());
-        assert!(!menu.is_open());
+        assert_eq!(
+            menu.left_click(viewport, &camera),
+            BuildMenuAction::RemoveStructure(BuildingKind::Wall, GridCell::new(0, 0))
+        );
+        assert!(menu.can_place(BuildingKind::Turret, GridCell::new(1, 1)));
+    }
+
+    #[test]
+    fn turret_range_is_sixteen_construction_blocks() {
+        assert_eq!(TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE, 512.0);
     }
 }
