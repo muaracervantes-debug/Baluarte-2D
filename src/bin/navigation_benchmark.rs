@@ -924,8 +924,18 @@ mod benchmark_scenario_tests {
 
     #[test]
     fn open_and_obstacle_scenarios_use_a_matched_starting_layout() {
-        let open = prepare_scenario(Scenario::OpenCrowd, 10_000, zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY).unwrap();
-        let obstacles = prepare_scenario(Scenario::ObstacleCorridor, 10_000, zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY).unwrap();
+        let open = prepare_scenario(
+            Scenario::OpenCrowd,
+            10_000,
+            zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
+        )
+        .unwrap();
+        let obstacles = prepare_scenario(
+            Scenario::ObstacleCorridor,
+            10_000,
+            zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
+        )
+        .unwrap();
 
         assert_eq!(open.crowd.len(), obstacles.crowd.len());
         assert_eq!(open.target, obstacles.target);
@@ -938,7 +948,12 @@ mod benchmark_scenario_tests {
 
     #[test]
     fn many_portals_scenario_exceeds_the_portal_cache_without_stranding_zombies() {
-        let mut setup = prepare_scenario(Scenario::ManyPortals, 20_000, zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY).unwrap();
+        let mut setup = prepare_scenario(
+            Scenario::ManyPortals,
+            20_000,
+            zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
+        )
+        .unwrap();
         setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
         let diagnostics = setup.crowd.diagnostics();
         let capacity = zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY;
