@@ -2,9 +2,9 @@
 
 MVP independente do projeto principal Baluarte 3D. Todo o código do projeto é escrito em Rust.
 
-## Marco atual: chunks, câmera, movimentação e ciclo de dia/noite
+## Marco atual: chunks, jogador, ciclo de dia/noite e hordas de zumbis
 
-O projeto já possui o armazenamento esparso de chunks 32 × 32 e agora abre uma janela 2D com um marcador temporário de jogador.
+O projeto possui armazenamento esparso de chunks 32 × 32, câmera, movimentação do jogador e uma simulação inicial de zumbis orientada por flow field. Os zumbis são apenas entidades de teste: não existe spawn natural ou automático.
 
 ### Executar
 
@@ -44,6 +44,8 @@ cargo fmt --all -- --check
 
 - **WASD:** movimentar o jogador.
 - **Scroll do mouse:** aproximar e afastar a câmera.
+- **Z:** adicionar manualmente uma onda de até 1.000 zumbis de teste (limite total atual: 5.000).
+- **X:** remover todos os zumbis de teste.
 - **Esc:** fechar a janela.
 
 ### Ciclo de dia e noite
@@ -58,6 +60,22 @@ cargo fmt --all -- --check
 - O horário e o período atual aparecem no título da janela.
 
 A iluminação ambiente altera a cor do fundo e da grade de referência, incluindo uma tonalidade quente durante o amanhecer e o anoitecer. O marcador do jogador permanece destacado para facilitar a visualização. O sistema já entrega um fator de luz entre 0 e 1 que poderá ser reutilizado posteriormente pelo terreno, construções e entidades.
+
+### Zumbis e navegação por flow field
+
+- O jogo inicia com **zero zumbis**. Eles só aparecem quando o usuário pressiona **Z**; pressionar novamente adiciona outra onda até o limite de teste.
+- Cada onda cria até 1.000 zumbis distribuídos ao redor do jogador. **X** limpa a população.
+- Os zumbis são organizados em hordas contíguas de até **50 entidades**, mantendo a arquitetura preparada para grupos com destinos próprios.
+- As hordas que perseguem o mesmo destino compartilham um único flow field. O campo é calculado do destino para o restante da área usando Dijkstra reverso com custos cardinais/diagonais; cada zumbi consulta a direção local em O(1), sem executar A* individualmente.
+- O campo possui células de navegação de 128 unidades e uma região de 97 × 97 células. Só é reconstruído quando o jogador muda de célula de navegação ou quando a revisão da malha de navegação muda.
+- A malha de navegação já possui armazenamento esparso de células bloqueadas e revisão de alterações. Como o protótipo ainda não tem obstáculos físicos, ela começa vazia; a busca já respeita paredes futuras e impede cortar diagonalmente os cantos de dois bloqueios.
+- Uma grade espacial divide os zumbis em buckets de 32 unidades. A separação local consulta apenas buckets vizinhos e limita a quantidade de vizinhos verificados, evitando comparar cada zumbi com todos os outros.
+- A IA executa em passo fixo de **20 atualizações por segundo**, enquanto a renderização interpola as posições entre passos.
+- Posições, velocidades e posições anteriores ficam em vetores contíguos; descritores de horda armazenam intervalos desses vetores. Buffers de simulação, interpolação, vértices e buckets são reutilizados.
+- Todos os zumbis continuam sendo simulados mesmo fora da tela. Apenas a renderização elimina entidades fora do campo de visão.
+- A multidão é enviada ao GPU em um único lote de vértices/draw call, sem um draw call por zumbi.
+
+A velocidade dos zumbis é atualmente fixa e eles apenas perseguem o jogador; ainda não atacam, colidem com o terreno, detectam estruturas ou surgem naturalmente. O sistema de grupos e destinos compartilhados prepara o caminho para adicionar separação/união de hordas e campos por destino quando o protótipo tiver múltiplos objetivos e obstáculos reais.
 
 A câmera acompanha a posição do jogador. A movimentação usa delta time e normaliza a direção diagonal para que andar na diagonal não seja mais rápido.
 
@@ -78,7 +96,8 @@ src/
   game.rs             # jogador, entrada WASD e câmera
   day_night.rs        # relógio do jogo e progressão da iluminação
   logging.rs          # log persistente e captura de panics
-  renderer.rs         # renderização 2D com wgpu e grade de depuração
+  renderer.rs         # renderização 2D em lote, grade e marcadores das entidades
+  zombies.rs          # hordas, navegação, flow field e separação espacial
   main.rs             # janela, loop de jogo e eventos
   shaders/
     world.wgsl        # shader simples para vértices com cor
