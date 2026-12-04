@@ -1,18 +1,22 @@
 mod day_night;
 mod game;
 mod logging;
+mod pause_menu;
 mod renderer;
 mod zombies;
 
 use std::{sync::Arc, time::Instant};
 
+use glam::Vec2;
+
 use day_night::DayNightCycle;
 use game::{Camera, Player, PlayerInput};
+use pause_menu::{PauseMenu, PauseMenuAction};
 use renderer::Renderer;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{ElementState, MouseScrollDelta, WindowEvent},
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
@@ -29,6 +33,7 @@ struct App {
     player: Player,
     camera: Camera,
     input: PlayerInput,
+    pause_menu: PauseMenu,
     day_night: DayNightCycle,
     zombies: ZombieCrowd,
     render_positions: Vec<glam::Vec2>,
@@ -46,6 +51,7 @@ impl Default for App {
             player: Player::default(),
             camera: Camera::default(),
             input: PlayerInput::default(),
+            pause_menu: PauseMenu::default(),
             day_night: DayNightCycle::default(),
             zombies: ZombieCrowd::default(),
             render_positions: Vec::new(),
@@ -53,6 +59,33 @@ impl Default for App {
             last_title_minute: None,
             last_title_zombie_count: None,
             last_frame: Instant::now(),
+        }
+    }
+}
+
+impl App {
+    fn handle_pause_action(&mut self, action: PauseMenuAction) {
+        match action {
+            PauseMenuAction::None => {}
+            PauseMenuAction::Resume => {
+                self.input.reset();
+                self.simulation_accumulator = 0.0;
+                log::info!("Resumed the game from the pause menu.");
+            }
+            PauseMenuAction::Spawn(requested) => {
+                let added = self
+                    .zombies
+                    .spawn_debug_zombies(self.player.position(), requested);
+                self.zombies
+                    .fill_render_positions(1.0, &mut self.render_positions);
+                self.pause_menu
+                    .set_message(format!("ADICIONADOS {added} ZUMBIS"));
+                log::info!(
+                    "Pause menu spawned {added} zombies; total: {} in {} hordes.",
+                    self.zombies.len(),
+                    self.zombies.horde_count()
+                );
+            }
         }
     }
 }
@@ -66,7 +99,7 @@ impl ApplicationHandler for App {
         log::info!("Creating the game window.");
         let window = match event_loop.create_window(
             Window::default_attributes()
-                .with_title("Baluarte 2D | 08:00 | DIA | WASD mover | Z: +1000 zumbis | X: limpar")
+                .with_title("Baluarte 2D | WASD mover | Esc: pausar")
                 .with_inner_size(PhysicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT)),
         ) {
             Ok(window) => Arc::new(window),
@@ -121,8 +154,30 @@ impl ApplicationHandler for App {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     let pressed = event.state == ElementState::Pressed;
 
-                    if key == KeyCode::Escape && pressed {
-                        event_loop.exit();
+                    if key == KeyCode::Escape && pressed && !event.repeat {
+                        self.pause_menu.toggle();
+                        self.input.reset();
+                        self.simulation_accumulator = 0.0;
+                        log::info!(
+                            "Pause menu {}.",
+                            if self.pause_menu.is_paused() {
+                                "opened"
+                            } else {
+                                "closed"
+                            }
+                        );
+                        return;
+                    }
+
+                    if self.pause_menu.is_paused() {
+                        // Prevent holding Enter from repeatedly spawning waves, but allow
+                        // normal key repeat for numeric entry and backspace.
+                        if !event.repeat || !matches!(key, KeyCode::Enter | KeyCode::NumpadEnter) {
+                            let action = self
+                                .pause_menu
+                                .handle_key(key, pressed, self.zombies.len());
+                            self.handle_pause_action(action);
+                        }
                         return;
                     }
 
@@ -130,6 +185,8 @@ impl ApplicationHandler for App {
                         match key {
                             KeyCode::KeyZ => {
                                 let added = self.zombies.spawn_debug_wave(self.player.position());
+                                self.zombies
+                                    .fill_render_positions(1.0, &mut self.render_positions);
                                 log::info!(
                                     "Manual debug spawn: {added} zombies added; total: {} in {} hordes.",
                                     self.zombies.len(),
@@ -138,6 +195,7 @@ impl ApplicationHandler for App {
                             }
                             KeyCode::KeyX => {
                                 self.zombies.clear();
+                                self.render_positions.clear();
                                 log::info!("Manual debug clear: all test zombies removed.");
                             }
                             _ => self.input.set_key(key, pressed),
@@ -147,12 +205,32 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pause_menu
+                    .set_cursor_position(Vec2::new(position.x as f32, position.y as f32));
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if self.pause_menu.is_paused() {
+                    let size = window.inner_size();
+                    let action = self.pause_menu.handle_mouse_click(
+                        Vec2::new(size.width as f32, size.height as f32),
+                        self.zombies.len(),
+                    );
+                    self.handle_pause_action(action);
+                }
+            }
             WindowEvent::MouseWheel { delta, .. } => {
-                let amount = match delta {
-                    MouseScrollDelta::LineDelta(_, vertical) => vertical,
-                    MouseScrollDelta::PixelDelta(position) => position.y as f32 / 100.0,
-                };
-                self.camera.zoom_by(amount);
+                if !self.pause_menu.is_paused() {
+                    let amount = match delta {
+                        MouseScrollDelta::LineDelta(_, vertical) => vertical,
+                        MouseScrollDelta::PixelDelta(position) => position.y as f32 / 100.0,
+                    };
+                    self.camera.zoom_by(amount);
+                }
             }
             WindowEvent::Focused(false) => self.input.reset(),
             WindowEvent::Occluded(false) => window.request_redraw(),
@@ -162,24 +240,28 @@ impl ApplicationHandler for App {
                 let elapsed_seconds = now.duration_since(self.last_frame).as_secs_f32();
                 self.last_frame = now;
 
-                // Keep movement stable after a long frame, but let the world clock
-                // account for the full elapsed time so the cycle is frame-rate independent.
+                // A pause freezes the player, world clock and crowd simulation.
+                // last_frame is still refreshed every redraw, preventing a resume jump.
                 let frame_delta = elapsed_seconds.min(0.05);
-                self.player.update(self.input.direction(), frame_delta);
-                self.day_night.update(elapsed_seconds);
+                if !self.pause_menu.is_paused() {
+                    self.player.update(self.input.direction(), frame_delta);
+                    self.day_night.update(elapsed_seconds);
 
-                // Zombie AI runs at a fixed 20 Hz, independently of rendering.
-                // A small step cap prevents a spiral of death after a long stall.
-                self.simulation_accumulator =
-                    (self.simulation_accumulator + frame_delta).min(ZOMBIE_FIXED_STEP * 4.0);
-                while self.simulation_accumulator >= ZOMBIE_FIXED_STEP {
+                    // Zombie AI runs at a fixed 20 Hz, independently of rendering.
+                    // A small step cap prevents a spiral of death after a long stall.
+                    self.simulation_accumulator =
+                        (self.simulation_accumulator + frame_delta).min(ZOMBIE_FIXED_STEP * 4.0);
+                    while self.simulation_accumulator >= ZOMBIE_FIXED_STEP {
+                        self.zombies
+                            .update(ZOMBIE_FIXED_STEP, self.player.position());
+                        self.simulation_accumulator -= ZOMBIE_FIXED_STEP;
+                    }
+                    let interpolation = self.simulation_accumulator / ZOMBIE_FIXED_STEP;
                     self.zombies
-                        .update(ZOMBIE_FIXED_STEP, self.player.position());
-                    self.simulation_accumulator -= ZOMBIE_FIXED_STEP;
+                        .fill_render_positions(interpolation, &mut self.render_positions);
+                } else {
+                    self.simulation_accumulator = 0.0;
                 }
-                let interpolation = self.simulation_accumulator / ZOMBIE_FIXED_STEP;
-                self.zombies
-                    .fill_render_positions(interpolation, &mut self.render_positions);
                 self.camera.follow(self.player.position());
 
                 let current_minute = self.day_night.time_of_day_minutes();
@@ -203,6 +285,7 @@ impl ApplicationHandler for App {
                         &self.player,
                         &self.render_positions,
                         self.day_night.daylight_factor(),
+                        self.pause_menu.is_paused().then_some(&self.pause_menu),
                     );
                 }
             }
