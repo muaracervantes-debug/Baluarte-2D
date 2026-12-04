@@ -132,7 +132,7 @@ impl App {
         }
     }
 
-    fn handle_build_menu_action(&mut self, action: BuildMenuAction, viewport: Vec2) {
+    fn handle_build_menu_action(&mut self, action: BuildMenuAction) {
         match action {
             BuildMenuAction::None => {}
             BuildMenuAction::WallSelected => {
@@ -162,7 +162,6 @@ impl App {
                 }
             }
         }
-        let _ = viewport;
     }
 }
 
@@ -302,7 +301,7 @@ impl ApplicationHandler for App {
                     self.handle_pause_action(action);
                 } else {
                     let action = self.build_menu.left_click(viewport, &self.camera);
-                    self.handle_build_menu_action(action, viewport);
+                    self.handle_build_menu_action(action);
                 }
             }
             WindowEvent::MouseInput {
