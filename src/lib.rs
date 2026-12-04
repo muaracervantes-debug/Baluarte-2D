@@ -328,9 +328,13 @@ mod tests {
     }
 
     #[test]
-    fn reading_missing_space_does_not_allocate_chunks() {
+    fn reading_missing_space_generates_tiles_without_allocating_chunks() {
         let terrain = Terrain::new();
-        assert_eq!(terrain.get_tile(TileCoord::new(100, 100)), Tile::Empty);
+        let coord = TileCoord::new(100, 100);
+        assert_eq!(
+            terrain.get_tile(coord),
+            procedural_tile(coord, terrain.seed())
+        );
         assert_eq!(terrain.chunk_count(), 0);
     }
 
@@ -340,15 +344,26 @@ mod tests {
         assert!(terrain.set_tile(TileCoord::new(33, 2), Tile::Stone));
         assert_eq!(terrain.get_tile(TileCoord::new(33, 2)), Tile::Stone);
         assert_eq!(terrain.chunk_count(), 1);
-        assert_eq!(terrain.get_tile(TileCoord::new(1, 2)), Tile::Empty);
+        let untouched = TileCoord::new(1, 2);
+        assert_eq!(
+            terrain.get_tile(untouched),
+            procedural_tile(untouched, terrain.seed())
+        );
     }
 
     #[test]
     fn writing_the_same_value_does_not_increase_revision() {
         let mut terrain = Terrain::new();
-        assert!(terrain.set_tile(TileCoord::new(4, 4), Tile::Grass));
+        let coord = TileCoord::new(4, 4);
+        let initial = terrain.get_tile(coord);
+        let replacement = if initial == Tile::Grass {
+            Tile::Stone
+        } else {
+            Tile::Grass
+        };
+        assert!(terrain.set_tile(coord, replacement));
         let revision = terrain.get_chunk(ChunkCoord::new(0, 0)).unwrap().revision();
-        assert!(!terrain.set_tile(TileCoord::new(4, 4), Tile::Grass));
+        assert!(!terrain.set_tile(coord, replacement));
         assert_eq!(
             terrain.get_chunk(ChunkCoord::new(0, 0)).unwrap().revision(),
             revision
