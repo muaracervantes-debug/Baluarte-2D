@@ -1,8 +1,8 @@
-//! Terrain storage for Baluarte 2D.
+//! Terrain storage and deterministic procedural generation for Baluarte 2D.
 //!
 //! The world is partitioned into fixed-size chunks. Chunks are allocated lazily,
 //! stored by integer coordinates, and contain a contiguous row-major tile array.
-//! This module deliberately does not generate terrain or render it yet.
+//! Unallocated space still has stable procedural ground, without allocating memory.
 
 use std::collections::HashMap;
 
@@ -63,6 +63,8 @@ pub enum Tile {
     Dirt = 2,
     Stone = 3,
     Water = 4,
+    Coal = 5,
+    Iron = 6,
 }
 
 /// One allocated chunk. Cells are contiguous and row-major:
@@ -76,10 +78,21 @@ pub struct Chunk {
 }
 
 impl Chunk {
-    fn new(coord: ChunkCoord) -> Self {
+    fn new(coord: ChunkCoord, seed: u64) -> Self {
+        let tiles = std::array::from_fn(|index| {
+            let local_x = (index % CHUNK_SIZE as usize) as i32;
+            let local_y = (index / CHUNK_SIZE as usize) as i32;
+            procedural_tile(
+                TileCoord::new(
+                    coord.x * CHUNK_SIZE + local_x,
+                    coord.y * CHUNK_SIZE + local_y,
+                ),
+                seed,
+            )
+        });
         Self {
             coord,
-            tiles: Box::new([Tile::Empty; CHUNK_AREA]),
+            tiles: Box::new(tiles),
             dirty: true,
             revision: 0,
         }
@@ -127,6 +140,29 @@ impl Chunk {
     }
 }
 
+/// Stable coordinate hash used for 2x2 ore deposits (small veins).
+fn terrain_hash(x: i32, y: i32, seed: u64) -> u64 {
+    let mut value = seed
+        ^ (x as u32 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (y as u32 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
+}
+
+/// 3% coal veins, 3% iron veins and 94% grass. Each vein fills an aligned
+/// 2x2 patch, making it possible for one 2x2 mineradora to cover multiple ore cells.
+pub fn procedural_tile(world: TileCoord, seed: u64) -> Tile {
+    let region_x = world.x.div_euclid(2);
+    let region_y = world.y.div_euclid(2);
+    match terrain_hash(region_x, region_y, seed) % 100 {
+        0..=2 => Tile::Coal,
+        3..=5 => Tile::Iron,
+        _ => Tile::Grass,
+    }
+}
+
+
 fn local_index(local: TileCoord) -> Option<usize> {
     if !(0..CHUNK_SIZE).contains(&local.x) || !(0..CHUNK_SIZE).contains(&local.y) {
         return None;
@@ -135,10 +171,19 @@ fn local_index(local: TileCoord) -> Option<usize> {
     Some((local.x + local.y * CHUNK_SIZE) as usize)
 }
 
-/// Sparse world storage. Only chunks explicitly requested or modified exist.
-#[derive(Debug, Default)]
+const DEFAULT_TERRAIN_SEED: u64 = 0xB4A1_7E2D_91C3_5F07;
+
+/// Sparse world storage. Only modified or explicitly loaded chunks occupy memory.
+#[derive(Debug)]
 pub struct Terrain {
     chunks: HashMap<ChunkCoord, Chunk>,
+    seed: u64,
+}
+
+impl Default for Terrain {
+    fn default() -> Self {
+        Self { chunks: HashMap::new(), seed: DEFAULT_TERRAIN_SEED }
+    }
 }
 
 impl Terrain {
@@ -146,14 +191,22 @@ impl Terrain {
         Self::default()
     }
 
-    /// Returns a tile without allocating a missing chunk. Unallocated space is
-    /// treated as Empty.
+    pub fn with_seed(seed: u64) -> Self {
+        Self { chunks: HashMap::new(), seed }
+    }
+
+    pub const fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// Returns a tile without allocating a missing chunk. Missing space is
+    /// generated deterministically from its world coordinate and the world seed.
     pub fn get_tile(&self, world: TileCoord) -> Tile {
         let (chunk_coord, local) = split_world_coord(world);
         self.chunks
             .get(&chunk_coord)
             .and_then(|chunk| chunk.get_local(local))
-            .unwrap_or(Tile::Empty)
+            .unwrap_or_else(|| procedural_tile(world, self.seed))
     }
 
     /// Sets one tile, allocating its chunk on demand. Returns true only when
@@ -163,7 +216,7 @@ impl Terrain {
         let changed = self
             .chunks
             .entry(chunk_coord)
-            .or_insert_with(|| Chunk::new(chunk_coord))
+            .or_insert_with(|| Chunk::new(chunk_coord, self.seed))
             .set_local(local, tile);
 
         if changed {
@@ -177,7 +230,7 @@ impl Terrain {
     pub fn ensure_chunk(&mut self, coord: ChunkCoord) -> &mut Chunk {
         self.chunks
             .entry(coord)
-            .or_insert_with(|| Chunk::new(coord))
+            .or_insert_with(|| Chunk::new(coord, self.seed))
     }
 
     pub fn get_chunk(&self, coord: ChunkCoord) -> Option<&Chunk> {
@@ -333,8 +386,41 @@ mod tests {
     }
 
     #[test]
+    fn procedural_terrain_is_deterministic_and_contains_both_ores() {
+        let first = Terrain::with_seed(12345);
+        let second = Terrain::with_seed(12345);
+        let mut coal = 0;
+        let mut iron = 0;
+        let mut grass = 0;
+        for y in -100..100 {
+            for x in -100..100 {
+                let coord = TileCoord::new(x, y);
+                let tile = first.get_tile(coord);
+                assert_eq!(tile, second.get_tile(coord));
+                match tile {
+                    Tile::Coal => coal += 1,
+                    Tile::Iron => iron += 1,
+                    Tile::Grass => grass += 1,
+                    _ => panic!("unexpected procedural tile"),
+                }
+            }
+        }
+        assert!(coal > 0 && iron > 0 && grass > coal + iron);
+        assert_eq!(first.chunk_count(), 0, "read-only queries must not allocate");
+    }
+
+    #[test]
+    fn terrain_chunk_allocations_start_with_the_same_procedural_contents() {
+        let mut terrain = Terrain::with_seed(777);
+        let neighbor = TileCoord::new(10, -12);
+        let expected = terrain.get_tile(neighbor);
+        terrain.set_tile(TileCoord::new(9, -12), Tile::Stone);
+        assert_eq!(terrain.get_tile(neighbor), expected);
+    }
+
+    #[test]
     fn local_access_rejects_out_of_bounds_coordinates() {
-        let chunk = Chunk::new(ChunkCoord::new(0, 0));
+        let chunk = Chunk::new(ChunkCoord::new(0, 0), DEFAULT_TERRAIN_SEED);
         assert_eq!(chunk.get_local(TileCoord::new(32, 0)), None);
         assert_eq!(chunk.get_local(TileCoord::new(0, -1)), None);
     }
