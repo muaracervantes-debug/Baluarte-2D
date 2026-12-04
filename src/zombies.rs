@@ -16,7 +16,8 @@ use glam::Vec2;
 use rayon::prelude::*;
 use serde::Serialize;
 
-const NAV_CELL_SIZE: f32 = 128.0;
+pub const NAV_CELL_WORLD_SIZE: f32 = 128.0;
+const NAV_CELL_SIZE: f32 = NAV_CELL_WORLD_SIZE;
 const FLOW_FIELD_RADIUS: i32 = 48;
 const FLOW_FIELD_WIDTH: usize = (FLOW_FIELD_RADIUS as usize) * 2 + 1;
 const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
@@ -94,7 +95,7 @@ pub struct NavigationGrid {
 }
 
 impl NavigationGrid {
-    pub fn set_blocked(&mut self, world_cell_x: i32, world_cell_y: i32, blocked: bool) {
+    pub fn set_blocked(&mut self, world_cell_x: i32, world_cell_y: i32, blocked: bool) -> bool {
         let cell = NavCell {
             x: world_cell_x,
             y: world_cell_y,
@@ -108,10 +109,44 @@ impl NavigationGrid {
         if changed {
             self.revision = self.revision.wrapping_add(1);
         }
+        changed
     }
 
     fn is_walkable(&self, cell: NavCell) -> bool {
         !self.blocked.contains(&cell)
+    }
+
+    /// Checks the navigation cells between two points using integer Bresenham.
+    /// Direct steering is allowed only when no solid cell lies along the segment.
+    fn has_clear_line(&self, start: NavCell, end: NavCell) -> bool {
+        let mut x = start.x;
+        let mut y = start.y;
+        let dx = (end.x - start.x).abs();
+        let sx = if start.x < end.x { 1 } else { -1 };
+        let dy = -(end.y - start.y).abs();
+        let sy = if start.y < end.y { 1 } else { -1 };
+        let mut error = dx + dy;
+
+        loop {
+            // Ignore the starting cell so a unit can recover if it was already
+            // inside a cell that became blocked due to an external world edit.
+            if (x != start.x || y != start.y) && !self.is_walkable(NavCell { x, y }) {
+                return false;
+            }
+            if x == end.x && y == end.y {
+                return true;
+            }
+
+            let doubled_error = 2 * error;
+            if doubled_error >= dy {
+                error += dy;
+                x += sx;
+            }
+            if doubled_error <= dx {
+                error += dx;
+                y += sy;
+            }
+        }
     }
 }
 
@@ -603,6 +638,45 @@ impl ZombieCrowd {
         self.hordes.len()
     }
 
+    /// Marks one world-space navigation cell as blocked/unblocked by a building.
+    /// The normal navigation revision mechanism invalidates dependent caches.
+    pub fn set_navigation_cell_blocked(
+        &mut self,
+        cell_x: i32,
+        cell_y: i32,
+        blocked: bool,
+    ) -> bool {
+        self.navigation.set_blocked(cell_x, cell_y, blocked)
+    }
+
+    /// Building placement calls this only on a click. The 128-unit nav cell
+    /// overlaps a fixed 4x4 group of 32-unit spatial buckets, avoiding an O(N)
+    /// scan even when very large crowds are active.
+    pub fn is_navigation_cell_occupied(&self, cell_x: i32, cell_y: i32) -> bool {
+        let buckets_per_cell = (NAV_CELL_WORLD_SIZE / SPATIAL_CELL_SIZE) as i32;
+        let first_x = cell_x.saturating_mul(buckets_per_cell);
+        let first_y = cell_y.saturating_mul(buckets_per_cell);
+        let target = NavCell { x: cell_x, y: cell_y };
+
+        for bucket_y in first_y..first_y.saturating_add(buckets_per_cell) {
+            for bucket_x in first_x..first_x.saturating_add(buckets_per_cell) {
+                let bucket = NavCell {
+                    x: bucket_x,
+                    y: bucket_y,
+                };
+                if let Some(indices) = self.spatial_buckets.get(&bucket) {
+                    if indices
+                        .iter()
+                        .any(|&index| NavCell::from_world(self.positions[index]) == target)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Returns diagnostics for the most recently completed simulation update.
     pub fn diagnostics(&self) -> ZombieFrameDiagnostics {
         self.last_diagnostics
@@ -873,6 +947,7 @@ impl ZombieCrowd {
             .front()
             .expect("flow field cache was initialized");
         let portal_flow_fields = &self.portal_flow_fields;
+        let navigation = &self.navigation;
 
         let steering_started = Instant::now();
         if parallel {
@@ -921,8 +996,12 @@ impl ZombieCrowd {
                                 })
                                 .unwrap_or(Vec2::ZERO)
                         };
-                        if NavCell::from_world(position) == target_cell
-                            || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2)
+                        if (NavCell::from_world(position) == target_cell
+                            || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
+                            && navigation.has_clear_line(
+                                NavCell::from_world(position),
+                                target_cell,
+                            )
                         {
                             desired = to_target.normalize_or_zero();
                         }
@@ -974,8 +1053,12 @@ impl ZombieCrowd {
                             })
                             .unwrap_or(Vec2::ZERO)
                     };
-                if NavCell::from_world(position) == target_cell
-                    || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2)
+                if (NavCell::from_world(position) == target_cell
+                    || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
+                    && self.navigation.has_clear_line(
+                        NavCell::from_world(position),
+                        target_cell,
+                    )
                 {
                     desired = to_target.normalize_or_zero();
                 }
@@ -1014,17 +1097,33 @@ impl ZombieCrowd {
                         (((positions_chunk, previous_chunk), velocities_chunk), next_chunk),
                     )| {
                         for offset in 0..positions_chunk.len() {
-                            previous_chunk[offset] = positions_chunk[offset];
-                            velocities_chunk[offset] = next_chunk[offset];
-                            positions_chunk[offset] += velocities_chunk[offset] * delta_seconds;
+                            let current = positions_chunk[offset];
+                            let candidate = current + next_chunk[offset] * delta_seconds;
+                            previous_chunk[offset] = current;
+                            if navigation.is_walkable(NavCell::from_world(candidate)) {
+                                velocities_chunk[offset] = next_chunk[offset];
+                                positions_chunk[offset] = candidate;
+                            } else {
+                                // A wall may have been placed after the previous
+                                // steering pass. Do not let residual velocity cross it.
+                                velocities_chunk[offset] = Vec2::ZERO;
+                                positions_chunk[offset] = current;
+                            }
                         }
                     },
                 );
         } else {
             for index in 0..zombie_count {
-                self.previous_positions[index] = self.positions[index];
-                self.velocities[index] = self.next_velocities[index];
-                self.positions[index] += self.velocities[index] * delta_seconds;
+                let current = self.positions[index];
+                let candidate = current + self.next_velocities[index] * delta_seconds;
+                self.previous_positions[index] = current;
+                if self.navigation.is_walkable(NavCell::from_world(candidate)) {
+                    self.velocities[index] = self.next_velocities[index];
+                    self.positions[index] = candidate;
+                } else {
+                    self.velocities[index] = Vec2::ZERO;
+                    self.positions[index] = current;
+                }
             }
         }
 
@@ -1063,7 +1162,12 @@ impl ZombieCrowd {
             self.positions[..zombie_count]
                 .par_iter_mut()
                 .zip(self.next_velocities[..zombie_count].par_iter())
-                .for_each(|(position, correction)| *position += *correction);
+                .for_each(|(position, correction)| {
+                    let candidate = *position + *correction;
+                    if navigation.is_walkable(NavCell::from_world(candidate)) {
+                        *position = candidate;
+                    }
+                });
         } else {
             for index in 0..zombie_count {
                 self.next_velocities[index] = if self.collision_due[index] != 0 {
@@ -1078,7 +1182,10 @@ impl ZombieCrowd {
                 };
             }
             for index in 0..zombie_count {
-                self.positions[index] += self.next_velocities[index];
+                let candidate = self.positions[index] + self.next_velocities[index];
+                if self.navigation.is_walkable(NavCell::from_world(candidate)) {
+                    self.positions[index] = candidate;
+                }
             }
         }
 
