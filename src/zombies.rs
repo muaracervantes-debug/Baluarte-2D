@@ -2,8 +2,9 @@
 //!
 //! Zombies are stored in dense arrays and partitioned into small contiguous hordes.
 //! Every horde currently shares the player's destination, so the whole crowd uses
-//! one cached reverse-Dijkstra flow field. A spatial hash provides bounded local
-//! separation without an all-pairs neighbor scan.
+//! one cached reverse-Dijkstra flow field. Distance-based simulation LOD reduces
+//! steering/separation/collision frequency for distant zombies while preserving
+//! continuous movement. A spatial hash bounds local neighbor queries.
 
 use std::{
     cmp::Reverse,
@@ -21,6 +22,13 @@ const HORDE_MAX_SIZE: usize = 50;
 const DEBUG_WAVE_SIZE: usize = 1_000;
 const ZOMBIE_SPEED: f32 = 82.0;
 const PLAYER_ARRIVAL_RADIUS: f32 = 26.0;
+
+// Simulation LOD: close zombies receive full 20 Hz steering and collision;
+// medium zombies update that expensive logic at 10 Hz; distant zombies at 4 Hz.
+const NEAR_SIMULATION_RADIUS: f32 = 384.0;
+const MEDIUM_SIMULATION_RADIUS: f32 = 1_536.0;
+const MEDIUM_UPDATE_INTERVAL: u64 = 2;
+const FAR_UPDATE_INTERVAL: u64 = 5;
 
 const SPATIAL_CELL_SIZE: f32 = 32.0;
 const SEPARATION_RADIUS: f32 = 22.0;
@@ -306,10 +314,12 @@ pub struct ZombieCrowd {
     previous_positions: Vec<Vec2>,
     velocities: Vec<Vec2>,
     next_velocities: Vec<Vec2>,
+    collision_due: Vec<u8>,
     hordes: Vec<Horde>,
     spatial_buckets: HashMap<NavCell, Vec<usize>>,
     navigation: NavigationGrid,
     flow_field: Option<FlowField>,
+    simulation_tick: u64,
 }
 
 impl ZombieCrowd {
@@ -348,6 +358,7 @@ impl ZombieCrowd {
         self.previous_positions.try_reserve(requested)?;
         self.velocities.try_reserve(requested)?;
         self.next_velocities.try_reserve(requested)?;
+        self.collision_due.try_reserve(requested)?;
         self.hordes
             .try_reserve(requested.div_ceil(HORDE_MAX_SIZE))?;
 
@@ -373,6 +384,7 @@ impl ZombieCrowd {
             self.previous_positions.push(position);
             self.velocities.push(Vec2::ZERO);
             self.next_velocities.push(Vec2::ZERO);
+            self.collision_due.push(0);
 
             if let Some(horde) = self.hordes.last_mut() {
                 horde.len += 1;
@@ -392,6 +404,7 @@ impl ZombieCrowd {
         self.previous_positions.clear();
         self.velocities.clear();
         self.next_velocities.clear();
+        self.collision_due.clear();
         self.hordes.clear();
         for bucket in self.spatial_buckets.values_mut() {
             bucket.clear();
@@ -412,61 +425,102 @@ impl ZombieCrowd {
         if rebuild {
             self.flow_field = Some(FlowField::build(target_cell, &self.navigation));
         }
+
+        let tick = self.simulation_tick;
+        self.simulation_tick = self.simulation_tick.wrapping_add(1);
+
+        // The spatial index reflects the crowd's latest completed movement step.
         self.rebuild_spatial_hash();
         let zombie_count = self.positions.len();
         self.next_velocities.resize(zombie_count, Vec2::ZERO);
+        self.collision_due.resize(zombie_count, 0);
         let flow_field = self
             .flow_field
             .as_ref()
             .expect("flow field was initialized");
 
-        // Hordes are processed as contiguous ranges. All currently use the same
-        // target and therefore share the same flow field and navigation solve.
+        // Steering decisions are staggered across ticks by stable zombie index.
+        // This avoids updating every medium/far zombie on the same frame.
         for horde in &self.hordes {
             let end = horde.start + horde.len;
             for index in horde.start..end {
                 let position = self.positions[index];
                 let to_target = target - position;
                 let distance_squared = to_target.length_squared();
+                let interval = Self::update_interval(distance_squared);
+                let update_now = Self::should_update(index, tick, interval);
+
+                if !update_now {
+                    // Keep the last desired velocity. All zombies still advance
+                    // every fixed step, so distant movement never freezes.
+                    self.next_velocities[index] = self.velocities[index];
+                    self.collision_due[index] = 0;
+                    continue;
+                }
 
                 let mut desired = flow_field.sample_direction(position);
                 if NavCell::from_world(position) == target_cell
                     || distance_squared < (NAV_CELL_SIZE * 0.75).powi(2)
                 {
-                    // The goal cell itself has no downhill direction. Use the
-                    // exact player position for zombies that have entered it.
                     desired = to_target.normalize_or_zero();
                 }
 
-                let separation = self.separation_direction(index, position);
-                if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
-                    // Keep arrived zombies loosely distributed around the player
-                    // instead of allowing every entity to occupy the same point.
-                    desired = separation;
+                if interval <= MEDIUM_UPDATE_INTERVAL {
+                    let separation = self.separation_direction(index, position);
+                    if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
+                        // Keep arrived zombies distributed around the player.
+                        desired = separation;
+                    } else {
+                        desired =
+                            (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
+                    }
+                    self.collision_due[index] = 1;
                 } else {
-                    desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
+                    // Far zombies follow the shared flow field without costly
+                    // local-neighbor queries. Full collision resumes as they
+                    // enter the medium/near simulation bands.
+                    self.collision_due[index] = 0;
                 }
 
                 self.next_velocities[index] = desired * ZOMBIE_SPEED;
             }
         }
 
-        // Apply movement in a second pass so all separation queries observe the
-        // same pre-step positions rather than partially updated entities.
+        // Integrate every zombie at the fixed simulation rate using its cached
+        // velocity, even when its steering decision is running at a lower rate.
         for index in 0..zombie_count {
             self.previous_positions[index] = self.positions[index];
             self.velocities[index] = self.next_velocities[index];
             self.positions[index] += self.velocities[index] * delta_seconds;
         }
 
-        // Resolve actual overlaps from a stable post-movement snapshot.
+        // Reindex after movement so both collision resolution and render culling
+        // see the current positions.
         self.rebuild_spatial_hash();
         for index in 0..zombie_count {
-            self.next_velocities[index] = self.collision_correction(index, self.positions[index]);
+            self.next_velocities[index] = if self.collision_due[index] != 0 {
+                self.collision_correction(index, self.positions[index])
+            } else {
+                Vec2::ZERO
+            };
         }
         for index in 0..zombie_count {
             self.positions[index] += self.next_velocities[index];
         }
+    }
+
+    fn update_interval(distance_squared: f32) -> u64 {
+        if distance_squared <= NEAR_SIMULATION_RADIUS * NEAR_SIMULATION_RADIUS {
+            1
+        } else if distance_squared <= MEDIUM_SIMULATION_RADIUS * MEDIUM_SIMULATION_RADIUS {
+            MEDIUM_UPDATE_INTERVAL
+        } else {
+            FAR_UPDATE_INTERVAL
+        }
+    }
+
+    fn should_update(index: usize, tick: u64, interval: u64) -> bool {
+        interval <= 1 || tick.wrapping_add(index as u64) % interval == 0
     }
 
     /// Fills a caller-owned render buffer with only zombies inside the camera bounds.
@@ -738,6 +792,64 @@ mod tests {
         assert!(crowd.spawn_debug_zombies(Vec2::ZERO, usize::MAX).is_err());
         assert!(crowd.is_empty());
         assert_eq!(crowd.horde_count(), 0);
+    }
+
+    #[test]
+    fn simulation_lod_uses_three_distance_bands() {
+        assert_eq!(ZombieCrowd::update_interval(0.0), 1);
+        assert_eq!(
+            ZombieCrowd::update_interval(NEAR_SIMULATION_RADIUS.powi(2)),
+            1
+        );
+        assert_eq!(
+            ZombieCrowd::update_interval((NEAR_SIMULATION_RADIUS + 1.0).powi(2)),
+            MEDIUM_UPDATE_INTERVAL
+        );
+        assert_eq!(
+            ZombieCrowd::update_interval(MEDIUM_SIMULATION_RADIUS.powi(2)),
+            MEDIUM_UPDATE_INTERVAL
+        );
+        assert_eq!(
+            ZombieCrowd::update_interval((MEDIUM_SIMULATION_RADIUS + 1.0).powi(2)),
+            FAR_UPDATE_INTERVAL
+        );
+    }
+
+    #[test]
+    fn simulation_lod_staggers_medium_and_far_updates() {
+        let medium_updates = (0..MEDIUM_UPDATE_INTERVAL)
+            .filter(|tick| ZombieCrowd::should_update(0, *tick, MEDIUM_UPDATE_INTERVAL))
+            .count();
+        let far_updates = (0..FAR_UPDATE_INTERVAL)
+            .filter(|tick| ZombieCrowd::should_update(0, *tick, FAR_UPDATE_INTERVAL))
+            .count();
+
+        assert_eq!(medium_updates, 1);
+        assert_eq!(far_updates, 1);
+
+        // Neighboring indices are distributed across different ticks.
+        assert_ne!(
+            ZombieCrowd::should_update(0, 0, FAR_UPDATE_INTERVAL),
+            ZombieCrowd::should_update(1, 0, FAR_UPDATE_INTERVAL)
+        );
+    }
+
+    #[test]
+    fn zombies_keep_moving_between_far_steering_updates() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.positions[0] = Vec2::new(2_000.0, 0.0);
+        crowd.previous_positions[0] = crowd.positions[0];
+        crowd.velocities[0] = Vec2::new(-ZOMBIE_SPEED, 0.0);
+        crowd.simulation_tick = 0;
+
+        // Index zero is not scheduled on the first far-band tick.
+        crowd.update(0.05, Vec2::ZERO);
+        let after_first_tick = crowd.positions[0].x;
+        crowd.update(0.05, Vec2::ZERO);
+
+        assert!(after_first_tick < 2_000.0);
+        assert!(crowd.positions[0].x < after_first_tick);
     }
 
     #[test]
