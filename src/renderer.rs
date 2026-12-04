@@ -485,7 +485,6 @@ fn build_world_vertices(
         Vec2::splat(player.size()),
         PLAYER_COLOR,
     );
-
 }
 
 fn append_world_rect(
