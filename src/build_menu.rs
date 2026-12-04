@@ -139,7 +139,6 @@ impl PlacedStructure {
     }
 }
 
-
 /// A visible turret bullet. Position is world-space; velocity is units per second.
 #[derive(Debug, Clone, Copy)]
 pub struct TurretProjectile {
@@ -682,7 +681,11 @@ mod tests {
 
         menu.update_turrets(0.05, &mut zombies);
 
-        assert_eq!(zombies.len(), 1, "the target must survive until the bullet reaches it");
+        assert_eq!(
+            zombies.len(),
+            1,
+            "the target must survive until the bullet reaches it"
+        );
         assert_eq!(menu.projectiles().len(), 1);
     }
 
@@ -698,7 +701,12 @@ mod tests {
         menu.update_turrets(0.05, &mut zombies);
 
         assert_eq!(zombies.len(), 1);
-        assert!(menu.projectiles()[0].position.distance_squared(first_position) > 0.0);
+        assert!(
+            menu.projectiles()[0]
+                .position
+                .distance_squared(first_position)
+                > 0.0
+        );
     }
 
     #[test]

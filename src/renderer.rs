@@ -8,9 +8,7 @@ use glam::Vec2;
 use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
-    build_menu::{
-        BuildMenu, BuildMenuLayout, BuildingKind, GridCell, TURRET_PROJECTILE_SIZE,
-    },
+    build_menu::{BuildMenu, BuildMenuLayout, BuildingKind, GridCell, TURRET_PROJECTILE_SIZE},
     game::{Camera, Player},
     metrics::PerformanceSnapshot,
     pause_menu::{PauseMenu, UiRect},

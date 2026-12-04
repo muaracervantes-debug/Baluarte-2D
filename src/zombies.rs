@@ -2418,11 +2418,7 @@ mod tests {
         crowd.rebuild_spatial_hash();
 
         assert_eq!(
-            crowd.kill_zombie_intersecting_segment(
-                Vec2::ZERO,
-                Vec2::new(100.0, 0.0),
-                10.0,
-            ),
+            crowd.kill_zombie_intersecting_segment(Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0,),
             Some(Vec2::new(50.0, 5.0))
         );
         assert!(crowd.is_empty());
@@ -2437,11 +2433,7 @@ mod tests {
         crowd.rebuild_spatial_hash();
 
         assert_eq!(
-            crowd.kill_zombie_intersecting_segment(
-                Vec2::ZERO,
-                Vec2::new(100.0, 0.0),
-                10.0,
-            ),
+            crowd.kill_zombie_intersecting_segment(Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0,),
             None
         );
         assert_eq!(crowd.len(), 1);
@@ -2453,7 +2445,10 @@ mod tests {
         crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
         let target = crowd.positions[0];
 
-        assert_eq!(crowd.nearest_zombie_position_in_range(Vec2::ZERO, 512.0), Some(target));
+        assert_eq!(
+            crowd.nearest_zombie_position_in_range(Vec2::ZERO, 512.0),
+            Some(target)
+        );
         assert_eq!(crowd.len(), 1);
     }
 
