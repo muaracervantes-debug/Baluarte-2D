@@ -75,7 +75,7 @@ A iluminação ambiente altera a cor do fundo e da grade de referência, incluin
 - Todos os zumbis continuam sendo simulados mesmo fora da tela. Apenas a renderização elimina entidades fora do campo de visão.
 - A multidão é enviada ao GPU em um único lote de vértices/draw call, sem um draw call por zumbi.
 
-A velocidade dos zumbis é atualmente fixa e eles apenas perseguem o jogador; ainda não atacam, colidem com o terreno, detectam estruturas ou surgem naturalmente. O sistema de grupos e destinos compartilhados prepara o caminho para adicionar separação/união de hordas e campos por destino quando o protótipo tiver múltiplos objetivos e obstáculos reais.
+A velocidade dos zumbis é atualmente fixa e eles apenas perseguem o jogador; ainda não atacam, colidem com o terreno, detectam estruturas ou surgem naturalmente. O sistema de grupos e destinos compartilhados prepara o caminho para adicionar divisão/fusão de hordas e campos por destino quando o protótipo tiver múltiplos objetivos e obstáculos reais.
 
 A câmera acompanha a posição do jogador. A movimentação usa delta time e normaliza a direção diagonal para que andar na diagonal não seja mais rápido.
 
