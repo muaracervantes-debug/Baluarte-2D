@@ -694,11 +694,7 @@ impl ZombieCrowd {
 
         // Only zombies outside the detailed field need hierarchical routing.
         // Zombies sharing a connected sector component reuse the same next portal.
-        if self.sector_cache_revision != self.navigation.revision {
-            self.sector_route_cache.clear();
-            self.sector_navigator.sectors.clear();
-            self.sector_cache_revision = self.navigation.revision;
-        }
+        self.invalidate_navigation_caches();
         let goal_cell = flow_field.goal_cell.unwrap_or(flow_anchor);
         let goal_node = self.sector_navigator.node_for_cell(goal_cell, &self.navigation);
         let mut source_nodes = Vec::with_capacity(zombie_count);
@@ -991,6 +987,14 @@ impl ZombieCrowd {
 
     pub fn navigation_mut(&mut self) -> &mut NavigationGrid {
         &mut self.navigation
+    }
+
+    fn invalidate_navigation_caches(&mut self) {
+        if self.sector_cache_revision != self.navigation.revision {
+            self.sector_route_cache.clear();
+            self.sector_navigator.sectors.clear();
+            self.sector_cache_revision = self.navigation.revision;
+        }
     }
 
     fn rebuild_spatial_hash(&mut self) {
@@ -1432,11 +1436,7 @@ mod tests {
         assert_eq!(cached_ptr, cached_ptr_after);
 
         crowd.navigation.set_blocked(3, 3, true);
-        if crowd.sector_cache_revision != crowd.navigation.revision {
-            crowd.sector_route_cache.clear();
-            crowd.sector_navigator.sectors.clear();
-            crowd.sector_cache_revision = crowd.navigation.revision;
-        }
+        crowd.invalidate_navigation_caches();
         assert!(crowd.sector_navigator.node_for_cell(cell, &crowd.navigation).is_none());
         assert_eq!(crowd.sector_navigator.sectors.len(), 1);
     }
