@@ -206,7 +206,9 @@ impl<'a> SectorNavigator<'a> {
     }
 
     fn heuristic(a: SectorNode, b: SectorNode) -> u32 {
-        a.x.abs_diff(b.x).saturating_add(a.y.abs_diff(b.y)).saturating_mul(100)
+        a.x.abs_diff(b.x)
+            .saturating_add(a.y.abs_diff(b.y))
+            .saturating_mul(100)
     }
 
     /// Searches the graph of connected sector-components. An edge exists only
