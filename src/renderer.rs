@@ -41,6 +41,7 @@ struct ZombieInstance {
     color: [f32; 4],
 }
 
+#[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct Vertex {
     position: [f32; 2],
