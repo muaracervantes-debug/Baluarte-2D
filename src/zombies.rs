@@ -113,12 +113,18 @@ impl NavigationGrid {
     }
 
     fn is_walkable(&self, cell: NavCell) -> bool {
-        !self.blocked.contains(&cell)
+        // Preserve the original zero-obstacle hot path: the common early-game
+        // case avoids hashing every candidate cell for every zombie.
+        self.blocked.is_empty() || !self.blocked.contains(&cell)
     }
 
     /// Checks the navigation cells between two points using integer Bresenham.
     /// Direct steering is allowed only when no solid cell lies along the segment.
     fn has_clear_line(&self, start: NavCell, end: NavCell) -> bool {
+        if self.blocked.is_empty() || start == end {
+            return true;
+        }
+
         let mut x = start.x;
         let mut y = start.y;
         let dx = (end.x - start.x).abs();
@@ -656,8 +662,11 @@ impl ZombieCrowd {
             y: cell_y,
         };
 
-        for bucket_y in first_y..first_y.saturating_add(buckets_per_cell) {
-            for bucket_x in first_x..first_x.saturating_add(buckets_per_cell) {
+        // Collision correction can move a zombie by a few world units
+        // after the last spatial-hash rebuild. Inspect a one-bucket margin so
+        // placement validation cannot miss a zombie crossing a bucket edge.
+        for bucket_y in first_y.saturating_sub(1)..first_y.saturating_add(buckets_per_cell + 1) {
+            for bucket_x in first_x.saturating_sub(1)..first_x.saturating_add(buckets_per_cell + 1) {
                 let bucket = NavCell {
                     x: bucket_x,
                     y: bucket_y,
