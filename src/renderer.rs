@@ -381,25 +381,23 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let lighting = WorldLighting::from_daylight(daylight_factor);
         self.vertices.clear();
         self.zombie_instances.clear();
-        if let Some(menu) = pause_menu {
+        let world_vertex_count = if let Some(menu) = pause_menu {
             // The pause overlay fully covers the world, so skip crowd culling
             // and world-geometry generation while the simulation is stopped.
             append_pause_menu(&mut self.vertices, viewport, zombie_count, menu);
+            self.vertices.len()
         } else {
-            build_world_vertices(
-                &mut self.vertices,
-                camera,
-                player,
-                viewport,
-                lighting,
-            );
+            build_world_vertices(&mut self.vertices, camera, viewport, lighting);
+            let grid_vertex_count = self.vertices.len();
             build_zombie_instances(
                 &mut self.zombie_instances,
                 camera,
                 zombie_positions,
                 viewport,
             );
-        }
+            append_player_marker(&mut self.vertices, camera, player, viewport);
+            grid_vertex_count
+        };
         append_performance_hud(&mut self.vertices, viewport, performance);
         let required_vertices = self.vertices.len();
         self.ensure_vertex_capacity(required_vertices);
@@ -454,13 +452,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
             render_pass.set_pipeline(&self.pipeline);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            render_pass.draw(0..self.vertices.len() as u32, 0..1);
+            if world_vertex_count > 0 {
+                render_pass.draw(0..world_vertex_count as u32, 0..1);
+            }
 
             if !self.zombie_instances.is_empty() {
                 render_pass.set_pipeline(&self.zombie_pipeline);
                 render_pass.set_vertex_buffer(0, self.zombie_quad_buffer.slice(..));
                 render_pass.set_vertex_buffer(1, self.zombie_instance_buffer.slice(..));
                 render_pass.draw(0..6, 0..self.zombie_instances.len() as u32);
+                render_pass.set_pipeline(&self.pipeline);
+                render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+            }
+
+            if world_vertex_count < self.vertices.len() {
+                render_pass.draw(world_vertex_count as u32..self.vertices.len() as u32, 0..1);
             }
         }
 
@@ -560,7 +566,6 @@ fn day_night_color(
 fn build_world_vertices(
     vertices: &mut Vec<Vertex>,
     camera: &Camera,
-    player: &Player,
     viewport: Vec2,
     lighting: WorldLighting,
 ) {
@@ -613,7 +618,15 @@ fn build_world_vertices(
         );
     }
 
-    // A dark edge makes the temporary player marker stand out from the grid.
+}
+
+fn append_player_marker(
+    vertices: &mut Vec<Vertex>,
+    camera: &Camera,
+    player: &Player,
+    viewport: Vec2,
+) {
+    // Keep the player above the zombie layer, matching the previous draw order.
     append_world_rect(
         vertices,
         camera,
