@@ -40,6 +40,56 @@ cargo test
 cargo fmt --all -- --check
 ```
 
+### Testes de navegação e benchmark em JSON
+
+O benchmark mede a simulação de zumbis sem abrir a janela do jogo. Ele executa primeiro a suíte de testes do Rust e, se todos passarem, mede a atualização da multidão e salva um relatório JSON.
+
+**No Windows:** dê dois cliques em `scripts/run_navigation_benchmark.bat`. Para uma verificação rápida, execute no terminal:
+
+```powershell
+.\scripts\run_navigation_benchmark.bat --quick
+```
+
+A execução completa usa, por padrão, 10.000, 50.000 e 100.000 zumbis em dois cenários:
+- **open_crowd:** população distribuída em uma grade determinística, perseguindo o jogador em área aberta.
+- **obstacle_corridor:** população em uma região compacta, destino distante e paredes com aberturas alternadas; força o uso da navegação hierárquica e dos Flow Fields locais dos portais.
+
+Cada caso executa 10 atualizações de aquecimento e mede 60 atualizações. A simulação mantém o passo de 20 Hz. O limite de referência é **50 ms por atualização**.
+
+O relatório é salvo em:
+
+```text
+benchmark-results/navigation-benchmark.json
+```
+
+Esse diretório é ignorado pelo Git para que os resultados da máquina não sejam enviados ao repositório. Envie esse JSON quando quiser que os resultados sejam analisados.
+
+O JSON registra:
+- Configuração, commit, sistema operacional, arquitetura, quantidade de threads lógicas e threads do Rayon.
+- Tempo de atualização: mínimo, média, mediana, p95, p99, máximo e percentual acima de 50 ms.
+- Tempos separados de Flow Field principal, navegação hierárquica, Flow Fields de portais, Spatial Hash, steering/separação, integração e resolução de colisões.
+- Quantidade média de setores, portais e buckets; hits/misses dos caches; zumbis sem rota hierárquica.
+- CPU do processo e do sistema, memória do processo e memória usada pelo sistema, amostradas durante o teste.
+- Estado da suíte de testes funcionais executada pelo script.
+
+**Opções úteis:**
+
+```powershell
+# Somente o cenário de obstáculos, em três populações
+.\scripts\run_navigation_benchmark.bat --scenario obstacles
+
+# Somente a multidão em área aberta
+.\scripts\run_navigation_benchmark.bat --scenario open
+
+# Definir populações, duração e número de threads do Rayon
+.\scripts\run_navigation_benchmark.bat --zombies 10000,50000,100000 --frames 120 --warmup 20 --threads 8
+
+# Salvar em outro arquivo
+.\scripts\run_navigation_benchmark.bat --output benchmark-results/teste-2.json
+```
+
+O benchmark mede somente a simulação na CPU; não mede FPS de renderização nem utilização da GPU. Compare relatórios usando o mesmo computador, perfil de energia, versão release e programas em segundo plano semelhantes.
+
 ### Controles
 
 - **WASD:** movimentar o jogador.
@@ -114,6 +164,8 @@ src/
   logging.rs          # log persistente e captura de panics
   renderer.rs         # renderização 2D em lote, grade e marcadores das entidades
   zombies.rs          # hordas, navegação, flow field e separação espacial
+  bin/
+    navigation_benchmark.rs # benchmark reproduzível e relatório JSON
   main.rs             # janela, loop de jogo e eventos
   shaders/
     world.wgsl        # shader simples para vértices com cor
@@ -142,3 +194,10 @@ O renderizador reutiliza um buffer de vértices dinâmico e só o aumenta quando
 - Consultar espaço não alocado não cria chunks.
 - Alterações incrementam a revisão do chunk e marcam sua geometria futura como suja.
 - Alterações nas bordas também marcam os chunks vizinhos carregados como sujos.
+
+Scripts de teste e benchmark:
+
+```text
+scripts/run_navigation_benchmark.bat     # Windows: cargo test + benchmark
+scripts/run_navigation_benchmark.ps1      # PowerShell: cargo test + benchmark
+```

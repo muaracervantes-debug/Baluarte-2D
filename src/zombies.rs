@@ -9,6 +9,7 @@
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap, HashSet, TryReserveError, VecDeque},
+    time::Instant,
 };
 
 use glam::Vec2;
@@ -535,6 +536,35 @@ struct Horde {
     len: usize,
 }
 
+/// Timings and cache counters from the most recently completed simulation update.
+/// Durations are CPU-side only; rendering and GPU work are deliberately excluded.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ZombieFrameDiagnostics {
+    pub zombie_count: usize,
+    pub horde_count: usize,
+    pub spatial_bucket_count: usize,
+    pub sector_cache_entries: usize,
+    pub sector_route_cache_entries: usize,
+    pub portal_flow_cache_entries: usize,
+    pub source_sector_count: usize,
+    pub distinct_portal_count: usize,
+    pub unresolved_source_zombies: usize,
+    pub route_cache_hits: usize,
+    pub route_cache_misses: usize,
+    pub portal_cache_hits: usize,
+    pub portal_cache_misses: usize,
+    pub navigation_revision: u64,
+    pub flow_field_cache_hit: bool,
+    pub flow_field_ms: f64,
+    pub route_planning_ms: f64,
+    pub portal_flow_build_ms: f64,
+    pub spatial_hash_ms: f64,
+    pub steering_ms: f64,
+    pub integration_ms: f64,
+    pub collision_ms: f64,
+    pub total_update_ms: f64,
+}
+
 /// Data-oriented crowd storage. Positions are contiguous and hordes are ranges
 /// into those arrays, keeping iteration cache-friendly and avoiding one heap
 /// allocation per zombie.
@@ -554,6 +584,7 @@ pub struct ZombieCrowd {
     sector_route_cache: HashMap<(SectorNode, SectorNode), Option<Vec2>>,
     sector_cache_revision: u64,
     sector_navigator: SectorNavigator,
+    last_diagnostics: ZombieFrameDiagnostics,
 }
 
 impl ZombieCrowd {
@@ -567,6 +598,41 @@ impl ZombieCrowd {
 
     pub fn horde_count(&self) -> usize {
         self.hordes.len()
+    }
+
+    /// Returns diagnostics for the most recently completed simulation update.
+    pub fn diagnostics(&self) -> ZombieFrameDiagnostics {
+        self.last_diagnostics
+    }
+
+    /// Repositions debug zombies in a deterministic square grid for repeatable
+    /// stress tests. Interpolation and velocity state are reset as well.
+    pub fn spread_debug_zombies(&mut self, center: Vec2, spacing_world: f32) {
+        if self.is_empty() {
+            return;
+        }
+
+        let spacing = spacing_world.max(COLLISION_DIAMETER * 1.5);
+        let columns = (self.positions.len() as f64).sqrt().ceil() as usize;
+        let rows = self.positions.len().div_ceil(columns);
+        let half_width = columns.saturating_sub(1) as f32 * 0.5;
+        let half_height = rows.saturating_sub(1) as f32 * 0.5;
+
+        for index in 0..self.positions.len() {
+            let column = (index % columns) as f32;
+            let row = (index / columns) as f32;
+            let position = center
+                + Vec2::new(
+                    (column - half_width) * spacing,
+                    (row - half_height) * spacing,
+                );
+            self.positions[index] = position;
+            self.previous_positions[index] = position;
+            self.velocities[index] = Vec2::ZERO;
+            self.next_velocities[index] = Vec2::ZERO;
+        }
+
+        self.rebuild_spatial_hash();
     }
 
     /// Adds one manually requested debug wave. There is intentionally no timer,
@@ -645,24 +711,29 @@ impl ZombieCrowd {
         }
         self.flow_fields.clear();
         self.portal_flow_fields.clear();
+        self.last_diagnostics = ZombieFrameDiagnostics::default();
     }
 
     pub fn update(&mut self, delta_seconds: f32, target: Vec2) {
+        let update_started = Instant::now();
         if self.is_empty() || delta_seconds <= 0.0 {
             return;
         }
 
+        let mut diagnostics = ZombieFrameDiagnostics::default();
         let target_cell = NavCell::from_world(target);
         let flow_anchor = target_cell.flow_anchor();
 
         // Keep a tiny LRU cache of destination fields. Player movement inside a
         // 2x2-cell sector reuses the current field; revisiting a recent sector
         // restores its field without running reverse Dijkstra again.
+        let flow_started = Instant::now();
         if let Some(cached_index) = self
             .flow_fields
             .iter()
             .position(|field| !field.is_stale(flow_anchor, &self.navigation))
         {
+            diagnostics.flow_field_cache_hit = true;
             if cached_index != 0 {
                 let cached = self
                     .flow_fields
@@ -677,12 +748,15 @@ impl ZombieCrowd {
                 self.flow_fields.pop_back();
             }
         }
+        diagnostics.flow_field_ms = flow_started.elapsed().as_secs_f64() * 1_000.0;
 
         let tick = self.simulation_tick;
         self.simulation_tick = self.simulation_tick.wrapping_add(1);
 
         // The spatial index reflects the crowd's latest completed movement step.
+        let spatial_started = Instant::now();
         self.rebuild_spatial_hash();
+        diagnostics.spatial_hash_ms += spatial_started.elapsed().as_secs_f64() * 1_000.0;
         let zombie_count = self.positions.len();
         self.next_velocities.resize(zombie_count, Vec2::ZERO);
         self.collision_due.resize(zombie_count, 0);
@@ -695,6 +769,7 @@ impl ZombieCrowd {
             .front()
             .expect("flow field cache was initialized")
             .origin;
+        let route_started = Instant::now();
         let goal_cell = self
             .flow_fields
             .front()
@@ -720,8 +795,10 @@ impl ZombieCrowd {
                 if !route_waypoints.contains_key(&source_node) {
                     let key = (source_node, goal_node);
                     let waypoint = if let Some(cached) = self.sector_route_cache.get(&key) {
+                        diagnostics.route_cache_hits += 1;
                         *cached
                     } else {
+                        diagnostics.route_cache_misses += 1;
                         let calculated = self.sector_navigator.route_waypoint(
                             source_node,
                             goal_node,
@@ -739,18 +816,32 @@ impl ZombieCrowd {
             }
             source_nodes.push(source_node);
         }
+        diagnostics.route_planning_ms = route_started.elapsed().as_secs_f64() * 1_000.0;
+        diagnostics.source_sector_count = route_waypoints.len();
+        for source_node in source_nodes.iter().flatten() {
+            if route_waypoints.get(source_node).copied().flatten().is_none() {
+                diagnostics.unresolved_source_zombies += 1;
+            }
+        }
 
         // Build/reuse one local flow field per distinct next portal. This lets
         // distant zombies follow obstacle-aware gradients instead of steering
         // in a straight line through walls toward the portal.
+        let portal_started = Instant::now();
         let mut portal_targets: HashMap<SectorNode, NavCell> = HashMap::new();
         for (&source_node, waypoint) in &route_waypoints {
             if let Some(waypoint) = waypoint {
                 let portal_cell = NavCell::from_world(*waypoint);
                 portal_targets.insert(source_node, portal_cell);
-                self.ensure_portal_flow_field(portal_cell);
+                if self.ensure_portal_flow_field(portal_cell) {
+                    diagnostics.portal_cache_hits += 1;
+                } else {
+                    diagnostics.portal_cache_misses += 1;
+                }
             }
         }
+        diagnostics.portal_flow_build_ms = portal_started.elapsed().as_secs_f64() * 1_000.0;
+        diagnostics.distinct_portal_count = portal_targets.len();
 
         // Steering decisions are staggered across ticks by stable zombie index.
         // Rayon reuses a persistent worker pool; no operating-system threads are
@@ -766,6 +857,7 @@ impl ZombieCrowd {
             .expect("flow field cache was initialized");
         let portal_flow_fields = &self.portal_flow_fields;
 
+        let steering_started = Instant::now();
         if parallel {
             let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
             self.next_velocities[..zombie_count]
@@ -886,8 +978,11 @@ impl ZombieCrowd {
             }
         }
 
+        diagnostics.steering_ms = steering_started.elapsed().as_secs_f64() * 1_000.0;
+
         // Integrate from the completed steering buffer. No worker reads a
         // position while another worker is changing that same position.
+        let integration_started = Instant::now();
         if parallel {
             let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
             self.positions[..zombie_count]
@@ -916,9 +1011,14 @@ impl ZombieCrowd {
             }
         }
 
+        diagnostics.integration_ms = integration_started.elapsed().as_secs_f64() * 1_000.0;
+
         // Rebuild once after movement. Collision workers then read one stable
         // spatial snapshot and calculate corrections without modifying positions.
+        let spatial_started = Instant::now();
         self.rebuild_spatial_hash();
+        diagnostics.spatial_hash_ms += spatial_started.elapsed().as_secs_f64() * 1_000.0;
+        let collision_started = Instant::now();
         let positions = &self.positions;
         let spatial_buckets = &self.spatial_buckets;
         let collision_due = &self.collision_due;
@@ -964,6 +1064,17 @@ impl ZombieCrowd {
                 self.positions[index] += self.next_velocities[index];
             }
         }
+
+        diagnostics.collision_ms = collision_started.elapsed().as_secs_f64() * 1_000.0;
+        diagnostics.zombie_count = self.positions.len();
+        diagnostics.horde_count = self.hordes.len();
+        diagnostics.spatial_bucket_count = self.spatial_buckets.len();
+        diagnostics.sector_cache_entries = self.sector_navigator.sectors.len();
+        diagnostics.sector_route_cache_entries = self.sector_route_cache.len();
+        diagnostics.portal_flow_cache_entries = self.portal_flow_fields.len();
+        diagnostics.navigation_revision = self.navigation.revision;
+        diagnostics.total_update_ms = update_started.elapsed().as_secs_f64() * 1_000.0;
+        self.last_diagnostics = diagnostics;
     }
 
     fn update_interval(distance_squared: f32) -> u64 {
@@ -1035,7 +1146,7 @@ impl ZombieCrowd {
         }
     }
 
-    fn ensure_portal_flow_field(&mut self, portal_cell: NavCell) {
+    fn ensure_portal_flow_field(&mut self, portal_cell: NavCell) -> bool {
         if let Some(index) = self
             .portal_flow_fields
             .iter()
@@ -1048,7 +1159,7 @@ impl ZombieCrowd {
                     .expect("cache index exists");
                 self.portal_flow_fields.push_front(cached);
             }
-            return;
+            return true;
         }
 
         self.portal_flow_fields
@@ -1056,6 +1167,7 @@ impl ZombieCrowd {
         while self.portal_flow_fields.len() > PORTAL_FLOW_FIELD_CACHE_CAPACITY {
             self.portal_flow_fields.pop_back();
         }
+        false
     }
 
     fn rebuild_spatial_hash(&mut self) {
@@ -1553,6 +1665,159 @@ mod tests {
             (-1, -1)
         );
         assert_eq!(SectorNavigator::sector_of(NavCell { x: -9, y: 7 }), (-2, 0));
+    }
+
+
+    #[test]
+    fn flow_field_routes_through_the_only_open_gap_in_a_long_wall() {
+        let mut navigation = NavigationGrid::default();
+        for y in -FLOW_FIELD_RADIUS..=FLOW_FIELD_RADIUS {
+            if y != 10 {
+                navigation.set_blocked(0, y, true);
+            }
+        }
+
+        let field = FlowField::build(NavCell { x: 5, y: 0 }, &navigation);
+        let mut cursor = NavCell { x: -5, y: 0 };
+        let goal = NavCell { x: 5, y: 0 };
+
+        for _ in 0..128 {
+            if cursor == goal {
+                break;
+            }
+            let index = FlowField::index_in(field.origin, cursor).unwrap();
+            let direction = field.directions[index];
+            assert_ne!(direction, Vec2::ZERO, "gradient stopped at {cursor:?}");
+
+            let next = NavCell {
+                x: cursor.x + direction.x.round() as i32,
+                y: cursor.y + direction.y.round() as i32,
+            };
+            assert!(navigation.is_walkable(next), "gradient entered {next:?}");
+            let current_cost = field.distance_at_world_cell(cursor).unwrap();
+            let next_cost = field.distance_at_world_cell(next).unwrap();
+            assert!(next_cost < current_cost, "gradient did not descend at {cursor:?}");
+            cursor = next;
+        }
+
+        assert_eq!(cursor, goal, "path did not reach the destination through the gap");
+    }
+
+    #[test]
+    fn flow_field_marks_the_other_side_of_a_sealed_wall_unreachable() {
+        let mut navigation = NavigationGrid::default();
+        for y in -FLOW_FIELD_RADIUS..=FLOW_FIELD_RADIUS {
+            navigation.set_blocked(0, y, true);
+        }
+
+        let field = FlowField::build(NavCell { x: 5, y: 0 }, &navigation);
+        let isolated = NavCell { x: -5, y: 0 };
+        assert_eq!(
+            field.distance_at_world_cell(isolated),
+            Some(u32::MAX),
+            "a completely sealed wall must disconnect the source region"
+        );
+        let index = FlowField::index_in(field.origin, isolated).unwrap();
+        assert_eq!(field.directions[index], Vec2::ZERO);
+    }
+
+    #[test]
+    fn every_reachable_flow_gradient_descends_to_a_walkable_neighbor() {
+        let mut navigation = NavigationGrid::default();
+        for y in -12..=12 {
+            if !(-2..=2).contains(&y) {
+                navigation.set_blocked(0, y, true);
+            }
+        }
+        for x in -12..=12 {
+            if x != 5 {
+                navigation.set_blocked(x, 8, true);
+            }
+        }
+
+        let field = FlowField::build(NavCell { x: 12, y: 0 }, &navigation);
+        for y in 1..(FLOW_FIELD_WIDTH as i32 - 1) {
+            for x in 1..(FLOW_FIELD_WIDTH as i32 - 1) {
+                let cell = NavCell {
+                    x: field.origin.x + x,
+                    y: field.origin.y + y,
+                };
+                let index = FlowField::index_in(field.origin, cell).unwrap();
+                let current_cost = field.distances[index];
+                let direction = field.directions[index];
+                if current_cost == u32::MAX || current_cost == 0 || direction == Vec2::ZERO {
+                    continue;
+                }
+
+                let dx = direction.x.round() as i32;
+                let dy = direction.y.round() as i32;
+                let next = NavCell {
+                    x: cell.x + dx,
+                    y: cell.y + dy,
+                };
+                assert!(navigation.is_walkable(next), "gradient from {cell:?} enters {next:?}");
+                let next_index = FlowField::index_in(field.origin, next).unwrap();
+                assert!(
+                    field.distances[next_index] < current_cost,
+                    "gradient from {cell:?} does not reduce integration cost"
+                );
+                if dx != 0 && dy != 0 {
+                    assert!(navigation.is_walkable(NavCell { x: cell.x + dx, y: cell.y }));
+                    assert!(navigation.is_walkable(NavCell { x: cell.x, y: cell.y + dy }));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sector_route_uses_the_only_walkable_portal_through_an_enclosed_wall() {
+        let mut navigation = NavigationGrid::default();
+
+        // Enclose the map region so the route cannot walk around the wall's
+        // endpoints. The only crossing from sector 0 to sector 1 is y=5.
+        for x in -8..=24 {
+            navigation.set_blocked(x, -17, true);
+            navigation.set_blocked(x, 17, true);
+        }
+        for y in -17..=17 {
+            navigation.set_blocked(-8, y, true);
+            navigation.set_blocked(24, y, true);
+        }
+        for y in -16..=16 {
+            if y != 5 {
+                navigation.set_blocked(8, y, true);
+            }
+        }
+
+        let mut navigator = SectorNavigator::default();
+        let start = navigator
+            .node_for_cell(NavCell { x: 3, y: 3 }, &navigation)
+            .unwrap();
+        let goal = navigator
+            .node_for_cell(NavCell { x: 12, y: 3 }, &navigation)
+            .unwrap();
+        let waypoint = navigator
+            .route_waypoint(start, goal, NavCell { x: 12, y: 3 }, &navigation)
+            .expect("the single portal should connect the sectors");
+        let portal = NavCell::from_world(waypoint);
+
+        assert_eq!(portal, NavCell { x: 8, y: 5 });
+        assert!(navigation.is_walkable(portal));
+    }
+
+    #[test]
+    fn diagnostics_report_workload_and_cache_state_after_update() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 128).unwrap();
+        crowd.update(0.05, Vec2::ZERO);
+
+        let diagnostics = crowd.diagnostics();
+        assert_eq!(diagnostics.zombie_count, 128);
+        assert!(diagnostics.horde_count > 0);
+        assert!(diagnostics.spatial_bucket_count > 0);
+        assert!(diagnostics.flow_field_ms >= 0.0);
+        assert!(diagnostics.steering_ms >= 0.0);
+        assert!(diagnostics.total_update_ms >= diagnostics.steering_ms);
     }
 
     #[test]
