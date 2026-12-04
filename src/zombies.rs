@@ -592,7 +592,10 @@ mod tests {
         assert_eq!(crowd.horde_count(), 6);
         assert!(crowd.hordes.iter().all(|horde| horde.len <= HORDE_MAX_SIZE));
 
-        assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, MAX_ZOMBIES), MAX_ZOMBIES - 257);
+        assert_eq!(
+            crowd.spawn_debug_zombies(Vec2::ZERO, MAX_ZOMBIES),
+            MAX_ZOMBIES - 257
+        );
         assert_eq!(crowd.len(), MAX_ZOMBIES);
         assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, 1), 0);
     }
