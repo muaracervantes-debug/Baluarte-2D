@@ -371,6 +371,34 @@ mod tests {
     }
 
     #[test]
+    fn turret_kills_a_zombie_inside_its_sixteen_block_range() {
+        let mut menu = BuildMenu::default();
+        let mut zombies = ZombieCrowd::default();
+        zombies.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        assert!(menu.add_structure(BuildingKind::Turret, GridCell::new(0, 0)));
+
+        menu.update_turrets(0.05, &mut zombies);
+
+        assert_eq!(zombies.len(), 0);
+    }
+
+    #[test]
+    fn turret_does_not_kill_zombies_outside_its_range() {
+        let mut menu = BuildMenu::default();
+        let mut zombies = ZombieCrowd::default();
+        zombies.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        assert!(menu.add_structure(BuildingKind::Turret, GridCell::new(100, 100)));
+
+        menu.update_turrets(0.05, &mut zombies);
+
+        assert_eq!(zombies.len(), 1);
+    }
+
+    #[test]
+    fn turret_range_is_sixteen_construction_blocks() {
+        assert_eq!(TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE, 512.0);
+    }
+}    #[test]
     fn turret_range_is_sixteen_construction_blocks() {
         assert_eq!(TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE, 512.0);
     }
