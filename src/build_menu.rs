@@ -327,7 +327,7 @@ mod tests {
         let mut menu = BuildMenu::default();
         menu.toggle();
 
-        menu.set_cursor_position(layout.wall_button.center());
+        menu.set_cursor_position(Vec2::new(layout.wall_button.center_x(), layout.wall_button.top + layout.wall_button.height * 0.5));
         assert_eq!(
             menu.left_click(viewport, &camera),
             BuildMenuAction::WallSelected
@@ -335,7 +335,7 @@ mod tests {
         assert_eq!(menu.selected(), Some(BuildingKind::Wall));
 
         menu.toggle();
-        menu.set_cursor_position(layout.turret_button.center());
+        menu.set_cursor_position(Vec2::new(layout.turret_button.center_x(), layout.turret_button.top + layout.turret_button.height * 0.5));
         assert_eq!(
             menu.left_click(viewport, &camera),
             BuildMenuAction::TurretSelected
