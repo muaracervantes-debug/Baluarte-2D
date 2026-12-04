@@ -1271,6 +1271,10 @@ impl ZombieCrowd {
         let spatial_started = Instant::now();
         self.rebuild_spatial_hash();
         diagnostics.spatial_hash_ms += spatial_started.elapsed().as_secs_f64() * 1_000.0;
+        // The pre-movement alive snapshot is no longer needed. Reborrow it
+        // after rebuilding the spatial hash so collision workers see the
+        // current alive flags without overlapping the mutable rebuild borrow.
+        let alive = &self.alive;
         let collision_started = Instant::now();
         let positions = &self.positions;
         let spatial_buckets = &self.spatial_buckets;
