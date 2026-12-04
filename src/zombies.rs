@@ -655,7 +655,6 @@ impl ZombieCrowd {
 
     fn preferred_target(
         position: Vec2,
-        custom_target: Option<Vec2>,
         fallback_target: Vec2,
         structure_targets: &[(Vec2, bool)],
     ) -> (Vec2, bool) {
@@ -692,9 +691,11 @@ impl ZombieCrowd {
             return (target, true);
         }
 
-        custom_target
-            .map(|target| (target, true))
-            .unwrap_or((fallback_target, false))
+        // Outside every alarm radius, this zombie returns to the player's
+        // destination. Night groups therefore split dynamically: members
+        // inside the sound radius move to the alarm, while the others pursue
+        // the player. The assignment is evaluated per zombie, not per horde.
+        (fallback_target, false)
     }
 
     /// Counts at most two zombies attacking one side of one 32-unit block.
@@ -1125,7 +1126,7 @@ impl ZombieCrowd {
         let mut route_waypoints: HashMap<SectorNode, Option<Vec2>> = HashMap::new();
 
         for (index, position) in self.positions.iter().enumerate() {
-            if self.alive[index] == 0 || self.custom_targets[index].is_some() {
+            if self.alive[index] == 0 {
                 source_nodes.push(None);
                 continue;
             }
@@ -1202,7 +1203,6 @@ impl ZombieCrowd {
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
-        let custom_targets = &self.custom_targets;
         let structure_targets = &self.structure_targets;
         let spatial_buckets = &self.spatial_buckets;
         let flow_field = self
@@ -1235,7 +1235,6 @@ impl ZombieCrowd {
                         let position = positions[index];
                         let (zombie_target, special_target) = Self::preferred_target(
                             position,
-                            custom_targets[index],
                             target,
                             structure_targets,
                         );
@@ -1305,7 +1304,6 @@ impl ZombieCrowd {
                 let position = self.positions[index];
                 let (zombie_target, special_target) = Self::preferred_target(
                     position,
-                    self.custom_targets[index],
                     target,
                     &self.structure_targets,
                 );
@@ -2386,27 +2384,24 @@ mod tests {
     }
 
     #[test]
-    fn alarm_overrides_a_zombies_group_target_only_inside_its_hearing_radius() {
+    fn alarm_splits_group_members_between_alarm_and_player_targets() {
         let alarm = Vec2::new(100.0, 0.0);
-        let group_target = Vec2::new(900.0, 0.0);
         let player_target = Vec2::new(-900.0, 0.0);
         let (inside, special) = ZombieCrowd::preferred_target(
             Vec2::ZERO,
-            Some(group_target),
             player_target,
             &[(alarm, true)],
         );
         assert_eq!(inside, alarm);
         assert!(special);
 
-        let (outside, still_special) = ZombieCrowd::preferred_target(
+        let (outside, is_special) = ZombieCrowd::preferred_target(
             Vec2::new(3_000.0, 0.0),
-            Some(group_target),
             player_target,
             &[(alarm, true)],
         );
-        assert_eq!(outside, group_target);
-        assert!(still_special);
+        assert_eq!(outside, player_target);
+        assert!(!is_special);
     }
 
     #[test]
