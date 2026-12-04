@@ -115,7 +115,7 @@ impl App {
                     self.pause_menu
                         .set_message(format!("POPULACAO DEFINIDA: {added} ZUMBIS"));
                     log::info!(
-                        "Pause menu set population to {added} zombies across {} hordes.",
+                        "Pause menu set population to {} zombies across {} hordes.",
                         self.zombies.len(),
                         self.zombies.horde_count()
                     );
