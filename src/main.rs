@@ -1,6 +1,7 @@
 mod day_night;
 mod game;
 mod logging;
+mod metrics;
 mod pause_menu;
 mod renderer;
 mod zombies;
@@ -11,6 +12,7 @@ use glam::Vec2;
 
 use day_night::DayNightCycle;
 use game::{Camera, Player, PlayerInput};
+use metrics::PerformanceMonitor;
 use pause_menu::{PauseMenu, PauseMenuAction};
 use renderer::Renderer;
 use winit::{
@@ -34,6 +36,7 @@ struct App {
     camera: Camera,
     input: PlayerInput,
     pause_menu: PauseMenu,
+    performance: PerformanceMonitor,
     day_night: DayNightCycle,
     zombies: ZombieCrowd,
     render_positions: Vec<glam::Vec2>,
@@ -52,6 +55,7 @@ impl Default for App {
             camera: Camera::default(),
             input: PlayerInput::default(),
             pause_menu: PauseMenu::default(),
+            performance: PerformanceMonitor::new(),
             day_night: DayNightCycle::default(),
             zombies: ZombieCrowd::default(),
             render_positions: Vec::new(),
@@ -64,6 +68,27 @@ impl Default for App {
 }
 
 impl App {
+    fn spawn_zombies(&mut self, requested: usize) -> Result<usize, String> {
+        let required_render_capacity = self
+            .zombies
+            .len()
+            .checked_add(requested)
+            .ok_or_else(|| "A quantidade informada excede a capacidade endereçável.".to_owned())?;
+
+        self.render_positions.clear();
+        self.render_positions
+            .try_reserve(required_render_capacity)
+            .map_err(|error| format!("Falha ao reservar memória para a renderização: {error}"))?;
+
+        let added = self
+            .zombies
+            .spawn_debug_zombies(self.player.position(), requested)
+            .map_err(|error| format!("Memória insuficiente para criar os zumbis: {error}"))?;
+        self.zombies
+            .fill_render_positions(1.0, &mut self.render_positions);
+        Ok(added)
+    }
+
     fn handle_pause_action(&mut self, action: PauseMenuAction) {
         match action {
             PauseMenuAction::None => {}
@@ -72,20 +97,21 @@ impl App {
                 self.simulation_accumulator = 0.0;
                 log::info!("Resumed the game from the pause menu.");
             }
-            PauseMenuAction::Spawn(requested) => {
-                let added = self
-                    .zombies
-                    .spawn_debug_zombies(self.player.position(), requested);
-                self.zombies
-                    .fill_render_positions(1.0, &mut self.render_positions);
-                self.pause_menu
-                    .set_message(format!("ADICIONADOS {added} ZUMBIS"));
-                log::info!(
-                    "Pause menu spawned {added} zombies; total: {} in {} hordes.",
-                    self.zombies.len(),
-                    self.zombies.horde_count()
-                );
-            }
+            PauseMenuAction::Spawn(requested) => match self.spawn_zombies(requested) {
+                Ok(added) => {
+                    self.pause_menu
+                        .set_message(format!("ADICIONADOS {added} ZUMBIS"));
+                    log::info!(
+                        "Pause menu spawned {added} zombies; total: {} in {} hordes.",
+                        self.zombies.len(),
+                        self.zombies.horde_count()
+                    );
+                }
+                Err(error) => {
+                    self.pause_menu.set_message("MEMORIA INSUFICIENTE");
+                    log::error!("Could not spawn the requested zombie population: {error}");
+                }
+            },
         }
     }
 }
@@ -182,16 +208,14 @@ impl ApplicationHandler for App {
 
                     if pressed && !event.repeat {
                         match key {
-                            KeyCode::KeyZ => {
-                                let added = self.zombies.spawn_debug_wave(self.player.position());
-                                self.zombies
-                                    .fill_render_positions(1.0, &mut self.render_positions);
-                                log::info!(
+                            KeyCode::KeyZ => match self.spawn_zombies(1_000) {
+                                Ok(added) => log::info!(
                                     "Manual debug spawn: {added} zombies added; total: {} in {} hordes.",
                                     self.zombies.len(),
                                     self.zombies.horde_count()
-                                );
-                            }
+                                ),
+                                Err(error) => log::error!("Could not spawn debug wave: {error}"),
+                            },
                             KeyCode::KeyX => {
                                 self.zombies.clear();
                                 self.render_positions.clear();
@@ -238,6 +262,7 @@ impl ApplicationHandler for App {
                 // Avoid a large movement jump after a window drag, pause or debugger stop.
                 let elapsed_seconds = now.duration_since(self.last_frame).as_secs_f32();
                 self.last_frame = now;
+                self.performance.record_frame(now);
 
                 // A pause freezes the player, world clock and crowd simulation.
                 // last_frame is still refreshed every redraw, preventing a resume jump.
@@ -278,12 +303,14 @@ impl ApplicationHandler for App {
                     self.last_title_zombie_count = Some(zombie_count);
                 }
 
+                let performance_snapshot = self.performance.snapshot();
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.render(
                         &self.camera,
                         &self.player,
                         &self.render_positions,
                         self.day_night.daylight_factor(),
+                        &performance_snapshot,
                         self.pause_menu.is_paused().then_some(&self.pause_menu),
                     );
                 }

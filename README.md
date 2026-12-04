@@ -50,7 +50,17 @@ cargo fmt --all -- --check
 - **Menu de pausa:** clicar no campo, digitar a quantidade e pressionar **Enter** ou clicar em **ADICIONAR ZUMBIS**. Também é possível clicar em **VOLTAR AO JOGO** para retomar.
 - **Alt + F4:** fechar a janela.
 
-O menu pausa o jogador, o relógio de dia/noite e a simulação dos zumbis. A quantidade pode ser definida de 1 até o limite simultâneo de **50.000 zumbis**; o jogo rejeita valores que excedam o espaço restante. O campo aceita os números da fileira superior ou do teclado numérico, **Backspace** para corrigir e **Delete** para limpar. Valores que excedem o limite disponível ou o tamanho de entrada permitido são rejeitados, sem spawn parcial. O campo também bloqueia entradas longas demais em vez de truncá-las silenciosamente.
+O menu pausa o jogador, o relógio de dia/noite e a simulação dos zumbis. A quantidade não possui um limite fixo de população: o spawn depende da memória disponível e da capacidade de alocação do sistema. O campo aceita os números da fileira superior ou do teclado numérico, **Backspace** para corrigir e **Delete** para limpar. Valores que não cabem no tipo numérico ou para os quais não seja possível reservar memória são rejeitados, sem spawn parcial. O campo também bloqueia entradas longas demais em vez de truncá-las silenciosamente.
+
+### Indicadores de desempenho
+
+Um painel fixo no canto superior esquerdo mostra somente:
+- **FPS:** média de quadros por segundo em uma janela de aproximadamente meio segundo.
+- **RAM:** memória física usada pelo sistema, em GB, acompanhada do percentual.
+- **CPU:** utilização global do processador.
+- **GPU:** utilização agregada dos motores 3D do Windows, obtida pelos contadores de desempenho do Windows. Em plataformas sem esse contador, aparece **N/D**.
+
+CPU, RAM e GPU são atualizadas em uma thread de monitoramento separada, aproximadamente duas vezes por segundo, para evitar consultas de hardware no loop de renderização. Os valores de CPU, RAM e GPU representam o uso total do computador, não apenas o processo do jogo.
 
 ### Ciclo de dia e noite
 
@@ -68,7 +78,7 @@ A iluminação ambiente altera a cor do fundo e da grade de referência, incluin
 ### Zumbis e navegação por flow field
 
 - O jogo inicia com **zero zumbis**. Não existe spawn natural ou automático. Eles aparecem somente por ação manual no menu de pausa ou pelo atalho **Z**.
-- O atalho **Z** adiciona uma onda de 1.000 zumbis; o menu de pausa permite informar uma quantidade específica de 1 até o limite de 50.000 simultâneos. **X** limpa a população.
+- O atalho **Z** adiciona uma onda de 1.000 zumbis; o menu de pausa permite informar qualquer quantidade positiva que caiba na memória disponível. Não existe limite artificial fixo. **X** limpa a população.
 - Os zumbis são organizados em hordas contíguas de até **50 entidades**, mantendo a arquitetura preparada para grupos com destinos próprios.
 - As hordas que perseguem o mesmo destino compartilham um único flow field. O campo é calculado do destino para o restante da área usando Dijkstra reverso com custos cardinais/diagonais; cada zumbi consulta a direção local em O(1), sem executar A* individualmente.
 - O campo possui células de navegação de 128 unidades e uma região de 97 × 97 células. Só é reconstruído quando o jogador muda de célula de navegação ou quando a revisão da malha de navegação muda.
@@ -85,7 +95,7 @@ A câmera acompanha a posição do jogador. A movimentação usa delta time e no
 
 ### Visualização atual
 
-- O quadrado vermelho representa o jogador.
+- O quadrado vermelho representa o jogador; os zumbis são representados em verde escuro.
 - A grade fina representa o espaçamento de células (32 unidades de mundo por célula).
 - As linhas mais fortes delimitam chunks (32 × 32 células).
 - A grade é apenas uma referência visual para validar escala, câmera e deslocamento. Ela não cria nem preenche células do terreno.
@@ -100,6 +110,7 @@ src/
   game.rs             # jogador, entrada WASD e câmera
   day_night.rs        # relógio do jogo e progressão da iluminação
   pause_menu.rs       # menu de pausa, entrada numérica e ações de spawn
+  metrics.rs          # amostragem de FPS, CPU, RAM e GPU
   logging.rs          # log persistente e captura de panics
   renderer.rs         # renderização 2D em lote, grade e marcadores das entidades
   zombies.rs          # hordas, navegação, flow field e separação espacial
@@ -116,6 +127,8 @@ src/
 - glam 0.34.3 — vetores e transformação da câmera
 - bytemuck — envio seguro dos vértices ao GPU
 - pollster — inicialização síncrona do adaptador gráfico
+- sysinfo — métricas de CPU e RAM do sistema
+- Windows PDH — métrica de utilização dos motores 3D da GPU no Windows
 
 O renderizador reutiliza um buffer de vértices dinâmico e só o aumenta quando a quantidade de vértices necessária excede a capacidade atual.
 

@@ -3,8 +3,6 @@
 use glam::Vec2;
 use winit::keyboard::KeyCode;
 
-use crate::zombies::MAX_ZOMBIES;
-
 const MAX_INPUT_DIGITS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,16 +229,10 @@ impl PauseMenu {
         let amount = match self.quantity_input.parse::<usize>() {
             Ok(amount) if amount > 0 => amount,
             _ => {
-                self.message = "VALOR INVALIDO OU ZERO".to_owned();
+                self.message = "VALOR INVALIDO OU MUITO GRANDE".to_owned();
                 return PauseMenuAction::None;
             }
         };
-
-        let available = MAX_ZOMBIES.saturating_sub(current_zombie_count);
-        if amount > available {
-            self.message = format!("LIMITE DISPONIVEL: {available}");
-            return PauseMenuAction::None;
-        }
 
         self.quantity_input.clear();
         self.input_focused = true;
@@ -301,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_and_over_limit_quantities_are_rejected() {
+    fn zero_and_unrepresentable_quantities_are_rejected() {
         let mut menu = PauseMenu::default();
         menu.toggle();
 
@@ -316,9 +308,17 @@ mod tests {
         }
         assert_eq!(
             menu.handle_key(KeyCode::Enter, true, 0),
+            PauseMenuAction::Spawn(99_999)
+        );
+
+        for _ in 0..20 {
+            menu.handle_key(KeyCode::Digit9, true, 0);
+        }
+        assert_eq!(
+            menu.handle_key(KeyCode::Enter, true, 0),
             PauseMenuAction::None
         );
-        assert!(menu.message().starts_with("LIMITE DISPONIVEL"));
+        assert!(menu.message().starts_with("VALOR INVALIDO"));
     }
 
     #[test]

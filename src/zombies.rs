@@ -7,7 +7,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap, HashSet},
+    collections::{BinaryHeap, HashMap, HashSet, TryReserveError},
 };
 
 use glam::Vec2;
@@ -19,7 +19,6 @@ const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
 
 const HORDE_MAX_SIZE: usize = 50;
 const DEBUG_WAVE_SIZE: usize = 1_000;
-pub const MAX_ZOMBIES: usize = 50_000;
 const ZOMBIE_SPEED: f32 = 82.0;
 const PLAYER_ARRIVAL_RADIUS: f32 = 26.0;
 
@@ -325,24 +324,30 @@ impl ZombieCrowd {
 
     /// Adds one manually requested debug wave. There is intentionally no timer,
     /// world event, day/night hook, or automatic spawn system in this prototype.
-    pub fn spawn_debug_wave(&mut self, center: Vec2) -> usize {
+    pub fn spawn_debug_wave(&mut self, center: Vec2) -> Result<usize, TryReserveError> {
         self.spawn_debug_zombies(center, DEBUG_WAVE_SIZE)
     }
 
-    /// Adds an exact requested amount up to the global test cap. Arrays are
-    /// reserved once before insertion, and hordes remain contiguous ranges.
-    pub fn spawn_debug_zombies(&mut self, center: Vec2, requested: usize) -> usize {
-        let available = MAX_ZOMBIES.saturating_sub(self.len());
-        let amount = requested.min(available);
-        if amount == 0 {
-            return 0;
+    /// Adds the exact requested amount. There is no artificial population cap:
+    /// the only limit is whether every simulation array can reserve the memory.
+    /// All reservations happen before inserting the first zombie, so allocation
+    /// failure never leaves a partially-created wave.
+    pub fn spawn_debug_zombies(
+        &mut self,
+        center: Vec2,
+        requested: usize,
+    ) -> Result<usize, TryReserveError> {
+        if requested == 0 {
+            return Ok(0);
         }
 
-        self.positions.reserve(amount);
-        self.previous_positions.reserve(amount);
-        self.velocities.reserve(amount);
-        self.next_velocities.reserve(amount);
-        self.hordes.reserve(amount.div_ceil(HORDE_MAX_SIZE));
+        self.positions.try_reserve(requested)?;
+        self.previous_positions.try_reserve(requested)?;
+        self.velocities.try_reserve(requested)?;
+        self.next_velocities.try_reserve(requested)?;
+        self.hordes.try_reserve(requested.div_ceil(HORDE_MAX_SIZE))?;
+
+        let amount = requested;
 
         let initial_index = self.positions.len();
         for local_index in 0..amount {
@@ -370,7 +375,7 @@ impl ZombieCrowd {
             }
         }
 
-        amount
+        Ok(amount)
     }
 
     /// Removes all test zombies but retains vector/hash capacities for reuse.
@@ -577,33 +582,38 @@ mod tests {
         let mut crowd = ZombieCrowd::default();
 
         assert!(crowd.is_empty());
-        assert_eq!(crowd.spawn_debug_wave(Vec2::ZERO), DEBUG_WAVE_SIZE);
+        assert_eq!(crowd.spawn_debug_wave(Vec2::ZERO).unwrap(), DEBUG_WAVE_SIZE);
         assert_eq!(crowd.len(), DEBUG_WAVE_SIZE);
         assert_eq!(crowd.horde_count(), DEBUG_WAVE_SIZE / HORDE_MAX_SIZE);
         assert!(crowd.hordes.iter().all(|horde| horde.len <= HORDE_MAX_SIZE));
     }
 
     #[test]
-    fn custom_spawn_adds_the_requested_amount_and_respects_the_cap() {
+    fn custom_spawn_has_no_old_50000_zombie_cap() {
         let mut crowd = ZombieCrowd::default();
 
-        assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, 257), 257);
-        assert_eq!(crowd.len(), 257);
-        assert_eq!(crowd.horde_count(), 6);
-        assert!(crowd.hordes.iter().all(|horde| horde.len <= HORDE_MAX_SIZE));
-
+        let requested = 50_001;
         assert_eq!(
-            crowd.spawn_debug_zombies(Vec2::ZERO, MAX_ZOMBIES),
-            MAX_ZOMBIES - 257
+            crowd.spawn_debug_zombies(Vec2::ZERO, requested).unwrap(),
+            requested
         );
-        assert_eq!(crowd.len(), MAX_ZOMBIES);
-        assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, 1), 0);
+        assert_eq!(crowd.len(), requested);
+        assert_eq!(crowd.horde_count(), requested.div_ceil(HORDE_MAX_SIZE));
+        assert!(crowd.hordes.iter().all(|horde| horde.len <= HORDE_MAX_SIZE));
+    }
+
+    #[test]
+    fn allocation_failure_does_not_create_a_partial_wave() {
+        let mut crowd = ZombieCrowd::default();
+        assert!(crowd.spawn_debug_zombies(Vec2::ZERO, usize::MAX).is_err());
+        assert!(crowd.is_empty());
+        assert_eq!(crowd.horde_count(), 0);
     }
 
     #[test]
     fn zombies_move_toward_the_target() {
         let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_wave(Vec2::ZERO);
+        crowd.spawn_debug_wave(Vec2::ZERO).unwrap();
         let initial = crowd.positions[0].length();
 
         crowd.update(0.05, Vec2::ZERO);
@@ -614,7 +624,7 @@ mod tests {
     #[test]
     fn zombies_inside_the_goal_cell_keep_moving_toward_the_player() {
         let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_wave(Vec2::ZERO);
+        crowd.spawn_debug_wave(Vec2::ZERO).unwrap();
         let start = Vec2::new(80.0, 80.0);
         crowd.positions[0] = start;
         crowd.previous_positions[0] = start;
@@ -627,7 +637,7 @@ mod tests {
     #[test]
     fn clear_keeps_the_crowd_ready_for_reuse() {
         let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_wave(Vec2::ZERO);
+        crowd.spawn_debug_wave(Vec2::ZERO).unwrap();
         crowd.clear();
 
         assert!(crowd.is_empty());

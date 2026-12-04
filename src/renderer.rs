@@ -9,6 +9,7 @@ use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
     game::{Camera, Player},
+    metrics::PerformanceSnapshot,
     pause_menu::{PauseMenu, UiRect},
 };
 
@@ -28,7 +29,7 @@ const TWILIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.72, 0.34, 0.18, 1.0];
 const DAY_CHUNK_GRID_COLOR: [f32; 4] = [0.34, 0.48, 0.36, 1.0];
 const PLAYER_BORDER_COLOR: [f32; 4] = [0.035, 0.045, 0.05, 1.0];
 const PLAYER_COLOR: [f32; 4] = [0.92, 0.12, 0.20, 1.0];
-const ZOMBIE_COLOR: [f32; 4] = [0.24, 0.34, 0.20, 1.0];
+const ZOMBIE_COLOR: [f32; 4] = [0.035, 0.23, 0.075, 1.0];
 const ZOMBIE_SIZE: f32 = 13.0;
 
 #[repr(C)]
@@ -227,6 +228,7 @@ impl Renderer {
         player: &Player,
         zombie_positions: &[Vec2],
         daylight_factor: f32,
+        performance: &PerformanceSnapshot,
         pause_menu: Option<&PauseMenu>,
     ) {
         let frame = match self.surface.get_current_texture() {
@@ -268,6 +270,7 @@ impl Renderer {
                 lighting,
             );
         }
+        append_performance_hud(&mut self.vertices, viewport, performance);
         let required_vertices = self.vertices.len();
         self.ensure_vertex_capacity(required_vertices);
 
@@ -616,7 +619,7 @@ fn append_pause_menu(
     );
 
     let message = if menu.message().is_empty() {
-        "LIMITE: 50000"
+        "SEM LIMITE FIXO"
     } else {
         menu.message()
     };
@@ -649,6 +652,59 @@ fn append_pause_menu(
         2.0 * scale,
         PAUSE_TEXT_COLOR,
     );
+}
+
+
+const METRICS_PANEL_COLOR: [f32; 4] = [0.018, 0.025, 0.034, 1.0];
+const METRICS_ACCENT_COLOR: [f32; 4] = [0.035, 0.23, 0.075, 1.0];
+const METRICS_TEXT_COLOR: [f32; 4] = [0.88, 0.92, 0.94, 1.0];
+
+/// Draws FPS and system-resource counters in the same batched UI geometry.
+fn append_performance_hud(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    metrics: &PerformanceSnapshot,
+) {
+    let panel = UiRect {
+        left: 12.0,
+        top: 12.0,
+        width: 205.0,
+        height: 104.0,
+    };
+    append_screen_rect(vertices, viewport, panel, METRICS_PANEL_COLOR);
+    append_screen_rect(
+        vertices,
+        viewport,
+        UiRect {
+            left: panel.left,
+            top: panel.top,
+            width: 4.0,
+            height: panel.height,
+        },
+        METRICS_ACCENT_COLOR,
+    );
+
+    let gpu_text = metrics
+        .gpu_percent
+        .map(|usage| format!("GPU {:.0}%", usage))
+        .unwrap_or_else(|| "GPU N/D".to_owned());
+    let lines = [
+        format!("FPS {:.0}", metrics.fps),
+        format!("RAM {:.1}GB {:.0}%", metrics.ram_used_gb, metrics.ram_percent),
+        format!("CPU {:.0}%", metrics.cpu_percent),
+        gpu_text,
+    ];
+
+    for (index, line) in lines.iter().enumerate() {
+        append_bitmap_text(
+            vertices,
+            viewport,
+            Vec2::new(panel.left + 13.0, panel.top + 10.0 + index as f32 * 23.0),
+            line,
+            1.75,
+            METRICS_TEXT_COLOR,
+        );
+    }
 }
 
 fn append_centered_text(
@@ -744,6 +800,8 @@ fn bitmap_glyph(character: char) -> [u8; 7] {
         '8' => [14, 17, 17, 14, 17, 17, 14],
         '9' => [14, 17, 17, 15, 1, 1, 14],
         ':' => [0, 4, 4, 0, 4, 4, 0],
+        '.' => [0, 0, 0, 0, 0, 6, 6],
+        '%' => [17, 2, 4, 8, 17, 0, 0],
         _ => [0; 7],
     }
 }
