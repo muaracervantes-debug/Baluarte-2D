@@ -19,10 +19,10 @@ impl ResourceInventory {
     }
 
     /// Returns the resource yielded by continuously mining one terrain tile.
-    /// Grass, dirt and stone all provide stone; ore tiles provide their ore.
+    /// Dirt and exposed stone provide stone; grass is not mineable.
     pub const fn mined_from(tile: Tile) -> Self {
         match tile {
-            Tile::Grass | Tile::Dirt | Tile::Stone => Self {
+            Tile::Dirt | Tile::Stone => Self {
                 stone: 1,
                 ..Self::EMPTY
             },
@@ -34,7 +34,7 @@ impl ResourceInventory {
                 coal: 1,
                 ..Self::EMPTY
             },
-            Tile::Empty | Tile::Water => Self::EMPTY,
+            Tile::Empty | Tile::Grass | Tile::Water => Self::EMPTY,
         }
     }
 
@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn mining_ground_gives_stone_and_ores_give_their_own_resource() {
-        assert_eq!(ResourceInventory::mined_from(Tile::Grass).stone, 1);
+        assert_eq!(ResourceInventory::mined_from(Tile::Grass), ResourceInventory::EMPTY);
         assert_eq!(ResourceInventory::mined_from(Tile::Dirt).stone, 1);
         assert_eq!(ResourceInventory::mined_from(Tile::Stone).stone, 1);
         assert_eq!(ResourceInventory::mined_from(Tile::Iron).iron, 1);
