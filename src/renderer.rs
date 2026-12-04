@@ -617,7 +617,6 @@ fn build_world_vertices(
             },
         );
     }
-
 }
 
 fn append_player_marker(
@@ -656,8 +655,7 @@ fn build_zombie_instances(
     let half_view = camera.half_view_size(viewport);
     let min_world = camera.position() - half_view;
     let max_world = camera.position() + half_view;
-    let ndc_size = Vec2::splat(ZOMBIE_SIZE * camera.zoom() * 2.0)
-        / viewport.max(Vec2::ONE);
+    let ndc_size = Vec2::splat(ZOMBIE_SIZE * camera.zoom() * 2.0) / viewport.max(Vec2::ONE);
 
     for &position in zombie_positions {
         if position.x + ZOMBIE_SIZE < min_world.x
@@ -675,7 +673,6 @@ fn build_zombie_instances(
         });
     }
 }
-
 
 const PAUSE_OVERLAY_COLOR: [f32; 4] = [0.008, 0.012, 0.022, 1.0];
 const PAUSE_PANEL_COLOR: [f32; 4] = [0.055, 0.068, 0.086, 1.0];
