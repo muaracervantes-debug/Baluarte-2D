@@ -7,7 +7,10 @@ use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 use winit::{dpi::PhysicalSize, window::Window};
 
-use crate::game::{Camera, Player};
+use crate::{
+    game::{Camera, Player},
+    pause_menu::{PauseMenu, PauseMenuLayout, UiRect},
+};
 
 const WORLD_TILE_SIZE: f32 = 32.0;
 const INITIAL_VERTEX_CAPACITY: usize = 4096;
@@ -225,6 +228,7 @@ impl Renderer {
         player: &Player,
         zombie_positions: &[Vec2],
         daylight_factor: f32,
+        pause_menu: Option<&PauseMenu>,
     ) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -259,6 +263,9 @@ impl Renderer {
             viewport,
             lighting,
         );
+        if let Some(menu) = pause_menu {
+            append_pause_menu(&mut self.vertices, viewport, menu);
+        }
         let required_vertices = self.vertices.len();
         self.ensure_vertex_capacity(required_vertices);
 
@@ -485,6 +492,292 @@ fn build_world_vertices(
         Vec2::splat(player.size()),
         PLAYER_COLOR,
     );
+}
+
+const PAUSE_OVERLAY_COLOR: [f32; 4] = [0.008, 0.012, 0.022, 1.0];
+const PAUSE_PANEL_COLOR: [f32; 4] = [0.055, 0.068, 0.086, 1.0];
+const PAUSE_ACCENT_COLOR: [f32; 4] = [0.82, 0.11, 0.17, 1.0];
+const PAUSE_TEXT_COLOR: [f32; 4] = [0.92, 0.94, 0.96, 1.0];
+const PAUSE_MUTED_TEXT_COLOR: [f32; 4] = [0.55, 0.61, 0.68, 1.0];
+const PAUSE_BUTTON_COLOR: [f32; 4] = [0.60, 0.075, 0.12, 1.0];
+const PAUSE_BUTTON_HOVER_COLOR: [f32; 4] = [0.82, 0.10, 0.16, 1.0];
+const PAUSE_RESUME_COLOR: [f32; 4] = [0.13, 0.17, 0.22, 1.0];
+const PAUSE_RESUME_HOVER_COLOR: [f32; 4] = [0.20, 0.25, 0.31, 1.0];
+const PAUSE_INPUT_COLOR: [f32; 4] = [0.015, 0.022, 0.035, 1.0];
+const PAUSE_INPUT_BORDER_COLOR: [f32; 4] = [0.26, 0.31, 0.38, 1.0];
+
+fn append_pause_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &PauseMenu) {
+    let layout = menu.layout(viewport);
+    let scale = layout.scale;
+    let mouse = menu.cursor_position();
+
+    append_screen_rect(
+        vertices,
+        viewport,
+        UiRect {
+            left: 0.0,
+            top: 0.0,
+            width: viewport.x,
+            height: viewport.y,
+        },
+        PAUSE_OVERLAY_COLOR,
+    );
+    append_screen_rect(vertices, viewport, layout.panel, PAUSE_PANEL_COLOR);
+    append_screen_rect(
+        vertices,
+        viewport,
+        UiRect {
+            left: layout.panel.left + 8.0 * scale,
+            top: layout.panel.top + 8.0 * scale,
+            width: layout.panel.width - 16.0 * scale,
+            height: 5.0 * scale,
+        },
+        PAUSE_ACCENT_COLOR,
+    );
+
+    append_centered_text(
+        vertices,
+        viewport,
+        layout.panel.center_x(),
+        layout.heading_y,
+        "JOGO PAUSADO",
+        3.0 * scale,
+        PAUSE_TEXT_COLOR,
+    );
+    append_centered_text(
+        vertices,
+        viewport,
+        layout.panel.center_x(),
+        layout.count_y,
+        &format!("ZUMBIS ATUAIS: {}", menu_zombie_count_label(menu)),
+        2.0 * scale,
+        PAUSE_MUTED_TEXT_COLOR,
+    );
+    append_centered_text(
+        vertices,
+        viewport,
+        layout.panel.center_x(),
+        layout.input_label_y,
+        "QUANTIDADE PARA SPAWNAR",
+        2.0 * scale,
+        PAUSE_TEXT_COLOR,
+    );
+
+    let input_border = if menu.input_focused() {
+        PAUSE_ACCENT_COLOR
+    } else {
+        PAUSE_INPUT_BORDER_COLOR
+    };
+    append_screen_rect(
+        vertices,
+        viewport,
+        UiRect {
+            left: layout.input_field.left - 2.0 * scale,
+            top: layout.input_field.top - 2.0 * scale,
+            width: layout.input_field.width + 4.0 * scale,
+            height: layout.input_field.height + 4.0 * scale,
+        },
+        input_border,
+    );
+    append_screen_rect(vertices, viewport, layout.input_field, PAUSE_INPUT_COLOR);
+
+    let input_text = if menu.quantity_input().is_empty() {
+        "DIGITE UM NUMERO"
+    } else {
+        menu.quantity_input()
+    };
+    append_centered_text(
+        vertices,
+        viewport,
+        layout.input_field.center_x(),
+        layout.input_field.top + 17.0 * scale,
+        input_text,
+        3.0 * scale,
+        if menu.quantity_input().is_empty() {
+            PAUSE_MUTED_TEXT_COLOR
+        } else {
+            PAUSE_TEXT_COLOR
+        },
+    );
+
+    let spawn_color = if layout.spawn_button.contains(mouse) {
+        PAUSE_BUTTON_HOVER_COLOR
+    } else {
+        PAUSE_BUTTON_COLOR
+    };
+    append_screen_rect(vertices, viewport, layout.spawn_button, spawn_color);
+    append_centered_text(
+        vertices,
+        viewport,
+        layout.spawn_button.center_x(),
+        layout.spawn_button.top + 16.0 * scale,
+        "ADICIONAR ZUMBIS",
+        2.5 * scale,
+        PAUSE_TEXT_COLOR,
+    );
+
+    let message = if menu.message().is_empty() {
+        "ENTER PARA ADICIONAR"
+    } else {
+        menu.message()
+    };
+    append_centered_text(
+        vertices,
+        viewport,
+        layout.panel.center_x(),
+        layout.message_y,
+        message,
+        1.6 * scale,
+        if menu.message().is_empty() {
+            PAUSE_MUTED_TEXT_COLOR
+        } else {
+            PAUSE_TEXT_COLOR
+        },
+    );
+
+    let resume_color = if layout.resume_button.contains(mouse) {
+        PAUSE_RESUME_HOVER_COLOR
+    } else {
+        PAUSE_RESUME_COLOR
+    };
+    append_screen_rect(vertices, viewport, layout.resume_button, resume_color);
+    append_centered_text(
+        vertices,
+        viewport,
+        layout.resume_button.center_x(),
+        layout.resume_button.top + 15.0 * scale,
+        "VOLTAR AO JOGO",
+        2.0 * scale,
+        PAUSE_TEXT_COLOR,
+    );
+}
+
+fn menu_zombie_count_label(_menu: &PauseMenu) -> String {
+    // The live count is drawn separately by the caller in a later UI iteration.
+    // Keep this helper isolated so the pause renderer remains independent of
+    // simulation storage.
+    " ".to_owned()
+}
+
+fn append_centered_text(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    center_x: f32,
+    top: f32,
+    text: &str,
+    pixel_size: f32,
+    color: [f32; 4],
+) {
+    let character_advance = 6.0 * pixel_size;
+    let width = text.chars().count() as f32 * character_advance - pixel_size;
+    let left = center_x - width * 0.5;
+    append_bitmap_text(vertices, viewport, Vec2::new(left, top), text, pixel_size, color);
+}
+
+fn append_bitmap_text(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    origin: Vec2,
+    text: &str,
+    pixel_size: f32,
+    color: [f32; 4],
+) {
+    let mut cursor_x = origin.x;
+    for character in text.chars() {
+        let glyph = bitmap_glyph(character);
+        for (row_index, row) in glyph.iter().enumerate() {
+            for column in 0..5 {
+                if row & (1 << (4 - column)) != 0 {
+                    append_screen_rect(
+                        vertices,
+                        viewport,
+                        UiRect {
+                            left: cursor_x + column as f32 * pixel_size,
+                            top: origin.y + row_index as f32 * pixel_size,
+                            width: pixel_size,
+                            height: pixel_size,
+                        },
+                        color,
+                    );
+                }
+            }
+        }
+        cursor_x += 6.0 * pixel_size;
+    }
+}
+
+fn bitmap_glyph(character: char) -> [u8; 7] {
+    match character {
+        'A' => [14, 17, 17, 31, 17, 17, 17],
+        'B' => [30, 17, 17, 30, 17, 17, 30],
+        'C' => [14, 17, 16, 16, 16, 17, 14],
+        'D' => [30, 17, 17, 17, 17, 17, 30],
+        'E' => [31, 16, 16, 30, 16, 16, 31],
+        'F' => [31, 16, 16, 30, 16, 16, 16],
+        'G' => [14, 17, 16, 23, 17, 17, 15],
+        'H' => [17, 17, 17, 31, 17, 17, 17],
+        'I' => [14, 4, 4, 4, 4, 4, 14],
+        'J' => [7, 2, 2, 2, 18, 18, 12],
+        'K' => [17, 18, 20, 24, 20, 18, 17],
+        'L' => [16, 16, 16, 16, 16, 16, 31],
+        'M' => [17, 27, 21, 21, 17, 17, 17],
+        'N' => [17, 25, 21, 19, 17, 17, 17],
+        'O' => [14, 17, 17, 17, 17, 17, 14],
+        'P' => [30, 17, 17, 30, 16, 16, 16],
+        'Q' => [14, 17, 17, 17, 21, 18, 13],
+        'R' => [30, 17, 17, 30, 20, 18, 17],
+        'S' => [15, 16, 16, 14, 1, 1, 30],
+        'T' => [31, 4, 4, 4, 4, 4, 4],
+        'U' => [17, 17, 17, 17, 17, 17, 14],
+        'V' => [17, 17, 17, 17, 17, 10, 4],
+        'W' => [17, 17, 17, 21, 21, 21, 10],
+        'X' => [17, 17, 10, 4, 10, 17, 17],
+        'Y' => [17, 17, 10, 4, 4, 4, 4],
+        'Z' => [31, 1, 2, 4, 8, 16, 31],
+        '0' => [14, 17, 19, 21, 25, 17, 14],
+        '1' => [4, 12, 4, 4, 4, 4, 14],
+        '2' => [14, 17, 1, 2, 4, 8, 31],
+        '3' => [30, 1, 1, 14, 1, 1, 30],
+        '4' => [2, 6, 10, 18, 31, 2, 2],
+        '5' => [31, 16, 16, 30, 1, 1, 30],
+        '6' => [14, 16, 16, 30, 17, 17, 14],
+        '7' => [31, 1, 2, 4, 8, 8, 8],
+        '8' => [14, 17, 17, 14, 17, 17, 14],
+        '9' => [14, 17, 17, 15, 1, 1, 14],
+        ':' => [0, 4, 4, 0, 4, 4, 0],
+        _ => [0; 7],
+    }
+}
+
+fn append_screen_rect(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    rect: UiRect,
+    color: [f32; 4],
+) {
+    let width = viewport.x.max(1.0);
+    let height = viewport.y.max(1.0);
+    let min = Vec2::new(
+        rect.left * 2.0 / width - 1.0,
+        1.0 - rect.top * 2.0 / height,
+    );
+    let max = Vec2::new(
+        (rect.left + rect.width) * 2.0 / width - 1.0,
+        1.0 - (rect.top + rect.height) * 2.0 / height,
+    );
+    let bottom_left = Vertex::new(Vec2::new(min.x, max.y), color);
+    let bottom_right = Vertex::new(Vec2::new(max.x, max.y), color);
+    let top_right = Vertex::new(Vec2::new(max.x, min.y), color);
+    let top_left = Vertex::new(Vec2::new(min.x, min.y), color);
+
+    vertices.extend_from_slice(&[
+        bottom_left,
+        bottom_right,
+        top_right,
+        bottom_left,
+        top_right,
+        top_left,
+    ]);
 }
 
 fn append_world_rect(
