@@ -2394,11 +2394,8 @@ mod tests {
         assert_eq!(inside, alarm);
         assert!(special);
 
-        let (outside, is_special) = ZombieCrowd::preferred_target(
-            Vec2::new(3_000.0, 0.0),
-            player_target,
-            &alarm_source,
-        );
+        let (outside, is_special) =
+            ZombieCrowd::preferred_target(Vec2::new(3_000.0, 0.0), player_target, &alarm_source);
         assert_eq!(outside, player_target);
         assert!(!is_special);
     }
