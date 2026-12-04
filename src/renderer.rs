@@ -8,11 +8,10 @@ use glam::Vec2;
 use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
-    build_menu::{BuildMenu, BuildMenuLayout, BuildingKind, GridCell, PlacedStructure},
+    build_menu::{BuildMenu, BuildMenuLayout, BuildingKind, GridCell},
     game::{Camera, Player},
     metrics::PerformanceSnapshot,
     pause_menu::{PauseMenu, UiRect},
-    zombies,
 };
 
 const WORLD_TILE_SIZE: f32 = 32.0;
