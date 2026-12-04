@@ -171,9 +171,7 @@ impl BuildMenu {
         self.cursor_position
     }
 
-    pub fn structures(
-        &self,
-    ) -> impl Iterator<Item = (GridCell, PlacedStructure)> + '_ {
+    pub fn structures(&self) -> impl Iterator<Item = (GridCell, PlacedStructure)> + '_ {
         self.structures
             .iter()
             .map(|(&cell, &structure)| (cell, structure))
@@ -287,7 +285,10 @@ impl BuildMenu {
             }
 
             let center = BuildingKind::Turret.world_center(anchor);
-            if zombies.kill_nearest_zombie_in_range(center, range).is_some() {
+            if zombies
+                .kill_nearest_zombie_in_range(center, range)
+                .is_some()
+            {
                 structure.fire_cooldown = TURRET_FIRE_INTERVAL_SECONDS;
             }
         }
@@ -297,8 +298,7 @@ impl BuildMenu {
         let viewport = viewport.max(Vec2::ONE);
         let offset = self.cursor_position - viewport * 0.5;
         // Screen Y grows downwards while world Y grows upwards.
-        let world =
-            camera.position() + Vec2::new(offset.x, -offset.y) / camera.zoom().max(0.001);
+        let world = camera.position() + Vec2::new(offset.x, -offset.y) / camera.zoom().max(0.001);
         GridCell {
             x: (world.x / NAV_CELL_WORLD_SIZE).floor() as i32,
             y: (world.y / NAV_CELL_WORLD_SIZE).floor() as i32,
