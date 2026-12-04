@@ -84,18 +84,7 @@ impl App {
             .zombies
             .spawn_debug_zombies(self.player.position(), requested)
             .map_err(|error| format!("Memória insuficiente para criar os zumbis: {error}"))?;
-        self.zombies.fill_render_positions_in_bounds(
-            1.0,
-            self.camera.position() - self.camera.half_view_size(Vec2::new(
-                WINDOW_WIDTH as f32,
-                WINDOW_HEIGHT as f32,
-            )),
-            self.camera.position() + self.camera.half_view_size(Vec2::new(
-                WINDOW_WIDTH as f32,
-                WINDOW_HEIGHT as f32,
-            )),
-            &mut self.render_positions,
-        );
+        self.render_positions.clear();
         Ok(added)
     }
 
@@ -333,6 +322,7 @@ impl ApplicationHandler for App {
                         &self.camera,
                         &self.player,
                         &self.render_positions,
+                        self.zombies.len(),
                         self.day_night.daylight_factor(),
                         &performance_snapshot,
                         self.pause_menu.is_paused().then_some(&self.pause_menu),
