@@ -588,7 +588,10 @@ impl ZombieCrowd {
                 .zip(self.next_velocities[..zombie_count].par_chunks(chunk_size))
                 .enumerate()
                 .for_each(
-                    |(chunk_index, (((positions_chunk, previous_chunk), velocities_chunk), next_chunk))| {
+                    |(
+                        chunk_index,
+                        (((positions_chunk, previous_chunk), velocities_chunk), next_chunk),
+                    )| {
                         let start = chunk_index * chunk_size;
                         for offset in 0..positions_chunk.len() {
                             let index = start + offset;
