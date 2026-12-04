@@ -19,7 +19,7 @@ const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
 
 const HORDE_MAX_SIZE: usize = 50;
 const DEBUG_WAVE_SIZE: usize = 1_000;
-const MAX_ZOMBIES: usize = 1_000;
+pub const MAX_ZOMBIES: usize = 50_000;
 const ZOMBIE_SPEED: f32 = 82.0;
 const PLAYER_ARRIVAL_RADIUS: f32 = 26.0;
 
@@ -326,11 +326,23 @@ impl ZombieCrowd {
     /// Adds one manually requested debug wave. There is intentionally no timer,
     /// world event, day/night hook, or automatic spawn system in this prototype.
     pub fn spawn_debug_wave(&mut self, center: Vec2) -> usize {
+        self.spawn_debug_zombies(center, DEBUG_WAVE_SIZE)
+    }
+
+    /// Adds an exact requested amount up to the global test cap. Arrays are
+    /// reserved once before insertion, and hordes remain contiguous ranges.
+    pub fn spawn_debug_zombies(&mut self, center: Vec2, requested: usize) -> usize {
         let available = MAX_ZOMBIES.saturating_sub(self.len());
-        let amount = DEBUG_WAVE_SIZE.min(available);
+        let amount = requested.min(available);
         if amount == 0 {
             return 0;
         }
+
+        self.positions.reserve(amount);
+        self.previous_positions.reserve(amount);
+        self.velocities.reserve(amount);
+        self.next_velocities.reserve(amount);
+        self.hordes.reserve(amount.div_ceil(HORDE_MAX_SIZE));
 
         let initial_index = self.positions.len();
         for local_index in 0..amount {
@@ -569,6 +581,20 @@ mod tests {
         assert_eq!(crowd.len(), DEBUG_WAVE_SIZE);
         assert_eq!(crowd.horde_count(), DEBUG_WAVE_SIZE / HORDE_MAX_SIZE);
         assert!(crowd.hordes.iter().all(|horde| horde.len <= HORDE_MAX_SIZE));
+    }
+
+    #[test]
+    fn custom_spawn_adds_the_requested_amount_and_respects_the_cap() {
+        let mut crowd = ZombieCrowd::default();
+
+        assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, 257), 257);
+        assert_eq!(crowd.len(), 257);
+        assert_eq!(crowd.horde_count(), 6);
+        assert!(crowd.hordes.iter().all(|horde| horde.len <= HORDE_MAX_SIZE));
+
+        assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, MAX_ZOMBIES), MAX_ZOMBIES - 257);
+        assert_eq!(crowd.len(), MAX_ZOMBIES);
+        assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, 1), 0);
     }
 
     #[test]
