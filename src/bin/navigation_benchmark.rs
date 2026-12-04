@@ -667,7 +667,7 @@ fn print_help() {
            --frames N              measured simulation updates per case\n\
            --warmup N              warmup updates after the cold sample\n\
            --threads N             Rayon worker thread count\n\
-           --portal-cache-capacity N  portal Flow Field LRU capacity (default 8)\n\
+           --portal-cache-capacity N  portal Flow Field LRU capacity (default 64)\n\
            --output PATH           JSON destination\n\
            --tests-passed          set by the launcher after cargo test succeeds\n\
            --help                  show this help\n"
