@@ -12,7 +12,7 @@ use std::{sync::Arc, time::Instant};
 use glam::Vec2;
 
 use build_menu::{BuildMenu, BuildMenuAction};
-use day_night::DayNightCycle;
+use day_night::{DayNightCycle, NightGroupSpawn, NightWaveDirector};
 use game::{Camera, Player, PlayerInput};
 use metrics::PerformanceMonitor;
 use pause_menu::{PauseMenu, PauseMenuAction};
@@ -41,6 +41,7 @@ struct App {
     build_menu: BuildMenu,
     performance: PerformanceMonitor,
     day_night: DayNightCycle,
+    night_wave_director: NightWaveDirector,
     zombies: ZombieCrowd,
     render_positions: Vec<glam::Vec2>,
     simulation_accumulator: f32,
@@ -61,6 +62,7 @@ impl Default for App {
             build_menu: BuildMenu::default(),
             performance: PerformanceMonitor::new(),
             day_night: DayNightCycle::default(),
+            night_wave_director: NightWaveDirector::default(),
             zombies: ZombieCrowd::default(),
             render_positions: Vec::new(),
             simulation_accumulator: 0.0,
@@ -88,6 +90,41 @@ impl App {
             .map_err(|error| format!("Memória insuficiente para criar os zumbis: {error}"))?;
         self.render_positions.clear();
         Ok(added)
+    }
+
+    fn spawn_night_group(&mut self, group: NightGroupSpawn) {
+        let required = match self.zombies.len().checked_add(group.zombie_count) {
+            Some(value) => value,
+            None => {
+                log::error!("Night horde size overflow; the group was skipped.");
+                return;
+            }
+        };
+        if let Err(error) = self.render_positions.try_reserve(
+            required.saturating_sub(self.render_positions.capacity()),
+        ) {
+            log::error!("Could not reserve render memory for a night group: {error}");
+            return;
+        }
+
+        match self.zombies.spawn_night_group(
+            group.spawn_center,
+            group.zombie_count,
+            group.destination,
+        ) {
+            Ok(added) => {
+                log::info!(
+                    "Night horde spawned: {} zombies at ({:.0}, {:.0}), destination ({:.0}, {:.0}). Total population: {}.",
+                    added,
+                    group.spawn_center.x,
+                    group.spawn_center.y,
+                    group.destination.x,
+                    group.destination.y,
+                    self.zombies.len()
+                );
+            }
+            Err(error) => log::error!("Could not spawn night horde: {error}"),
+        }
     }
 
     /// Sets the population to the exact requested amount, replacing the old one.
@@ -140,6 +177,9 @@ impl App {
             }
             BuildMenuAction::TurretSelected => {
                 log::info!("Turret selected. Right-click on the ground to place it.");
+            }
+            BuildMenuAction::AlarmSelected => {
+                log::info!("Alarm selected. Right-click on the ground to place it.");
             }
             BuildMenuAction::MenuClosed => {
                 log::debug!("Construction menu closed.");
@@ -370,6 +410,14 @@ impl ApplicationHandler for App {
                 if !self.pause_menu.is_paused() {
                     self.player.update(self.input.direction(), frame_delta);
                     self.day_night.update(elapsed_seconds);
+                    let night_groups = self.night_wave_director.update(
+                        frame_delta,
+                        self.day_night.period(),
+                        self.player.position(),
+                    );
+                    for group in night_groups {
+                        self.spawn_night_group(group);
+                    }
 
                     // Zombie AI runs at a fixed 20 Hz, independently of rendering.
                     // A small step cap prevents a spiral of death after a long stall.
@@ -377,7 +425,27 @@ impl ApplicationHandler for App {
                         (self.simulation_accumulator + frame_delta).min(ZOMBIE_FIXED_STEP * 4.0);
                     while self.simulation_accumulator >= ZOMBIE_FIXED_STEP {
                         self.zombies
+                            .set_structure_targets(self.build_menu.zombie_attraction_targets());
+                        self.zombies
                             .update(ZOMBIE_FIXED_STEP, self.player.position());
+
+                        let destroyed = self.build_menu.update_zombie_attacks(
+                            ZOMBIE_FIXED_STEP,
+                            &self.zombies,
+                        );
+                        for (kind, anchor) in destroyed {
+                            for cell in kind.footprint_cells(anchor) {
+                                self.zombies
+                                    .set_navigation_cell_blocked(cell.x, cell.y, false);
+                            }
+                            log::info!(
+                                "{:?} at ({}, {}) was destroyed by zombies.",
+                                kind,
+                                anchor.x,
+                                anchor.y
+                            );
+                        }
+
                         self.build_menu
                             .update_turrets(ZOMBIE_FIXED_STEP, &mut self.zombies);
                         self.simulation_accumulator -= ZOMBIE_FIXED_STEP;

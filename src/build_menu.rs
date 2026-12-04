@@ -34,13 +34,14 @@ impl GridCell {
 pub enum BuildingKind {
     Wall,
     Turret,
+    Alarm,
 }
 
 impl BuildingKind {
     pub const fn footprint_size(self) -> i32 {
         match self {
             Self::Wall => 2,
-            Self::Turret => 1,
+            Self::Turret | Self::Alarm => 1,
         }
     }
 
@@ -48,6 +49,7 @@ impl BuildingKind {
         match self {
             Self::Wall => "MURO",
             Self::Turret => "TORRETA",
+            Self::Alarm => "ALARME",
         }
     }
 
@@ -74,6 +76,14 @@ impl BuildingKind {
     pub fn world_size(self) -> f32 {
         self.footprint_size() as f32 * NAV_CELL_WORLD_SIZE
     }
+
+    pub const fn max_health(self) -> u16 {
+        match self {
+            Self::Wall => 100,
+            Self::Turret => 50,
+            Self::Alarm => 10,
+        }
+    }
 }
 
 pub const TURRET_RANGE_BLOCKS: f32 = 16.0;
@@ -82,14 +92,18 @@ pub const TURRET_FIRE_INTERVAL_SECONDS: f32 = 0.5;
 #[derive(Debug, Clone, Copy)]
 pub struct PlacedStructure {
     pub kind: BuildingKind,
+    pub health: u16,
     fire_cooldown: f32,
+    attack_cooldown: f32,
 }
 
 impl PlacedStructure {
     fn new(kind: BuildingKind) -> Self {
         Self {
             kind,
+            health: kind.max_health(),
             fire_cooldown: 0.0,
+            attack_cooldown: 0.0,
         }
     }
 }
@@ -99,6 +113,7 @@ pub enum BuildMenuAction {
     None,
     WallSelected,
     TurretSelected,
+    AlarmSelected,
     MenuClosed,
     PlaceStructure(BuildingKind, GridCell),
     RemoveStructure(BuildingKind, GridCell),
@@ -109,6 +124,7 @@ pub struct BuildMenuLayout {
     pub panel: UiRect,
     pub wall_button: UiRect,
     pub turret_button: UiRect,
+    pub alarm_button: UiRect,
     pub scale: f32,
 }
 
@@ -123,7 +139,7 @@ impl BuildMenuLayout {
             panel: UiRect {
                 left: 16.0 * scale,
                 top: 128.0 * scale,
-                width: 160.0 * scale,
+                width: 232.0 * scale,
                 height: 132.0 * scale,
             },
             wall_button: UiRect {
@@ -134,6 +150,12 @@ impl BuildMenuLayout {
             },
             turret_button: UiRect {
                 left: 100.0 * scale,
+                top: 180.0 * scale,
+                width: 64.0 * scale,
+                height: 64.0 * scale,
+            },
+            alarm_button: UiRect {
+                left: 172.0 * scale,
                 top: 180.0 * scale,
                 width: 64.0 * scale,
                 height: 64.0 * scale,
@@ -208,6 +230,8 @@ impl BuildMenu {
                 Some(BuildingKind::Wall)
             } else if layout.turret_button.contains(self.cursor_position) {
                 Some(BuildingKind::Turret)
+            } else if layout.alarm_button.contains(self.cursor_position) {
+                Some(BuildingKind::Alarm)
             } else {
                 None
             };
@@ -217,6 +241,7 @@ impl BuildMenu {
             return match selected {
                 Some(BuildingKind::Wall) => BuildMenuAction::WallSelected,
                 Some(BuildingKind::Turret) => BuildMenuAction::TurretSelected,
+                Some(BuildingKind::Alarm) => BuildMenuAction::AlarmSelected,
                 None => BuildMenuAction::MenuClosed,
             };
         }
@@ -267,6 +292,61 @@ impl BuildMenu {
     pub fn preview(&self, viewport: Vec2, camera: &Camera) -> Option<(BuildingKind, GridCell)> {
         self.selected
             .map(|kind| (kind, self.cell_under_cursor(viewport, camera)))
+    }
+
+    /// Returns the live structure targets used by the zombie AI.
+    /// Alarms take priority inside their 64-block sound radius.
+    pub fn zombie_attraction_targets(&self) -> Vec<(Vec2, bool)> {
+        self.structures
+            .iter()
+            .map(|(&anchor, structure)| {
+                (
+                    structure.kind.world_center(anchor),
+                    structure.kind == BuildingKind::Alarm,
+                )
+            })
+            .collect()
+    }
+
+    /// Zombies deal one damage each per second while assigned to an exposed
+    /// block face. Each individual face is limited to two attackers.
+    pub fn update_zombie_attacks(
+        &mut self,
+        delta_seconds: f32,
+        zombies: &ZombieCrowd,
+    ) -> Vec<(BuildingKind, GridCell)> {
+        let mut destroyed = Vec::new();
+        for (&anchor, structure) in &mut self.structures {
+            structure.attack_cooldown =
+                (structure.attack_cooldown - delta_seconds.max(0.0)).max(0.0);
+            if structure.attack_cooldown > 0.0 {
+                continue;
+            }
+
+            let mut damage = 0u16;
+            for cell in structure.kind.footprint_cells(anchor) {
+                for face in 0..4 {
+                    damage = damage.saturating_add(
+                        zombies.zombie_attackers_on_face(cell.x, cell.y, face) as u16,
+                    );
+                }
+            }
+            if damage > 0 {
+                structure.health = structure.health.saturating_sub(damage);
+                structure.attack_cooldown = 1.0;
+            }
+            if structure.health == 0 {
+                destroyed.push((structure.kind, anchor));
+            }
+        }
+
+        for &(kind, anchor) in &destroyed {
+            self.structures.remove(&anchor);
+            for cell in kind.footprint_cells(anchor) {
+                self.occupied_cells.remove(&cell);
+            }
+        }
+        destroyed
     }
 
     /// Each turret checks only the spatial-hash cells inside its range. A hit
@@ -349,8 +429,30 @@ mod tests {
             BuildMenuAction::TurretSelected
         );
         assert_eq!(menu.selected(), Some(BuildingKind::Turret));
+
+        menu.toggle();
+        menu.set_cursor_position(Vec2::new(
+            layout.alarm_button.center_x(),
+            layout.alarm_button.top + layout.alarm_button.height * 0.5,
+        ));
+        assert_eq!(
+            menu.left_click(viewport, &camera),
+            BuildMenuAction::AlarmSelected
+        );
+        assert_eq!(menu.selected(), Some(BuildingKind::Alarm));
     }
 
+    #[test]
+    fn structure_health_values_match_their_types() {
+        assert_eq!(BuildingKind::Wall.max_health(), 100);
+        assert_eq!(BuildingKind::Turret.max_health(), 50);
+        assert_eq!(BuildingKind::Alarm.max_health(), 10);
+    }
+    #[test]
+    fn alarm_is_one_cell_and_has_ten_health() {
+        assert_eq!(BuildingKind::Alarm.footprint_size(), 1);
+        assert_eq!(BuildingKind::Alarm.max_health(), 10);
+    }
     #[test]
     fn right_click_places_and_left_click_removes_a_structure() {
         let viewport = Vec2::new(1280.0, 720.0);

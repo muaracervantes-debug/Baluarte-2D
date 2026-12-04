@@ -619,6 +619,10 @@ pub struct ZombieCrowd {
     collision_due: Vec<u8>,
     alive: Vec<u8>,
     alive_count: usize,
+    // Night groups retain an independent destination per zombie.
+    custom_targets: Vec<Option<Vec2>>,
+    // (world position, is_alarm). Alarms attract zombies within 64 blocks.
+    structure_targets: Vec<(Vec2, bool)>,
     hordes: Vec<Horde>,
     spatial_buckets: HashMap<NavCell, Vec<usize>>,
     navigation: NavigationGrid,
@@ -642,6 +646,109 @@ impl ZombieCrowd {
 
     pub fn is_empty(&self) -> bool {
         self.alive_count == 0
+    }
+
+    /// Replaces the current live structure attractors. The bool marks alarms.
+    pub fn set_structure_targets(&mut self, targets: Vec<(Vec2, bool)>) {
+        self.structure_targets = targets;
+    }
+
+    fn preferred_target(
+        position: Vec2,
+        custom_target: Option<Vec2>,
+        fallback_target: Vec2,
+        structure_targets: &[(Vec2, bool)],
+    ) -> (Vec2, bool) {
+        let alarm_range = NAV_CELL_WORLD_SIZE * 64.0;
+        let mut nearest_alarm: Option<(Vec2, f32)> = None;
+        for &(target, is_alarm) in structure_targets {
+            if !is_alarm {
+                continue;
+            }
+            let distance_squared = position.distance_squared(target);
+            if distance_squared <= alarm_range * alarm_range
+                && nearest_alarm.is_none_or(|(_, best)| distance_squared < best)
+            {
+                nearest_alarm = Some((target, distance_squared));
+            }
+        }
+        if let Some((target, _)) = nearest_alarm {
+            return (target, true);
+        }
+
+        // Nearby walls and turrets become local targets so zombies can attack
+        // them instead of always routing around their blocked navigation cells.
+        let building_range = NAV_CELL_WORLD_SIZE * 4.0;
+        let mut nearest_building: Option<(Vec2, f32)> = None;
+        for &(target, _is_alarm) in structure_targets {
+            let distance_squared = position.distance_squared(target);
+            if distance_squared <= building_range * building_range
+                && nearest_building.is_none_or(|(_, best)| distance_squared < best)
+            {
+                nearest_building = Some((target, distance_squared));
+            }
+        }
+        if let Some((target, _)) = nearest_building {
+            return (target, true);
+        }
+
+        custom_target
+            .map(|target| (target, true))
+            .unwrap_or((fallback_target, false))
+    }
+
+    /// Counts at most two zombies attacking one side of one 32-unit block.
+    /// Face ids: 0=left, 1=right, 2=bottom, 3=top.
+    pub fn zombie_attackers_on_face(&self, cell_x: i32, cell_y: i32, face: u8) -> usize {
+        const FACE_DEPTH: f32 = 20.0;
+        const FACE_INSET: f32 = 6.0;
+        let min_x = cell_x as f32 * NAV_CELL_WORLD_SIZE;
+        let min_y = cell_y as f32 * NAV_CELL_WORLD_SIZE;
+        let max_x = min_x + NAV_CELL_WORLD_SIZE;
+        let max_y = min_y + NAV_CELL_WORLD_SIZE;
+
+        let (query_min, query_max) = match face {
+            0 => (Vec2::new(min_x - FACE_DEPTH, min_y + FACE_INSET),
+                  Vec2::new(min_x, max_y - FACE_INSET)),
+            1 => (Vec2::new(max_x, min_y + FACE_INSET),
+                  Vec2::new(max_x + FACE_DEPTH, max_y - FACE_INSET)),
+            2 => (Vec2::new(min_x + FACE_INSET, min_y - FACE_DEPTH),
+                  Vec2::new(max_x - FACE_INSET, min_y)),
+            3 => (Vec2::new(min_x + FACE_INSET, max_y),
+                  Vec2::new(max_x - FACE_INSET, max_y + FACE_DEPTH)),
+            _ => return 0,
+        };
+
+        let first = Self::spatial_cell(query_min);
+        let last = Self::spatial_cell(query_max);
+        let mut attackers = 0usize;
+        for bucket_y in first.y..=last.y {
+            for bucket_x in first.x..=last.x {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell {
+                    x: bucket_x,
+                    y: bucket_y,
+                }) else {
+                    continue;
+                };
+                for &index in bucket {
+                    if self.alive[index] == 0 {
+                        continue;
+                    }
+                    let position = self.positions[index];
+                    if position.x >= query_min.x
+                        && position.x <= query_max.x
+                        && position.y >= query_min.y
+                        && position.y <= query_max.y
+                    {
+                        attackers += 1;
+                        if attackers == 2 {
+                            return 2;
+                        }
+                    }
+                }
+            }
+        }
+        attackers
     }
 
     pub fn horde_count(&self) -> usize {
@@ -763,6 +870,7 @@ impl ZombieCrowd {
                 self.velocities[write] = self.velocities[read];
                 self.next_velocities[write] = self.next_velocities[read];
                 self.collision_due[write] = self.collision_due[read];
+                self.custom_targets[write] = self.custom_targets[read];
             }
             self.alive[write] = 1;
             write += 1;
@@ -774,6 +882,7 @@ impl ZombieCrowd {
         self.next_velocities.truncate(write);
         self.collision_due.truncate(write);
         self.alive.truncate(write);
+        self.custom_targets.truncate(write);
         self.alive_count = write;
 
         self.hordes.clear();
@@ -841,6 +950,22 @@ impl ZombieCrowd {
         self.spawn_debug_zombies(center, DEBUG_WAVE_SIZE)
     }
 
+    /// Spawns a distinct horde whose members all share this horde's independent
+    /// destination. Storage remains dense and uses the existing spatial hash.
+    pub fn spawn_night_group(
+        &mut self,
+        center: Vec2,
+        requested: usize,
+        destination: Vec2,
+    ) -> Result<usize, TryReserveError> {
+        let first_index = self.positions.len();
+        let added = self.spawn_debug_zombies(center, requested)?;
+        for target in &mut self.custom_targets[first_index..first_index + added] {
+            *target = Some(destination);
+        }
+        Ok(added)
+    }
+
     /// Adds the exact requested amount. There is no artificial population cap:
     /// the only limit is whether every simulation array can reserve the memory.
     /// All reservations happen before inserting the first zombie, so allocation
@@ -857,6 +982,7 @@ impl ZombieCrowd {
         self.positions.try_reserve(requested)?;
         self.previous_positions.try_reserve(requested)?;
         self.alive.try_reserve(requested)?;
+        self.custom_targets.try_reserve(requested)?;
         self.velocities.try_reserve(requested)?;
         self.next_velocities.try_reserve(requested)?;
         self.collision_due.try_reserve(requested)?;
@@ -884,6 +1010,7 @@ impl ZombieCrowd {
             self.positions.push(position);
             self.previous_positions.push(position);
             self.alive.push(1);
+            self.custom_targets.push(None);
             self.alive_count += 1;
             self.velocities.push(Vec2::ZERO);
             self.next_velocities.push(Vec2::ZERO);
@@ -909,6 +1036,8 @@ impl ZombieCrowd {
         self.next_velocities.clear();
         self.collision_due.clear();
         self.alive.clear();
+        self.custom_targets.clear();
+        self.structure_targets.clear();
         self.alive_count = 0;
         self.hordes.clear();
         for bucket in self.spatial_buckets.values_mut() {
@@ -988,7 +1117,7 @@ impl ZombieCrowd {
         let mut route_waypoints: HashMap<SectorNode, Option<Vec2>> = HashMap::new();
 
         for (index, position) in self.positions.iter().enumerate() {
-            if self.alive[index] == 0 {
+            if self.alive[index] == 0 || self.custom_targets[index].is_some() {
                 source_nodes.push(None);
                 continue;
             }
@@ -1065,6 +1194,8 @@ impl ZombieCrowd {
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
+        let custom_targets = &self.custom_targets;
+        let structure_targets = &self.structure_targets;
         let spatial_buckets = &self.spatial_buckets;
         let flow_field = self
             .flow_fields
@@ -1094,7 +1225,13 @@ impl ZombieCrowd {
                             continue;
                         }
                         let position = positions[index];
-                        let to_target = target - position;
+                        let (zombie_target, special_target) = Self::preferred_target(
+                            position,
+                            custom_targets[index],
+                            target,
+                            structure_targets,
+                        );
+                        let to_target = zombie_target - position;
                         let distance_squared = to_target.length_squared();
                         let interval = Self::update_interval(distance_squared);
                         if !Self::should_update(index, tick, interval) {
@@ -1103,7 +1240,9 @@ impl ZombieCrowd {
                             continue;
                         }
 
-                        let mut desired = if FlowField::index_in(
+                        let mut desired = if special_target {
+                            to_target.normalize_or_zero()
+                        } else if FlowField::index_in(
                             flow_field.origin,
                             NavCell::from_world(position),
                         )
@@ -1125,8 +1264,9 @@ impl ZombieCrowd {
                                 })
                                 .unwrap_or(Vec2::ZERO)
                         };
-                        if (NavCell::from_world(position) == target_cell
-                            || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
+                        if !special_target
+                            && (NavCell::from_world(position) == target_cell
+                                || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
                             && navigation.has_clear_line(NavCell::from_world(position), target_cell)
                         {
                             desired = to_target.normalize_or_zero();
@@ -1155,7 +1295,13 @@ impl ZombieCrowd {
                     continue;
                 }
                 let position = self.positions[index];
-                let to_target = target - position;
+                let (zombie_target, special_target) = Self::preferred_target(
+                    position,
+                    self.custom_targets[index],
+                    target,
+                    &self.structure_targets,
+                );
+                let to_target = zombie_target - position;
                 let distance_squared = to_target.length_squared();
                 let interval = Self::update_interval(distance_squared);
                 if !Self::should_update(index, tick, interval) {
@@ -1164,28 +1310,30 @@ impl ZombieCrowd {
                     continue;
                 }
 
-                let mut desired =
-                    if FlowField::index_in(flow_field.origin, NavCell::from_world(position))
-                        .is_some()
-                    {
-                        flow_field.sample_direction(position)
-                    } else {
-                        source_nodes[index]
-                            .and_then(|node| portal_targets.get(&node).copied())
-                            .map(|portal| {
-                                portal_flow_fields
-                                    .iter()
-                                    .find(|field| field.target_cell == portal)
-                                    .map(|field| field.sample_direction(position))
-                                    .unwrap_or_else(|| {
-                                        (SectorNavigator::cell_center(portal) - position)
-                                            .normalize_or_zero()
-                                    })
-                            })
-                            .unwrap_or(Vec2::ZERO)
-                    };
-                if (NavCell::from_world(position) == target_cell
-                    || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
+                let mut desired = if special_target {
+                    to_target.normalize_or_zero()
+                } else if FlowField::index_in(flow_field.origin, NavCell::from_world(position))
+                    .is_some()
+                {
+                    flow_field.sample_direction(position)
+                } else {
+                    source_nodes[index]
+                        .and_then(|node| portal_targets.get(&node).copied())
+                        .map(|portal| {
+                            portal_flow_fields
+                                .iter()
+                                .find(|field| field.target_cell == portal)
+                                .map(|field| field.sample_direction(position))
+                                .unwrap_or_else(|| {
+                                    (SectorNavigator::cell_center(portal) - position)
+                                        .normalize_or_zero()
+                                })
+                        })
+                        .unwrap_or(Vec2::ZERO)
+                };
+                if !special_target
+                    && (NavCell::from_world(position) == target_cell
+                        || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
                     && self
                         .navigation
                         .has_clear_line(NavCell::from_world(position), target_cell)
@@ -2215,6 +2363,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn night_group_members_keep_their_independent_destination() {
+        let mut crowd = ZombieCrowd::default();
+        let destination = Vec2::new(900.0, -450.0);
+        crowd.spawn_night_group(Vec2::ZERO, 20, destination).unwrap();
+        assert_eq!(crowd.custom_targets.len(), 20);
+        assert!(crowd.custom_targets.iter().all(|target| *target == Some(destination)));
+    }
+
+    #[test]
+    fn alarm_overrides_a_zombies_group_target_only_inside_its_hearing_radius() {
+        let alarm = Vec2::new(100.0, 0.0);
+        let group_target = Vec2::new(900.0, 0.0);
+        let player_target = Vec2::new(-900.0, 0.0);
+        let (inside, special) = ZombieCrowd::preferred_target(
+            Vec2::ZERO,
+            Some(group_target),
+            player_target,
+            &[(alarm, true)],
+        );
+        assert_eq!(inside, alarm);
+        assert!(special);
+
+        let (outside, still_special) = ZombieCrowd::preferred_target(
+            Vec2::new(3_000.0, 0.0),
+            Some(group_target),
+            player_target,
+            &[(alarm, true)],
+        );
+        assert_eq!(outside, group_target);
+        assert!(still_special);
+    }
+
+    #[test]
+    fn each_block_face_accepts_at_most_two_attackers() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 3).unwrap();
+        crowd.positions[0] = Vec2::new(-8.0, 10.0);
+        crowd.positions[1] = Vec2::new(-8.0, 24.0);
+        crowd.positions[2] = Vec2::new(-8.0, 18.0);
+        crowd.rebuild_spatial_hash();
+        assert_eq!(crowd.zombie_attackers_on_face(0, 0, 0), 2);
+    }
     #[test]
     fn clear_keeps_the_crowd_ready_for_reuse() {
         let mut crowd = ZombieCrowd::default();

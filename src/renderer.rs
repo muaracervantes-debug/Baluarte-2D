@@ -663,6 +663,7 @@ fn append_placed_structures(
         match structure.kind {
             BuildingKind::Wall => append_wall_visual(vertices, camera, viewport, center),
             BuildingKind::Turret => append_turret_visual(vertices, camera, viewport, center),
+            BuildingKind::Alarm => append_alarm_visual(vertices, camera, viewport, center),
         }
     }
 }
@@ -752,6 +753,47 @@ fn append_turret_visual(vertices: &mut Vec<Vertex>, camera: &Camera, viewport: V
     );
 }
 
+const ALARM_BASE_COLOR: [f32; 4] = [0.18, 0.18, 0.20, 1.0];
+const ALARM_BODY_COLOR: [f32; 4] = [0.78, 0.13, 0.16, 1.0];
+const ALARM_LIGHT_COLOR: [f32; 4] = [0.98, 0.72, 0.22, 1.0];
+
+fn append_alarm_visual(vertices: &mut Vec<Vertex>, camera: &Camera, viewport: Vec2, center: Vec2) {
+    let size = BuildingKind::Alarm.world_size();
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center,
+        Vec2::splat(size - 2.0),
+        ALARM_BASE_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center,
+        Vec2::splat(size - 10.0),
+        ALARM_BODY_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center + Vec2::new(0.0, 7.0),
+        Vec2::splat(8.0),
+        ALARM_LIGHT_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center + Vec2::new(0.0, -7.0),
+        Vec2::new(14.0, 3.0),
+        ALARM_BASE_COLOR,
+    );
+}
+
+
 fn append_structure_preview(
     vertices: &mut Vec<Vertex>,
     camera: &Camera,
@@ -764,6 +806,7 @@ fn append_structure_preview(
     let color = match kind {
         BuildingKind::Wall => WALL_PREVIEW_FILL,
         BuildingKind::Turret => [0.45, 0.78, 0.48, 1.0],
+        BuildingKind::Alarm => [0.90, 0.25, 0.22, 1.0],
     };
     append_world_rect(
         vertices,
@@ -827,6 +870,14 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
         viewport,
         layout.turret_button,
         BuildingKind::Turret,
+        menu,
+        scale,
+    );
+    append_build_slot(
+        vertices,
+        viewport,
+        layout.alarm_button,
+        BuildingKind::Alarm,
         menu,
         scale,
     );
@@ -937,6 +988,41 @@ fn append_build_slot(
                     height: 4.0 * scale,
                 },
                 TURRET_BARREL_COLOR,
+            );
+        }
+        BuildingKind::Alarm => {
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 21.0 * scale,
+                    top: button.top + 14.0 * scale,
+                    width: 22.0 * scale,
+                    height: 22.0 * scale,
+                },
+                ALARM_BASE_COLOR,
+            );
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 26.0 * scale,
+                    top: button.top + 8.0 * scale,
+                    width: 12.0 * scale,
+                    height: 12.0 * scale,
+                },
+                ALARM_LIGHT_COLOR,
+            );
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 24.0 * scale,
+                    top: button.top + 30.0 * scale,
+                    width: 16.0 * scale,
+                    height: 4.0 * scale,
+                },
+                ALARM_BODY_COLOR,
             );
         }
     }

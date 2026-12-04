@@ -123,6 +123,105 @@ impl DayNightCycle {
     }
 }
 
+/// One independently-directed horde spawned during the night.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NightGroupSpawn {
+    pub spawn_center: glam::Vec2,
+    pub destination: glam::Vec2,
+    pub zombie_count: usize,
+}
+
+/// Schedules 3-4 large groups throughout each night. A deterministic PRNG
+/// keeps behavior reproducible without adding a runtime dependency.
+#[derive(Debug, Clone)]
+pub struct NightWaveDirector {
+    night_active: bool,
+    groups_to_spawn: u8,
+    groups_spawned: u8,
+    spawn_timer: f32,
+    random_state: u64,
+}
+
+impl Default for NightWaveDirector {
+    fn default() -> Self {
+        Self {
+            night_active: false,
+            groups_to_spawn: 0,
+            groups_spawned: 0,
+            spawn_timer: 0.0,
+            random_state: 0xB4A1_7E2D_91C3_5F07,
+        }
+    }
+}
+
+impl NightWaveDirector {
+    fn next_random(&mut self) -> u64 {
+        let mut value = self.random_state;
+        value ^= value << 13;
+        value ^= value >> 7;
+        value ^= value << 17;
+        self.random_state = value;
+        value
+    }
+
+    fn random_unit(&mut self) -> f32 {
+        (self.next_random() >> 40) as f32 / ((1_u32 << 24) - 1) as f32
+    }
+
+    /// Returns newly scheduled groups. Night is 19:00-05:00 in the game clock.
+    pub fn update(
+        &mut self,
+        delta_seconds: f32,
+        period: DayPeriod,
+        player_position: glam::Vec2,
+    ) -> Vec<NightGroupSpawn> {
+        if period != DayPeriod::Night {
+            self.night_active = false;
+            self.groups_to_spawn = 0;
+            self.groups_spawned = 0;
+            self.spawn_timer = 0.0;
+            return Vec::new();
+        }
+
+        if !self.night_active {
+            self.night_active = true;
+            self.groups_to_spawn = 3 + (self.next_random() % 2) as u8;
+            self.groups_spawned = 0;
+            self.spawn_timer = 6.0 + self.random_unit() * 8.0;
+        }
+
+        self.spawn_timer -= delta_seconds.max(0.0);
+        if self.spawn_timer > 0.0 || self.groups_spawned >= self.groups_to_spawn {
+            return Vec::new();
+        }
+
+        let spawn_angle = self.random_unit() * std::f32::consts::TAU;
+        let spawn_direction = glam::Vec2::new(spawn_angle.cos(), spawn_angle.sin());
+        let spawn_distance = 1_800.0 + self.random_unit() * 600.0;
+
+        // The destination is independent of the spawn bearing and of all
+        // other groups' destinations.
+        let destination_angle = self.random_unit() * std::f32::consts::TAU;
+        let destination_direction =
+            glam::Vec2::new(destination_angle.cos(), destination_angle.sin());
+        let destination_distance = 768.0 + self.random_unit() * 3_072.0;
+
+        let zombie_count = 1_000 + (self.next_random() % 9_001) as usize;
+        let group = NightGroupSpawn {
+            spawn_center: player_position + spawn_direction * spawn_distance,
+            destination: player_position + destination_direction * destination_distance,
+            zombie_count,
+        };
+
+        self.groups_spawned += 1;
+        if self.groups_spawned < self.groups_to_spawn {
+            self.spawn_timer = 38.0 + self.random_unit() * 24.0;
+        }
+
+        vec![group]
+    }
+}
+
 fn smoothstep(value: f32) -> f32 {
     let value = value.clamp(0.0, 1.0);
     value * value * (3.0 - 2.0 * value)
@@ -184,6 +283,25 @@ mod tests {
         assert!(sunset.daylight_factor() > 0.5);
     }
 
+    #[test]
+    fn night_director_spawns_three_or_four_groups_per_night() {
+        let mut director = NightWaveDirector::default();
+        let mut groups = Vec::new();
+        for _ in 0..220 {
+            groups.extend(director.update(1.0, DayPeriod::Night, glam::Vec2::ZERO));
+        }
+        assert!((3..=4).contains(&groups.len()));
+        assert!(groups.iter().all(|group| (1_000..=10_000).contains(&group.zombie_count)));
+        assert!(groups.windows(2).all(|pair| pair[0].destination != pair[1].destination));
+    }
+
+    #[test]
+    fn night_director_does_not_spawn_during_day() {
+        let mut director = NightWaveDirector::default();
+        for _ in 0..20 {
+            assert!(director.update(1.0, DayPeriod::Day, glam::Vec2::ZERO).is_empty());
+        }
+    }
     #[test]
     fn invalid_delta_does_not_change_the_clock() {
         let mut cycle = DayNightCycle::default();
