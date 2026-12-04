@@ -1825,7 +1825,6 @@ mod tests {
         assert!(navigation.is_walkable(portal));
     }
 
-
     #[test]
     fn crowd_update_uses_hierarchical_routes_and_portal_fields_for_distant_targets() {
         let mut crowd = ZombieCrowd::default();
