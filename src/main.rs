@@ -657,10 +657,10 @@ mod tests {
     use baluarte_2d::Tile;
 
     #[test]
-    fn holding_left_mouse_mines_ground_once_per_second_until_released() {
+    fn holding_left_mouse_mines_exposed_stone_once_per_second_until_released() {
         let mut app = App::default();
         let viewport = Vec2::new(1280.0, 720.0);
-        app.terrain.set_tile(TileCoord::new(0, 0), Tile::Dirt);
+        app.terrain.set_tile(TileCoord::new(0, 0), Tile::Stone);
         app.build_menu.set_cursor_position(viewport * 0.5);
         app.mouse_left_held = true;
         app.manual_mining_active = true;
@@ -726,7 +726,7 @@ mod tests {
     fn changing_mined_tile_restarts_the_one_second_timer() {
         let mut app = App::default();
         let viewport = Vec2::new(1280.0, 720.0);
-        app.terrain.set_tile(TileCoord::new(0, 0), Tile::Dirt);
+        app.terrain.set_tile(TileCoord::new(0, 0), Tile::Grass);
         app.terrain.set_tile(TileCoord::new(1, 0), Tile::Coal);
         app.build_menu.set_cursor_position(viewport * 0.5);
         app.mouse_left_held = true;
