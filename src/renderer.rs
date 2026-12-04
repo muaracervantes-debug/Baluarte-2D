@@ -793,7 +793,6 @@ fn append_alarm_visual(vertices: &mut Vec<Vertex>, camera: &Camera, viewport: Ve
     );
 }
 
-
 fn append_structure_preview(
     vertices: &mut Vec<Vertex>,
     camera: &Camera,

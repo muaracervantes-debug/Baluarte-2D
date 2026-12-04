@@ -291,15 +291,21 @@ mod tests {
             groups.extend(director.update(1.0, DayPeriod::Night, glam::Vec2::ZERO));
         }
         assert!((3..=4).contains(&groups.len()));
-        assert!(groups.iter().all(|group| (1_000..=10_000).contains(&group.zombie_count)));
-        assert!(groups.windows(2).all(|pair| pair[0].destination != pair[1].destination));
+        assert!(groups
+            .iter()
+            .all(|group| (1_000..=10_000).contains(&group.zombie_count)));
+        assert!(groups
+            .windows(2)
+            .all(|pair| pair[0].destination != pair[1].destination));
     }
 
     #[test]
     fn night_director_does_not_spawn_during_day() {
         let mut director = NightWaveDirector::default();
         for _ in 0..20 {
-            assert!(director.update(1.0, DayPeriod::Day, glam::Vec2::ZERO).is_empty());
+            assert!(director
+                .update(1.0, DayPeriod::Day, glam::Vec2::ZERO)
+                .is_empty());
         }
     }
     #[test]

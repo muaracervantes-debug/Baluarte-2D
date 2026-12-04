@@ -100,9 +100,10 @@ impl App {
                 return;
             }
         };
-        if let Err(error) = self.render_positions.try_reserve(
-            required.saturating_sub(self.render_positions.capacity()),
-        ) {
+        if let Err(error) = self
+            .render_positions
+            .try_reserve(required.saturating_sub(self.render_positions.capacity()))
+        {
             log::error!("Could not reserve render memory for a night group: {error}");
             return;
         }
@@ -429,10 +430,9 @@ impl ApplicationHandler for App {
                         self.zombies
                             .update(ZOMBIE_FIXED_STEP, self.player.position());
 
-                        let destroyed = self.build_menu.update_zombie_attacks(
-                            ZOMBIE_FIXED_STEP,
-                            &self.zombies,
-                        );
+                        let destroyed = self
+                            .build_menu
+                            .update_zombie_attacks(ZOMBIE_FIXED_STEP, &self.zombies);
                         for (kind, anchor) in destroyed {
                             for cell in kind.footprint_cells(anchor) {
                                 self.zombies

@@ -708,14 +708,22 @@ impl ZombieCrowd {
         let max_y = min_y + NAV_CELL_WORLD_SIZE;
 
         let (query_min, query_max) = match face {
-            0 => (Vec2::new(min_x - FACE_DEPTH, min_y + FACE_INSET),
-                  Vec2::new(min_x, max_y - FACE_INSET)),
-            1 => (Vec2::new(max_x, min_y + FACE_INSET),
-                  Vec2::new(max_x + FACE_DEPTH, max_y - FACE_INSET)),
-            2 => (Vec2::new(min_x + FACE_INSET, min_y - FACE_DEPTH),
-                  Vec2::new(max_x - FACE_INSET, min_y)),
-            3 => (Vec2::new(min_x + FACE_INSET, max_y),
-                  Vec2::new(max_x - FACE_INSET, max_y + FACE_DEPTH)),
+            0 => (
+                Vec2::new(min_x - FACE_DEPTH, min_y + FACE_INSET),
+                Vec2::new(min_x, max_y - FACE_INSET),
+            ),
+            1 => (
+                Vec2::new(max_x, min_y + FACE_INSET),
+                Vec2::new(max_x + FACE_DEPTH, max_y - FACE_INSET),
+            ),
+            2 => (
+                Vec2::new(min_x + FACE_INSET, min_y - FACE_DEPTH),
+                Vec2::new(max_x - FACE_INSET, min_y),
+            ),
+            3 => (
+                Vec2::new(min_x + FACE_INSET, max_y),
+                Vec2::new(max_x - FACE_INSET, max_y + FACE_DEPTH),
+            ),
             _ => return 0,
         };
 
@@ -2367,9 +2375,14 @@ mod tests {
     fn night_group_members_keep_their_independent_destination() {
         let mut crowd = ZombieCrowd::default();
         let destination = Vec2::new(900.0, -450.0);
-        crowd.spawn_night_group(Vec2::ZERO, 20, destination).unwrap();
+        crowd
+            .spawn_night_group(Vec2::ZERO, 20, destination)
+            .unwrap();
         assert_eq!(crowd.custom_targets.len(), 20);
-        assert!(crowd.custom_targets.iter().all(|target| *target == Some(destination)));
+        assert!(crowd
+            .custom_targets
+            .iter()
+            .all(|target| *target == Some(destination)));
     }
 
     #[test]
