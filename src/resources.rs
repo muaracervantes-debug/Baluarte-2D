@@ -81,8 +81,14 @@ mod tests {
         assert_eq!(ResourceInventory::mined_from(Tile::Stone).stone, 1);
         assert_eq!(ResourceInventory::mined_from(Tile::Iron).iron, 1);
         assert_eq!(ResourceInventory::mined_from(Tile::Coal).coal, 1);
-        assert_eq!(ResourceInventory::mined_from(Tile::Water), ResourceInventory::EMPTY);
-        assert_eq!(ResourceInventory::mined_from(Tile::Empty), ResourceInventory::EMPTY);
+        assert_eq!(
+            ResourceInventory::mined_from(Tile::Water),
+            ResourceInventory::EMPTY
+        );
+        assert_eq!(
+            ResourceInventory::mined_from(Tile::Empty),
+            ResourceInventory::EMPTY
+        );
     }
 
     #[test]

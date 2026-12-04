@@ -661,19 +661,34 @@ mod tests {
     fn building_recipes_match_the_requested_costs() {
         assert_eq!(
             BuildingKind::Wall.crafting_cost(),
-            ResourceInventory { stone: 8, ..ResourceInventory::EMPTY }
+            ResourceInventory {
+                stone: 8,
+                ..ResourceInventory::EMPTY
+            }
         );
         assert_eq!(
             BuildingKind::Turret.crafting_cost(),
-            ResourceInventory { iron: 10, stone: 5, ..ResourceInventory::EMPTY }
+            ResourceInventory {
+                iron: 10,
+                stone: 5,
+                ..ResourceInventory::EMPTY
+            }
         );
         assert_eq!(
             BuildingKind::Mineradora.crafting_cost(),
-            ResourceInventory { iron: 30, stone: 15, coal: 10, ..ResourceInventory::EMPTY }
+            ResourceInventory {
+                iron: 30,
+                stone: 15,
+                coal: 10,
+                ..ResourceInventory::EMPTY
+            }
         );
         assert_eq!(
             BuildingKind::Alarm.crafting_cost(),
-            ResourceInventory { iron: 10, ..ResourceInventory::EMPTY }
+            ResourceInventory {
+                iron: 10,
+                ..ResourceInventory::EMPTY
+            }
         );
     }
 
