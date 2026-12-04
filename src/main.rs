@@ -287,7 +287,10 @@ impl App {
                     // The resource check above and this deduction run on the
                     // same event thread, so the recipe cannot become stale here.
                     let spent = self.resources.try_spend(cost);
-                    debug_assert!(spent, "resources changed between recipe check and deduction");
+                    debug_assert!(
+                        spent,
+                        "resources changed between recipe check and deduction"
+                    );
                     for cell in footprint {
                         self.zombies
                             .set_navigation_cell_blocked(cell.x, cell.y, true);
@@ -456,9 +459,8 @@ impl ApplicationHandler for App {
                     let was_menu_open = self.build_menu.is_open();
                     let was_placing = self.build_menu.is_placing_structure();
                     let action = self.build_menu.left_click(viewport, &self.camera);
-                    self.manual_mining_active = !was_menu_open
-                        && !was_placing
-                        && action == BuildMenuAction::None;
+                    self.manual_mining_active =
+                        !was_menu_open && !was_placing && action == BuildMenuAction::None;
                     self.handle_build_menu_action(action);
                 }
             }
