@@ -978,12 +978,36 @@ impl ZombieCrowd {
             self.spatial_buckets.retain(|_, bucket| !bucket.is_empty());
         }
 
-        for (index, position) in self.positions.iter().enumerate() {
-            let cell = NavCell {
-                x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
-                y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
-            };
-            self.spatial_buckets.entry(cell).or_default().push(index);
+        if self.positions.len() >= PARALLEL_MIN_ZOMBIES {
+            // Build the flat cell/index list in parallel, then sort it so each
+            // bucket can be rebuilt in one contiguous pass. This avoids
+            // concurrent writes/locks on the shared HashMap.
+            let mut entries: Vec<(NavCell, usize)> = self
+                .positions
+                .par_iter()
+                .enumerate()
+                .map(|(index, position)| {
+                    (
+                        NavCell {
+                            x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
+                            y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
+                        },
+                        index,
+                    )
+                })
+                .collect();
+            entries.par_sort_unstable_by_key(|(cell, index)| (cell.x, cell.y, *index));
+            for (cell, index) in entries {
+                self.spatial_buckets.entry(cell).or_default().push(index);
+            }
+        } else {
+            for (index, position) in self.positions.iter().enumerate() {
+                let cell = NavCell {
+                    x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
+                    y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
+                };
+                self.spatial_buckets.entry(cell).or_default().push(index);
+            }
         }
     }
 
