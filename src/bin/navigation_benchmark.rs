@@ -585,7 +585,7 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
             "--scenario" => {
                 let value = args
                     .next()
-                    .ok_or("--scenario requires open, obstacles or all")?;
+                    .ok_or("--scenario requires open, obstacles, dense, portals or all")?;
                 options.scenarios =
                     match value.as_str() {
                         "open" | "open_spread" => vec![Scenario::OpenCrowd],
@@ -823,7 +823,7 @@ fn install_obstacle_corridor(crowd: &mut ZombieCrowd) -> usize {
     // The distributed starting grid ends near navigation cell +/-25. These
     // walls are placed beyond it, so no zombie starts inside a blocked cell.
     for (x, opening_y) in [(32, 16), (48, -16), (64, 20), (80, -20)] {
-        for y in -48..=48 {
+        for y in -64..=64 {
             if (opening_y - 2..=opening_y + 2).contains(&y) {
                 continue;
             }
@@ -850,7 +850,7 @@ fn install_many_portals(crowd: &mut ZombieCrowd) -> usize {
         (96, 0),
     ];
     for (x, opening_y) in walls {
-        for y in -56..=56 {
+        for y in -192..=192 {
             if (opening_y - 2..=opening_y + 2).contains(&y) {
                 continue;
             }
@@ -896,4 +896,45 @@ fn git_revision() -> Option<String> {
 
 fn is_valid_git_revision(value: &str) -> bool {
     value.len() >= 7 && value.chars().all(|character| character.is_ascii_hexdigit())
+}
+
+
+#[cfg(test)]
+mod benchmark_scenario_tests {
+    use super::*;
+
+    #[test]
+    fn open_and_obstacle_scenarios_use_a_matched_starting_layout() {
+        let open = prepare_scenario(Scenario::OpenCrowd, 10_000).unwrap();
+        let obstacles = prepare_scenario(Scenario::ObstacleCorridor, 10_000).unwrap();
+
+        assert_eq!(open.crowd.len(), obstacles.crowd.len());
+        assert_eq!(open.target, obstacles.target);
+        assert_eq!(open.layout, obstacles.layout);
+        assert_eq!(open.spacing_world_units, obstacles.spacing_world_units);
+        assert_eq!(open.spacing_world_units, 20.0);
+        assert_eq!(open.blocked_cells, 0);
+        assert!(obstacles.blocked_cells > 0);
+    }
+
+    #[test]
+    fn many_portals_scenario_exceeds_the_portal_cache_without_stranding_zombies() {
+        let mut setup = prepare_scenario(Scenario::ManyPortals, 20_000).unwrap();
+        setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
+        let diagnostics = setup.crowd.diagnostics();
+        let capacity = zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY;
+
+        assert!(diagnostics.source_sector_count > 0);
+        assert!(
+            diagnostics.distinct_portal_count > capacity,
+            "expected more than {capacity} distinct portals, observed {}",
+            diagnostics.distinct_portal_count
+        );
+        assert!(diagnostics.portal_cache_misses > 0);
+        assert_eq!(
+            diagnostics.unresolved_source_zombies, 0,
+            "every source zombie should have a hierarchical route"
+        );
+        assert!(diagnostics.portal_flow_cache_entries <= capacity);
+    }
 }
