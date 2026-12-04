@@ -89,6 +89,31 @@ impl BuildingKind {
             Self::Mineradora => 100,
         }
     }
+
+    /// Resource recipe required to construct one instance of this structure.
+    pub const fn crafting_cost(self) -> ResourceInventory {
+        match self {
+            Self::Wall => ResourceInventory {
+                stone: 8,
+                ..ResourceInventory::EMPTY
+            },
+            Self::Turret => ResourceInventory {
+                iron: 10,
+                stone: 5,
+                ..ResourceInventory::EMPTY
+            },
+            Self::Mineradora => ResourceInventory {
+                iron: 30,
+                stone: 15,
+                coal: 10,
+                ..ResourceInventory::EMPTY
+            },
+            Self::Alarm => ResourceInventory {
+                iron: 10,
+                ..ResourceInventory::EMPTY
+            },
+        }
+    }
 }
 
 pub const TURRET_RANGE_BLOCKS: f32 = 16.0;
@@ -512,7 +537,7 @@ impl BuildMenu {
         self.projectiles.truncate(write);
     }
 
-    fn cell_under_cursor(&self, viewport: Vec2, camera: &Camera) -> GridCell {
+    pub fn cell_under_cursor(&self, viewport: Vec2, camera: &Camera) -> GridCell {
         let viewport = viewport.max(Vec2::ONE);
         let offset = self.cursor_position - viewport * 0.5;
         // Screen Y grows downwards while world Y grows upwards.
@@ -630,6 +655,26 @@ mod tests {
         assert_eq!(targets[0].0, BuildingKind::Mineradora.world_center(anchor));
         assert_eq!(targets[0].1, 16.0 * NAV_CELL_WORLD_SIZE);
         assert_eq!(targets[0].2, 1);
+    }
+
+    #[test]
+    fn building_recipes_match_the_requested_costs() {
+        assert_eq!(
+            BuildingKind::Wall.crafting_cost(),
+            ResourceInventory { stone: 8, ..ResourceInventory::EMPTY }
+        );
+        assert_eq!(
+            BuildingKind::Turret.crafting_cost(),
+            ResourceInventory { iron: 10, stone: 5, ..ResourceInventory::EMPTY }
+        );
+        assert_eq!(
+            BuildingKind::Mineradora.crafting_cost(),
+            ResourceInventory { iron: 30, stone: 15, coal: 10, ..ResourceInventory::EMPTY }
+        );
+        assert_eq!(
+            BuildingKind::Alarm.crafting_cost(),
+            ResourceInventory { iron: 10, ..ResourceInventory::EMPTY }
+        );
     }
 
     #[test]
