@@ -227,6 +227,7 @@ impl Renderer {
         camera: &Camera,
         player: &Player,
         zombie_positions: &[Vec2],
+        zombie_count: usize,
         daylight_factor: f32,
         performance: &PerformanceSnapshot,
         pause_menu: Option<&PauseMenu>,
@@ -259,7 +260,7 @@ impl Renderer {
         if let Some(menu) = pause_menu {
             // The pause overlay fully covers the world, so skip crowd culling
             // and world-geometry generation while the simulation is stopped.
-            append_pause_menu(&mut self.vertices, viewport, zombie_positions.len(), menu);
+            append_pause_menu(&mut self.vertices, viewport, zombie_count, menu);
         } else {
             build_world_vertices(
                 &mut self.vertices,
