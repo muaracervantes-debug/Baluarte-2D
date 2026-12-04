@@ -50,7 +50,7 @@ cargo fmt --all -- --check
 - **Menu de pausa:** clicar no campo, digitar a quantidade e pressionar **Enter** ou clicar em **ADICIONAR ZUMBIS**. Também é possível clicar em **VOLTAR AO JOGO** para retomar.
 - **Alt + F4:** fechar a janela.
 
-O menu pausa o jogador, o relógio de dia/noite e a simulação dos zumbis. A quantidade pode ser definida de 1 até o limite simultâneo de **50.000 zumbis**; o jogo rejeita valores que excedam o espaço restante.
+O menu pausa o jogador, o relógio de dia/noite e a simulação dos zumbis. A quantidade pode ser definida de 1 até o limite simultâneo de **50.000 zumbis**; o jogo rejeita valores que excedam o espaço restante. O campo aceita os números da fileira superior ou do teclado numérico, **Backspace** para corrigir e **Delete** para limpar.
 
 ### Ciclo de dia e noite
 
