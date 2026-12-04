@@ -8,6 +8,15 @@ pub struct ResourceInventory {
     pub coal: u32,
 }
 
+impl ResourceInventory {
+    pub fn add(&mut self, other: Self) {
+        self.wood = self.wood.saturating_add(other.wood);
+        self.stone = self.stone.saturating_add(other.stone);
+        self.iron = self.iron.saturating_add(other.iron);
+        self.coal = self.coal.saturating_add(other.coal);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

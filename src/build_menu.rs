@@ -2,11 +2,13 @@
 
 use std::collections::HashMap;
 
+use baluarte_2d::{Terrain, Tile, TileCoord};
 use glam::Vec2;
 
 use crate::{
     game::Camera,
     pause_menu::UiRect,
+    resources::ResourceInventory,
     zombies::{ZombieCrowd, NAV_CELL_WORLD_SIZE},
 };
 
@@ -91,6 +93,8 @@ impl BuildingKind {
 
 pub const TURRET_RANGE_BLOCKS: f32 = 16.0;
 pub const TURRET_FIRE_INTERVAL_SECONDS: f32 = 0.5;
+pub const MINERADORA_SOUND_RADIUS_BLOCKS: f32 = 16.0;
+const MINERADORA_PRODUCTION_INTERVAL_SECONDS: f32 = 1.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct PlacedStructure {
@@ -98,6 +102,7 @@ pub struct PlacedStructure {
     pub health: u16,
     fire_cooldown: f32,
     attack_cooldown: f32,
+    mining_timer: f32,
 }
 
 impl PlacedStructure {
@@ -107,6 +112,7 @@ impl PlacedStructure {
             health: kind.max_health(),
             fire_cooldown: 0.0,
             attack_cooldown: 0.0,
+            mining_timer: 0.0,
         }
     }
 }
@@ -308,18 +314,60 @@ impl BuildMenu {
             .map(|kind| (kind, self.cell_under_cursor(viewport, camera)))
     }
 
-    /// Returns the live structure targets used by the zombie AI.
-    /// Alarms take priority inside their 64-block sound radius.
-    pub fn zombie_attraction_targets(&self) -> Vec<(Vec2, bool)> {
+    /// Returns (position, attraction radius in world units, priority).
+    /// Alarms have priority 2 and a 64-block radius; mineradoras have
+    /// priority 1 and attract zombies within their 16-block noise radius.
+    /// Walls and turrets remain local attack targets with zero sound radius.
+    pub fn zombie_attraction_targets(&self) -> Vec<(Vec2, f32, u8)> {
         self.structures
             .iter()
             .map(|(&anchor, structure)| {
-                (
-                    structure.kind.world_center(anchor),
-                    structure.kind == BuildingKind::Alarm,
-                )
+                let (radius, priority) = match structure.kind {
+                    BuildingKind::Alarm => (NAV_CELL_WORLD_SIZE * 64.0, 2),
+                    BuildingKind::Mineradora => (
+                        NAV_CELL_WORLD_SIZE * MINERADORA_SOUND_RADIUS_BLOCKS,
+                        1,
+                    ),
+                    BuildingKind::Wall | BuildingKind::Turret => (0.0, 0),
+                };
+                (structure.kind.world_center(anchor), radius, priority)
             })
             .collect()
+    }
+
+    /// Each mineradora produces once per second. Every tile below its 2x2
+    /// footprint contributes one unit: grass gives stone, coal gives coal,
+    /// and iron gives iron. Mixed deposits therefore produce mixed output.
+    pub fn update_mineradoras(
+        &mut self,
+        delta_seconds: f32,
+        terrain: &Terrain,
+    ) -> ResourceInventory {
+        let mut produced = ResourceInventory::default();
+        for (&anchor, structure) in &mut self.structures {
+            if structure.kind != BuildingKind::Mineradora {
+                continue;
+            }
+
+            structure.mining_timer += delta_seconds.max(0.0);
+            while structure.mining_timer >= MINERADORA_PRODUCTION_INTERVAL_SECONDS {
+                structure.mining_timer -= MINERADORA_PRODUCTION_INTERVAL_SECONDS;
+                for y in 0..BuildingKind::Mineradora.footprint_size() {
+                    for x in 0..BuildingKind::Mineradora.footprint_size() {
+                        let tile = terrain.get_tile(TileCoord::new(anchor.x + x, anchor.y + y));
+                        match tile {
+                            Tile::Grass | Tile::Stone => {
+                                produced.stone = produced.stone.saturating_add(1);
+                            }
+                            Tile::Coal => produced.coal = produced.coal.saturating_add(1),
+                            Tile::Iron => produced.iron = produced.iron.saturating_add(1),
+                            Tile::Dirt | Tile::Water | Tile::Empty => {}
+                        }
+                    }
+                }
+            }
+        }
+        produced
     }
 
     /// Zombies deal one damage each per second while assigned to an exposed
@@ -473,6 +521,41 @@ mod tests {
         assert_eq!(BuildingKind::Mineradora.footprint_cells(anchor).len(), 4);
         assert_eq!(BuildingKind::Mineradora.world_size(), 64.0);
         assert_eq!(BuildingKind::Mineradora.max_health(), 100);
+    }
+
+    #[test]
+    fn mineradora_produces_output_for_each_underlying_tile_once_per_second() {
+        let mut menu = BuildMenu::default();
+        let mut terrain = Terrain::with_seed(0);
+        let anchor = GridCell::new(0, 0);
+        terrain.set_tile(TileCoord::new(0, 0), Tile::Coal);
+        terrain.set_tile(TileCoord::new(1, 0), Tile::Iron);
+        terrain.set_tile(TileCoord::new(0, 1), Tile::Grass);
+        terrain.set_tile(TileCoord::new(1, 1), Tile::Coal);
+        assert!(menu.add_structure(BuildingKind::Mineradora, anchor));
+
+        assert_eq!(
+            menu.update_mineradoras(0.5, &terrain),
+            ResourceInventory::default()
+        );
+        let produced = menu.update_mineradoras(0.5, &terrain);
+        assert_eq!(produced.coal, 2);
+        assert_eq!(produced.iron, 1);
+        assert_eq!(produced.stone, 1);
+        assert_eq!(produced.wood, 0);
+        assert_eq!(menu.update_mineradoras(1.0, &terrain), produced);
+    }
+
+    #[test]
+    fn mineradora_noise_has_a_sixteen_block_radius() {
+        let mut menu = BuildMenu::default();
+        let anchor = GridCell::new(0, 0);
+        assert!(menu.add_structure(BuildingKind::Mineradora, anchor));
+        let targets = menu.zombie_attraction_targets();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].0, BuildingKind::Mineradora.world_center(anchor));
+        assert_eq!(targets[0].1, 16.0 * NAV_CELL_WORLD_SIZE);
+        assert_eq!(targets[0].2, 1);
     }
 
     #[test]
