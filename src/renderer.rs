@@ -446,7 +446,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         append_performance_hud(&mut self.vertices, viewport, performance);
         append_resource_hud(&mut self.vertices, viewport, resources);
         if pause_menu.is_none() && build_menu.is_open() {
-            append_build_menu(&mut self.vertices, viewport, build_menu);
+            append_build_menu(&mut self.vertices, viewport, build_menu, resources);
         }
         let required_vertices = self.vertices.len();
         self.ensure_vertex_capacity(required_vertices);
@@ -1001,7 +1001,12 @@ const BUILD_MENU_BUTTON_COLOR: [f32; 4] = [0.10, 0.13, 0.17, 1.0];
 const BUILD_MENU_BUTTON_HOVER: [f32; 4] = [0.18, 0.21, 0.25, 1.0];
 const BUILD_MENU_TEXT_COLOR: [f32; 4] = [0.91, 0.93, 0.95, 1.0];
 
-fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMenu) {
+fn append_build_menu(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    menu: &BuildMenu,
+    resources: &ResourceInventory,
+) {
     let layout = BuildMenuLayout::new(viewport);
     let scale = layout.scale;
     append_screen_rect(vertices, viewport, layout.panel, BUILD_MENU_PANEL_COLOR);
@@ -1032,6 +1037,7 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
         layout.wall_button,
         BuildingKind::Wall,
         menu,
+        resources,
         scale,
     );
     append_build_slot(
@@ -1040,6 +1046,7 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
         layout.turret_button,
         BuildingKind::Turret,
         menu,
+        resources,
         scale,
     );
     append_build_slot(
@@ -1048,6 +1055,7 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
         layout.alarm_button,
         BuildingKind::Alarm,
         menu,
+        resources,
         scale,
     );
     append_build_slot(
@@ -1056,6 +1064,7 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
         layout.mineradora_button,
         BuildingKind::Mineradora,
         menu,
+        resources,
         scale,
     );
 }
@@ -1066,6 +1075,7 @@ fn append_build_slot(
     button: UiRect,
     kind: BuildingKind,
     menu: &BuildMenu,
+    resources: &ResourceInventory,
     scale: f32,
 ) {
     let hovered = button.contains(menu.cursor_position());
@@ -1248,6 +1258,41 @@ fn append_build_slot(
         1.0 * scale,
         BUILD_MENU_TEXT_COLOR,
     );
+    append_recipe_labels(vertices, viewport, button, kind, resources, scale);
+}
+
+fn append_recipe_labels(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    button: UiRect,
+    kind: BuildingKind,
+    resources: &ResourceInventory,
+    scale: f32,
+) {
+    let affordable = resources.can_afford(kind.crafting_cost());
+    let color = if affordable {
+        [0.40, 0.88, 0.48, 1.0]
+    } else {
+        [0.96, 0.38, 0.34, 1.0]
+    };
+    let lines: &[&str] = match kind {
+        BuildingKind::Wall => &["PEDRA 8"],
+        BuildingKind::Turret => &["FERRO 10", "PEDRA 5"],
+        BuildingKind::Mineradora => &["FERRO 30", "PEDRA 15", "CARVAO 10"],
+        BuildingKind::Alarm => &["FERRO 10"],
+    };
+
+    for (index, line) in lines.iter().enumerate() {
+        append_centered_text(
+            vertices,
+            viewport,
+            button.center_x(),
+            button.top + (70.0 + index as f32 * 12.0) * scale,
+            line,
+            0.95 * scale,
+            color,
+        );
+    }
 }
 
 fn append_build_hint(vertices: &mut Vec<Vertex>, viewport: Vec2) {
