@@ -403,7 +403,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 viewport,
             );
             append_player_marker(&mut self.vertices, camera, player, viewport);
-            if build_menu.is_placing_wall() {
+            if build_menu.is_placing_structure() {
                 append_build_hint(&mut self.vertices, viewport);
             }
             grid_vertex_count
