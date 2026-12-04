@@ -35,12 +35,13 @@ pub enum BuildingKind {
     Wall,
     Turret,
     Alarm,
+    Mineradora,
 }
 
 impl BuildingKind {
     pub const fn footprint_size(self) -> i32 {
         match self {
-            Self::Wall => 2,
+            Self::Wall | Self::Mineradora => 2,
             Self::Turret | Self::Alarm => 1,
         }
     }
@@ -50,6 +51,7 @@ impl BuildingKind {
             Self::Wall => "MURO",
             Self::Turret => "TORRETA",
             Self::Alarm => "ALARME",
+            Self::Mineradora => "MINERADORA",
         }
     }
 
@@ -82,6 +84,7 @@ impl BuildingKind {
             Self::Wall => 100,
             Self::Turret => 50,
             Self::Alarm => 10,
+            Self::Mineradora => 100,
         }
     }
 }
@@ -114,6 +117,7 @@ pub enum BuildMenuAction {
     WallSelected,
     TurretSelected,
     AlarmSelected,
+    MineradoraSelected,
     MenuClosed,
     PlaceStructure(BuildingKind, GridCell),
     RemoveStructure(BuildingKind, GridCell),
@@ -125,6 +129,7 @@ pub struct BuildMenuLayout {
     pub wall_button: UiRect,
     pub turret_button: UiRect,
     pub alarm_button: UiRect,
+    pub mineradora_button: UiRect,
     pub scale: f32,
 }
 
@@ -139,7 +144,7 @@ impl BuildMenuLayout {
             panel: UiRect {
                 left: 16.0 * scale,
                 top: 128.0 * scale,
-                width: 232.0 * scale,
+                width: 304.0 * scale,
                 height: 132.0 * scale,
             },
             wall_button: UiRect {
@@ -156,6 +161,12 @@ impl BuildMenuLayout {
             },
             alarm_button: UiRect {
                 left: 172.0 * scale,
+                top: 180.0 * scale,
+                width: 64.0 * scale,
+                height: 64.0 * scale,
+            },
+            mineradora_button: UiRect {
+                left: 244.0 * scale,
                 top: 180.0 * scale,
                 width: 64.0 * scale,
                 height: 64.0 * scale,
@@ -232,6 +243,8 @@ impl BuildMenu {
                 Some(BuildingKind::Turret)
             } else if layout.alarm_button.contains(self.cursor_position) {
                 Some(BuildingKind::Alarm)
+            } else if layout.mineradora_button.contains(self.cursor_position) {
+                Some(BuildingKind::Mineradora)
             } else {
                 None
             };
@@ -242,6 +255,7 @@ impl BuildMenu {
                 Some(BuildingKind::Wall) => BuildMenuAction::WallSelected,
                 Some(BuildingKind::Turret) => BuildMenuAction::TurretSelected,
                 Some(BuildingKind::Alarm) => BuildMenuAction::AlarmSelected,
+                Some(BuildingKind::Mineradora) => BuildMenuAction::MineradoraSelected,
                 None => BuildMenuAction::MenuClosed,
             };
         }
@@ -440,6 +454,25 @@ mod tests {
             BuildMenuAction::AlarmSelected
         );
         assert_eq!(menu.selected(), Some(BuildingKind::Alarm));
+
+        menu.toggle();
+        menu.set_cursor_position(Vec2::new(
+            layout.mineradora_button.center_x(),
+            layout.mineradora_button.top + layout.mineradora_button.height * 0.5,
+        ));
+        assert_eq!(
+            menu.left_click(viewport, &camera),
+            BuildMenuAction::MineradoraSelected
+        );
+        assert_eq!(menu.selected(), Some(BuildingKind::Mineradora));
+    }
+
+    #[test]
+    fn mineradora_uses_a_two_by_two_footprint() {
+        let anchor = GridCell::new(4, -3);
+        assert_eq!(BuildingKind::Mineradora.footprint_cells(anchor).len(), 4);
+        assert_eq!(BuildingKind::Mineradora.world_size(), 64.0);
+        assert_eq!(BuildingKind::Mineradora.max_health(), 100);
     }
 
     #[test]

@@ -5,6 +5,7 @@ mod logging;
 mod metrics;
 mod pause_menu;
 mod renderer;
+mod resources;
 mod zombies;
 
 use std::{sync::Arc, time::Instant};
@@ -17,6 +18,7 @@ use game::{Camera, Player, PlayerInput};
 use metrics::PerformanceMonitor;
 use pause_menu::{PauseMenu, PauseMenuAction};
 use renderer::Renderer;
+use resources::ResourceInventory;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -39,6 +41,7 @@ struct App {
     input: PlayerInput,
     pause_menu: PauseMenu,
     build_menu: BuildMenu,
+    resources: ResourceInventory,
     performance: PerformanceMonitor,
     day_night: DayNightCycle,
     night_wave_director: NightWaveDirector,
@@ -60,6 +63,7 @@ impl Default for App {
             input: PlayerInput::default(),
             pause_menu: PauseMenu::default(),
             build_menu: BuildMenu::default(),
+            resources: ResourceInventory::default(),
             performance: PerformanceMonitor::new(),
             day_night: DayNightCycle::default(),
             night_wave_director: NightWaveDirector::default(),
@@ -181,6 +185,9 @@ impl App {
             }
             BuildMenuAction::AlarmSelected => {
                 log::info!("Alarm selected. Right-click on the ground to place it.");
+            }
+            BuildMenuAction::MineradoraSelected => {
+                log::info!("Mineradora selected. Right-click on the ground to place it.");
             }
             BuildMenuAction::MenuClosed => {
                 log::debug!("Construction menu closed.");
@@ -498,6 +505,7 @@ impl ApplicationHandler for App {
                         &performance_snapshot,
                         self.pause_menu.is_paused().then_some(&self.pause_menu),
                         &self.build_menu,
+                        &self.resources,
                     );
                 }
             }

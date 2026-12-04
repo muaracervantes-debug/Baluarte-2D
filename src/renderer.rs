@@ -12,26 +12,27 @@ use crate::{
     game::{Camera, Player},
     metrics::PerformanceSnapshot,
     pause_menu::{PauseMenu, UiRect},
+    resources::ResourceInventory,
 };
 
 const WORLD_TILE_SIZE: f32 = 32.0;
 const INITIAL_VERTEX_CAPACITY: usize = 4096;
 const INITIAL_ZOMBIE_INSTANCE_CAPACITY: usize = 1024;
 
-const NIGHT_BACKGROUND: [f32; 4] = [0.010, 0.016, 0.038, 1.0];
-const TWILIGHT_BACKGROUND: [f32; 4] = [0.27, 0.13, 0.12, 1.0];
-const DAY_BACKGROUND: [f32; 4] = [0.24, 0.34, 0.37, 1.0];
+const NIGHT_BACKGROUND: [f32; 4] = [0.012, 0.035, 0.018, 1.0];
+const TWILIGHT_BACKGROUND: [f32; 4] = [0.12, 0.22, 0.10, 1.0];
+const DAY_BACKGROUND: [f32; 4] = [0.20, 0.42, 0.19, 1.0];
 
-const NIGHT_CELL_GRID_COLOR: [f32; 4] = [0.055, 0.080, 0.145, 1.0];
-const TWILIGHT_CELL_GRID_COLOR: [f32; 4] = [0.48, 0.23, 0.16, 1.0];
-const DAY_CELL_GRID_COLOR: [f32; 4] = [0.18, 0.29, 0.25, 1.0];
+const NIGHT_CELL_GRID_COLOR: [f32; 4] = [0.035, 0.085, 0.045, 1.0];
+const TWILIGHT_CELL_GRID_COLOR: [f32; 4] = [0.18, 0.30, 0.14, 1.0];
+const DAY_CELL_GRID_COLOR: [f32; 4] = [0.25, 0.39, 0.20, 1.0];
 
-const NIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.12, 0.19, 0.31, 1.0];
-const TWILIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.72, 0.34, 0.18, 1.0];
-const DAY_CHUNK_GRID_COLOR: [f32; 4] = [0.34, 0.48, 0.36, 1.0];
-const PLAYER_BORDER_COLOR: [f32; 4] = [0.035, 0.045, 0.05, 1.0];
-const PLAYER_COLOR: [f32; 4] = [0.92, 0.12, 0.20, 1.0];
-const ZOMBIE_COLOR: [f32; 4] = [0.035, 0.23, 0.075, 1.0];
+const NIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.07, 0.15, 0.075, 1.0];
+const TWILIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.25, 0.38, 0.17, 1.0];
+const DAY_CHUNK_GRID_COLOR: [f32; 4] = [0.36, 0.53, 0.27, 1.0];
+const PLAYER_BORDER_COLOR: [f32; 4] = [0.015, 0.035, 0.10, 1.0];
+const PLAYER_COLOR: [f32; 4] = [0.12, 0.34, 0.96, 1.0];
+const ZOMBIE_COLOR: [f32; 4] = [0.86, 0.055, 0.075, 1.0];
 const ZOMBIE_SIZE: f32 = 13.0;
 
 #[repr(C)]
@@ -357,6 +358,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         performance: &PerformanceSnapshot,
         pause_menu: Option<&PauseMenu>,
         build_menu: &BuildMenu,
+        resources: &ResourceInventory,
     ) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -409,6 +411,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             grid_vertex_count
         };
         append_performance_hud(&mut self.vertices, viewport, performance);
+        append_resource_hud(&mut self.vertices, viewport, resources);
         if pause_menu.is_none() && build_menu.is_open() {
             append_build_menu(&mut self.vertices, viewport, build_menu);
         }
@@ -664,6 +667,9 @@ fn append_placed_structures(
             BuildingKind::Wall => append_wall_visual(vertices, camera, viewport, center),
             BuildingKind::Turret => append_turret_visual(vertices, camera, viewport, center),
             BuildingKind::Alarm => append_alarm_visual(vertices, camera, viewport, center),
+            BuildingKind::Mineradora => {
+                append_mineradora_visual(vertices, camera, viewport, center)
+            },
         }
     }
 }
@@ -753,6 +759,69 @@ fn append_turret_visual(vertices: &mut Vec<Vertex>, camera: &Camera, viewport: V
     );
 }
 
+const MINERADORA_BASE_COLOR: [f32; 4] = [0.12, 0.15, 0.13, 1.0];
+const MINERADORA_BODY_COLOR: [f32; 4] = [0.36, 0.40, 0.35, 1.0];
+const MINERADORA_METAL_COLOR: [f32; 4] = [0.66, 0.70, 0.62, 1.0];
+const MINERADORA_ORE_COLOR: [f32; 4] = [0.80, 0.56, 0.14, 1.0];
+
+fn append_mineradora_visual(
+    vertices: &mut Vec<Vertex>,
+    camera: &Camera,
+    viewport: Vec2,
+    center: Vec2,
+) {
+    let size = BuildingKind::Mineradora.world_size();
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center,
+        Vec2::splat(size),
+        MINERADORA_BASE_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center,
+        Vec2::splat(size - 8.0),
+        MINERADORA_BODY_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center + Vec2::new(-12.0, 0.0),
+        Vec2::new(8.0, size - 20.0),
+        MINERADORA_METAL_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center + Vec2::new(10.0, 0.0),
+        Vec2::new(18.0, size - 22.0),
+        MINERADORA_ORE_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center + Vec2::new(0.0, 13.0),
+        Vec2::new(size - 14.0, 5.0),
+        MINERADORA_METAL_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center + Vec2::new(0.0, -13.0),
+        Vec2::new(size - 14.0, 5.0),
+        MINERADORA_BASE_COLOR,
+    );
+}
+
+
 const ALARM_BASE_COLOR: [f32; 4] = [0.18, 0.18, 0.20, 1.0];
 const ALARM_BODY_COLOR: [f32; 4] = [0.78, 0.13, 0.16, 1.0];
 const ALARM_LIGHT_COLOR: [f32; 4] = [0.98, 0.72, 0.22, 1.0];
@@ -806,6 +875,7 @@ fn append_structure_preview(
         BuildingKind::Wall => WALL_PREVIEW_FILL,
         BuildingKind::Turret => [0.45, 0.78, 0.48, 1.0],
         BuildingKind::Alarm => [0.90, 0.25, 0.22, 1.0],
+        BuildingKind::Mineradora => [0.68, 0.56, 0.25, 1.0],
     };
     append_world_rect(
         vertices,
@@ -877,6 +947,14 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
         viewport,
         layout.alarm_button,
         BuildingKind::Alarm,
+        menu,
+        scale,
+    );
+    append_build_slot(
+        vertices,
+        viewport,
+        layout.mineradora_button,
+        BuildingKind::Mineradora,
         menu,
         scale,
     );
@@ -1022,6 +1100,41 @@ fn append_build_slot(
                     height: 4.0 * scale,
                 },
                 ALARM_BODY_COLOR,
+            );
+        }
+        BuildingKind::Mineradora => {
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 12.0 * scale,
+                    top: button.top + 12.0 * scale,
+                    width: 40.0 * scale,
+                    height: 30.0 * scale,
+                },
+                MINERADORA_BASE_COLOR,
+            );
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 17.0 * scale,
+                    top: button.top + 17.0 * scale,
+                    width: 30.0 * scale,
+                    height: 20.0 * scale,
+                },
+                MINERADORA_BODY_COLOR,
+            );
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 34.0 * scale,
+                    top: button.top + 19.0 * scale,
+                    width: 8.0 * scale,
+                    height: 16.0 * scale,
+                },
+                MINERADORA_ORE_COLOR,
             );
         }
     }
@@ -1340,6 +1453,67 @@ fn append_performance_hud(
         );
     }
 }
+
+fn append_resource_hud(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    resources: &ResourceInventory,
+) {
+    let scale = (viewport.x / 1280.0)
+        .min(viewport.y / 720.0)
+        .clamp(0.65, 1.25);
+    let panel_width = 330.0 * scale;
+    let panel_height = 68.0 * scale;
+    let panel = UiRect {
+        left: (viewport.x - panel_width - 12.0 * scale).max(12.0 * scale),
+        top: 12.0 * scale,
+        width: panel_width,
+        height: panel_height,
+    };
+    append_screen_rect(vertices, viewport, panel, METRICS_PANEL_COLOR);
+    append_screen_rect(
+        vertices,
+        viewport,
+        UiRect {
+            left: panel.left + panel.width - 4.0 * scale,
+            top: panel.top,
+            width: 4.0 * scale,
+            height: panel.height,
+        },
+        BUILD_MENU_ACCENT_COLOR,
+    );
+
+    let entries = [
+        ("MADEIRA", resources.wood, [0.68, 0.42, 0.20, 1.0], 0.0, 0.0),
+        ("PEDRA", resources.stone, [0.58, 0.62, 0.64, 1.0], 160.0, 0.0),
+        ("FERRO", resources.iron, [0.76, 0.78, 0.78, 1.0], 0.0, 30.0),
+        ("CARVAO", resources.coal, [0.20, 0.22, 0.23, 1.0], 160.0, 30.0),
+    ];
+    for (label, amount, color, offset_x, offset_y) in entries {
+        let x = panel.left + (12.0 + offset_x) * scale;
+        let y = panel.top + (12.0 + offset_y) * scale;
+        append_screen_rect(
+            vertices,
+            viewport,
+            UiRect {
+                left: x,
+                top: y + 2.0 * scale,
+                width: 7.0 * scale,
+                height: 9.0 * scale,
+            },
+            color,
+        );
+        append_bitmap_text(
+            vertices,
+            viewport,
+            Vec2::new(x + 12.0 * scale, y),
+            &format!("{label} {:05}", amount),
+            1.35 * scale,
+            METRICS_TEXT_COLOR,
+        );
+    }
+}
+
 
 fn append_centered_text(
     vertices: &mut Vec<Vertex>,
