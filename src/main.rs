@@ -200,7 +200,7 @@ impl ApplicationHandler for App {
                         // normal key repeat for numeric entry and backspace.
                         if !event.repeat || !matches!(key, KeyCode::Enter | KeyCode::NumpadEnter) {
                             let action =
-                                self.pause_menu.handle_key(key, pressed, self.zombies.len());
+                                self.pause_menu.handle_key(key, pressed);
                             self.handle_pause_action(action);
                         }
                         return;
@@ -239,10 +239,10 @@ impl ApplicationHandler for App {
             } => {
                 if self.pause_menu.is_paused() {
                     let size = window.inner_size();
-                    let action = self.pause_menu.handle_mouse_click(
-                        Vec2::new(size.width as f32, size.height as f32),
-                        self.zombies.len(),
-                    );
+                    let action = self.pause_menu.handle_mouse_click(Vec2::new(
+                        size.width as f32,
+                        size.height as f32,
+                    ));
                     self.handle_pause_action(action);
                 }
             }

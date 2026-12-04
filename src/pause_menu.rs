@@ -134,20 +134,13 @@ impl PauseMenu {
         self.message.clear();
     }
 
-    pub fn handle_key(
-        &mut self,
-        key: KeyCode,
-        pressed: bool,
-        __current_zombie_count: usize,
-    ) -> PauseMenuAction {
+    pub fn handle_key(&mut self, key: KeyCode, pressed: bool) -> PauseMenuAction {
         if !self.paused || !pressed {
             return PauseMenuAction::None;
         }
 
         match key {
-            KeyCode::Enter | KeyCode::NumpadEnter => {
-                return self.request_spawn(_current_zombie_count);
-            }
+            KeyCode::Enter | KeyCode::NumpadEnter => return self.request_spawn(),
             KeyCode::Backspace => {
                 if self.input_focused {
                     if self.input_overflowed {
@@ -187,18 +180,14 @@ impl PauseMenu {
         PauseMenuAction::None
     }
 
-    pub fn handle_mouse_click(
-        &mut self,
-        viewport: Vec2,
-        _current_zombie_count: usize,
-    ) -> PauseMenuAction {
+    pub fn handle_mouse_click(&mut self, viewport: Vec2) -> PauseMenuAction {
         if !self.paused {
             return PauseMenuAction::None;
         }
 
         let layout = PauseMenuLayout::new(viewport);
         if layout.spawn_button.contains(self.cursor_position) {
-            return self.request_spawn(_current_zombie_count);
+            return self.request_spawn();
         }
 
         if layout.resume_button.contains(self.cursor_position) {
@@ -220,7 +209,7 @@ impl PauseMenu {
         PauseMenuLayout::new(viewport)
     }
 
-        fn request_spawn(&mut self, __current_zombie_count: usize) -> PauseMenuAction { -> PauseMenuAction {
+    fn request_spawn(&mut self) -> PauseMenuAction {
         if self.input_overflowed {
             self.message = "VALOR EXCEDE O TAMANHO PERMITIDO".to_owned();
             return PauseMenuAction::None;
@@ -281,12 +270,12 @@ mod tests {
         menu.toggle();
 
         for key in [KeyCode::Digit2, KeyCode::Digit5, KeyCode::Digit0] {
-            assert_eq!(menu.handle_key(key, true, 0), PauseMenuAction::None);
+            assert_eq!(menu.handle_key(key, true), PauseMenuAction::None);
         }
 
         assert_eq!(menu.quantity_input(), "250");
         assert_eq!(
-            menu.handle_key(KeyCode::Enter, true, 0),
+            menu.handle_key(KeyCode::Enter, true),
             PauseMenuAction::Spawn(250)
         );
         assert!(menu.quantity_input().is_empty());
@@ -298,24 +287,24 @@ mod tests {
         menu.toggle();
 
         assert_eq!(
-            menu.handle_key(KeyCode::Enter, true, 0),
+            menu.handle_key(KeyCode::Enter, true),
             PauseMenuAction::None
         );
         assert!(!menu.message().is_empty());
 
         for _ in 0..5 {
-            menu.handle_key(KeyCode::Digit9, true, 0);
+            menu.handle_key(KeyCode::Digit9, true);
         }
         assert_eq!(
-            menu.handle_key(KeyCode::Enter, true, 0),
+            menu.handle_key(KeyCode::Enter, true),
             PauseMenuAction::Spawn(99_999)
         );
 
         for _ in 0..20 {
-            menu.handle_key(KeyCode::Digit9, true, 0);
+            menu.handle_key(KeyCode::Digit9, true);
         }
         assert_eq!(
-            menu.handle_key(KeyCode::Enter, true, 0),
+            menu.handle_key(KeyCode::Enter, true),
             PauseMenuAction::None
         );
         assert!(menu.message().starts_with("VALOR INVALIDO"));
@@ -327,22 +316,22 @@ mod tests {
         menu.toggle();
 
         for _ in 0..=MAX_INPUT_DIGITS {
-            menu.handle_key(KeyCode::Digit1, true, 0);
+            menu.handle_key(KeyCode::Digit1, true);
         }
 
         assert!(menu.message().starts_with("VALOR EXCEDE"));
         assert_eq!(
-            menu.handle_key(KeyCode::Enter, true, 0),
+            menu.handle_key(KeyCode::Enter, true),
             PauseMenuAction::None
         );
         assert_eq!(menu.quantity_input().len(), MAX_INPUT_DIGITS);
 
-        menu.handle_key(KeyCode::Delete, true, 0);
+        menu.handle_key(KeyCode::Delete, true);
         for key in [KeyCode::Digit2, KeyCode::Digit5, KeyCode::Digit0] {
-            menu.handle_key(key, true, 0);
+            menu.handle_key(key, true);
         }
         assert_eq!(
-            menu.handle_key(KeyCode::Enter, true, 0),
+            menu.handle_key(KeyCode::Enter, true),
             PauseMenuAction::Spawn(250)
         );
     }
@@ -358,18 +347,18 @@ mod tests {
             layout.input_field.center_x(),
             layout.input_field.top + layout.input_field.height * 0.5,
         ));
-        assert_eq!(menu.handle_mouse_click(viewport, 0), PauseMenuAction::None);
+        assert_eq!(menu.handle_mouse_click(viewport), PauseMenuAction::None);
         assert!(menu.input_focused());
 
         for key in [KeyCode::Digit1, KeyCode::Digit0] {
-            menu.handle_key(key, true, 0);
+            menu.handle_key(key, true);
         }
         menu.set_cursor_position(Vec2::new(
             layout.spawn_button.center_x(),
             layout.spawn_button.top + layout.spawn_button.height * 0.5,
         ));
         assert_eq!(
-            menu.handle_mouse_click(viewport, 0),
+            menu.handle_mouse_click(viewport),
             PauseMenuAction::Spawn(10)
         );
 
@@ -378,7 +367,7 @@ mod tests {
             layout.resume_button.top + layout.resume_button.height * 0.5,
         ));
         assert_eq!(
-            menu.handle_mouse_click(viewport, 0),
+            menu.handle_mouse_click(viewport),
             PauseMenuAction::Resume
         );
     }
