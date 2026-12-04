@@ -952,12 +952,8 @@ mod benchmark_scenario_tests {
         // The scenario currently exposes 16 distinct portals; a small test cache
         // proves eviction/overflow behavior while production can use a larger LRU.
         let test_cache_capacity = 8;
-        let mut setup = prepare_scenario(
-            Scenario::ManyPortals,
-            20_000,
-            test_cache_capacity,
-        )
-        .unwrap();
+        let mut setup =
+            prepare_scenario(Scenario::ManyPortals, 20_000, test_cache_capacity).unwrap();
         setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
         let diagnostics = setup.crowd.diagnostics();
         let capacity = test_cache_capacity;
