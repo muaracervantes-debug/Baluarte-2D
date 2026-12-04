@@ -621,8 +621,8 @@ pub struct ZombieCrowd {
     alive_count: usize,
     // Night groups retain an independent destination per zombie.
     custom_targets: Vec<Option<Vec2>>,
-    // (world position, is_alarm). Alarms attract zombies within 64 blocks.
-    structure_targets: Vec<(Vec2, bool)>,
+    // (world position, sound radius in world units, attraction priority).
+    structure_targets: Vec<(Vec2, f32, u8)>,
     hordes: Vec<Horde>,
     spatial_buckets: HashMap<NavCell, Vec<usize>>,
     navigation: NavigationGrid,
@@ -648,38 +648,44 @@ impl ZombieCrowd {
         self.alive_count == 0
     }
 
-    /// Replaces the current live structure attractors. The bool marks alarms.
-    pub fn set_structure_targets(&mut self, targets: Vec<(Vec2, bool)>) {
+    /// Replaces active sound sources and local building attack targets.
+    pub fn set_structure_targets(&mut self, targets: Vec<(Vec2, f32, u8)>) {
         self.structure_targets = targets;
     }
 
     fn preferred_target(
         position: Vec2,
         fallback_target: Vec2,
-        structure_targets: &[(Vec2, bool)],
+        structure_targets: &[(Vec2, f32, u8)],
     ) -> (Vec2, bool) {
-        let alarm_range = NAV_CELL_WORLD_SIZE * 64.0;
-        let mut nearest_alarm: Option<(Vec2, f32)> = None;
-        for &(target, is_alarm) in structure_targets {
-            if !is_alarm {
+        // Evaluate sound sources per zombie. Alarm priority is higher than
+        // mineradora noise; nearest wins within the same priority.
+        let mut selected_attractor: Option<(Vec2, u8, f32)> = None;
+        for &(target, radius, priority) in structure_targets {
+            if radius <= 0.0 {
                 continue;
             }
             let distance_squared = position.distance_squared(target);
-            if distance_squared <= alarm_range * alarm_range
-                && nearest_alarm.is_none_or(|(_, best)| distance_squared < best)
-            {
-                nearest_alarm = Some((target, distance_squared));
+            if distance_squared > radius * radius {
+                continue;
+            }
+            let replace = selected_attractor.is_none_or(|(_, best_priority, best_distance)| {
+                priority > best_priority
+                    || (priority == best_priority && distance_squared < best_distance)
+            });
+            if replace {
+                selected_attractor = Some((target, priority, distance_squared));
             }
         }
-        if let Some((target, _)) = nearest_alarm {
+        if let Some((target, _, _)) = selected_attractor {
             return (target, true);
         }
 
-        // Nearby walls and turrets become local targets so zombies can attack
-        // them instead of always routing around their blocked navigation cells.
+        // Structures remain local attack targets within four blocks even
+        // when they do not emit long-range sound.
         let building_range = NAV_CELL_WORLD_SIZE * 4.0;
         let mut nearest_building: Option<(Vec2, f32)> = None;
-        for &(target, _is_alarm) in structure_targets {
+        for &(target, _radius, _priority) in structure_targets {
             let distance_squared = position.distance_squared(target);
             if distance_squared <= building_range * building_range
                 && nearest_building.is_none_or(|(_, best)| distance_squared < best)
@@ -2381,15 +2387,52 @@ mod tests {
     fn alarm_splits_group_members_between_alarm_and_player_targets() {
         let alarm = Vec2::new(100.0, 0.0);
         let player_target = Vec2::new(-900.0, 0.0);
+        let alarm_source = [(alarm, NAV_CELL_WORLD_SIZE * 64.0, 2)];
+
         let (inside, special) =
-            ZombieCrowd::preferred_target(Vec2::ZERO, player_target, &[(alarm, true)]);
+            ZombieCrowd::preferred_target(Vec2::ZERO, player_target, &alarm_source);
         assert_eq!(inside, alarm);
         assert!(special);
 
-        let (outside, is_special) =
-            ZombieCrowd::preferred_target(Vec2::new(3_000.0, 0.0), player_target, &[(alarm, true)]);
+        let (outside, is_special) = ZombieCrowd::preferred_target(
+            Vec2::new(3_000.0, 0.0),
+            player_target,
+            &alarm_source,
+        );
         assert_eq!(outside, player_target);
         assert!(!is_special);
+    }
+
+    #[test]
+    fn mineradora_noise_attracts_zombies_inside_sixteen_blocks_only() {
+        let mineradora = Vec2::ZERO;
+        let player = Vec2::new(900.0, 0.0);
+        let sources = [(mineradora, NAV_CELL_WORLD_SIZE * 16.0, 1)];
+
+        let (inside, special) =
+            ZombieCrowd::preferred_target(Vec2::new(500.0, 0.0), player, &sources);
+        assert_eq!(inside, mineradora);
+        assert!(special);
+
+        let (outside, special) =
+            ZombieCrowd::preferred_target(Vec2::new(600.0, 0.0), player, &sources);
+        assert_eq!(outside, player);
+        assert!(!special);
+    }
+
+    #[test]
+    fn alarm_sound_has_priority_over_mineradora_noise() {
+        let alarm = Vec2::ZERO;
+        let mineradora = Vec2::new(100.0, 0.0);
+        let player = Vec2::new(900.0, 0.0);
+        let sources = [
+            (alarm, NAV_CELL_WORLD_SIZE * 64.0, 2),
+            (mineradora, NAV_CELL_WORLD_SIZE * 16.0, 1),
+        ];
+        let (target, special) =
+            ZombieCrowd::preferred_target(Vec2::new(110.0, 0.0), player, &sources);
+        assert_eq!(target, alarm);
+        assert!(special);
     }
 
     #[test]
