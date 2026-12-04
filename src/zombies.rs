@@ -24,8 +24,11 @@ const PLAYER_ARRIVAL_RADIUS: f32 = 26.0;
 
 const SPATIAL_CELL_SIZE: f32 = 32.0;
 const SEPARATION_RADIUS: f32 = 22.0;
-const MAX_NEIGHBORS_CHECKED: usize = 12;
-const SEPARATION_WEIGHT: f32 = 0.9;
+const MAX_SEPARATION_NEIGHBORS: usize = 12;
+const MAX_COLLISION_NEIGHBORS: usize = 8;
+const COLLISION_DIAMETER: f32 = 12.0;
+const MAX_COLLISION_CORRECTION: f32 = 8.0;
+const SEPARATION_WEIGHT: f32 = 2.0;
 
 const GOLDEN_ANGLE: f32 = 2.399_963_1;
 const NEIGHBORS: [(i32, i32, u32); 8] = [
@@ -450,6 +453,15 @@ impl ZombieCrowd {
             self.velocities[index] = self.next_velocities[index];
             self.positions[index] += self.velocities[index] * delta_seconds;
         }
+
+        // Resolve actual overlaps from a stable post-movement snapshot.
+        self.rebuild_spatial_hash();
+        for index in 0..zombie_count {
+            self.next_velocities[index] = self.collision_correction(index, self.positions[index]);
+        }
+        for index in 0..zombie_count {
+            self.positions[index] += self.next_velocities[index];
+        }
     }
 
     /// Fills a caller-owned render buffer; capacity is reused across frames.
@@ -488,60 +500,108 @@ impl ZombieCrowd {
     }
 
     fn separation_direction(&self, index: usize, position: Vec2) -> Vec2 {
-        let cell = NavCell {
-            x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
-            y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
-        };
+        let cell = Self::spatial_cell(position);
         let radius_squared = SEPARATION_RADIUS * SEPARATION_RADIUS;
-        let mut separation = Vec2::ZERO;
-        let mut checked = 0;
+        // Keep the closest candidates, not the first entries encountered in
+        // HashMap buckets. Crowded cells therefore cannot starve later zombies.
+        let mut nearest = [(f32::MAX, usize::MAX); MAX_SEPARATION_NEIGHBORS];
 
-        'buckets: for offset_y in -1..=1 {
+        for offset_y in -1..=1 {
             for offset_x in -1..=1 {
-                let neighbor_cell = NavCell {
-                    x: cell.x + offset_x,
-                    y: cell.y + offset_y,
-                };
-                let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else {
-                    continue;
-                };
-
+                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
+                let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else { continue };
                 for &other_index in bucket {
-                    if other_index == index {
-                        continue;
+                    if other_index == index { continue; }
+                    let distance_squared = position.distance_squared(self.positions[other_index]);
+                    if distance_squared >= radius_squared { continue; }
+                    let mut insertion = MAX_SEPARATION_NEIGHBORS;
+                    for slot in 0..MAX_SEPARATION_NEIGHBORS {
+                        if distance_squared < nearest[slot].0 { insertion = slot; break; }
                     }
-                    checked += 1;
-                    let delta = position - self.positions[other_index];
-                    let distance_squared = delta.length_squared();
-
-                    if distance_squared < radius_squared {
-                        if distance_squared > 0.0001 {
-                            let distance = distance_squared.sqrt();
-                            separation += delta / distance * (1.0 - distance / SEPARATION_RADIUS);
-                        } else {
-                            // Stable pair-based jitter separates exact overlaps without
-                            // consuming random numbers or storing per-zombie RNG state.
-                            let low = index.min(other_index) as u64;
-                            let high = index.max(other_index) as u64;
-                            let seed = low.wrapping_mul(1_103_515_245) ^ high.wrapping_mul(12_345);
-                            let angle = (seed % 6_283) as f32 / 1_000.0;
-                            let direction = Vec2::new(angle.cos(), angle.sin());
-                            separation += if index < other_index {
-                                direction
-                            } else {
-                                -direction
-                            };
+                    if insertion < MAX_SEPARATION_NEIGHBORS {
+                        for slot in (insertion + 1..MAX_SEPARATION_NEIGHBORS).rev() {
+                            nearest[slot] = nearest[slot - 1];
                         }
-                    }
-
-                    if checked >= MAX_NEIGHBORS_CHECKED {
-                        break 'buckets;
+                        nearest[insertion] = (distance_squared, other_index);
                     }
                 }
             }
         }
 
+        let mut separation = Vec2::ZERO;
+        for (distance_squared, other_index) in nearest {
+            if other_index == usize::MAX { continue; }
+            let delta = position - self.positions[other_index];
+            if distance_squared > 0.0001 {
+                let distance = distance_squared.sqrt();
+                separation += delta / distance * (1.0 - distance / SEPARATION_RADIUS);
+            } else {
+                separation += Self::overlap_direction(index, other_index);
+            }
+        }
         separation.normalize_or_zero()
+    }
+
+    fn collision_correction(&self, index: usize, position: Vec2) -> Vec2 {
+        let cell = Self::spatial_cell(position);
+        let minimum_distance_squared = COLLISION_DIAMETER * COLLISION_DIAMETER;
+        let mut nearest = [(f32::MAX, usize::MAX); MAX_COLLISION_NEIGHBORS];
+
+        for offset_y in -1..=1 {
+            for offset_x in -1..=1 {
+                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
+                let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else { continue };
+                for &other_index in bucket {
+                    if other_index == index { continue; }
+                    let distance_squared = position.distance_squared(self.positions[other_index]);
+                    if distance_squared >= minimum_distance_squared { continue; }
+                    let mut insertion = MAX_COLLISION_NEIGHBORS;
+                    for slot in 0..MAX_COLLISION_NEIGHBORS {
+                        if distance_squared < nearest[slot].0 { insertion = slot; break; }
+                    }
+                    if insertion < MAX_COLLISION_NEIGHBORS {
+                        for slot in (insertion + 1..MAX_COLLISION_NEIGHBORS).rev() {
+                            nearest[slot] = nearest[slot - 1];
+                        }
+                        nearest[insertion] = (distance_squared, other_index);
+                    }
+                }
+            }
+        }
+
+        let mut correction = Vec2::ZERO;
+        for (distance_squared, other_index) in nearest {
+            if other_index == usize::MAX { continue; }
+            let delta = position - self.positions[other_index];
+            if distance_squared > 0.0001 {
+                let distance = distance_squared.sqrt();
+                correction += delta / distance * ((COLLISION_DIAMETER - distance) * 0.5);
+            } else {
+                correction += Self::overlap_direction(index, other_index) * (COLLISION_DIAMETER * 0.5);
+            }
+        }
+        let length = correction.length();
+        if length > MAX_COLLISION_CORRECTION {
+            correction * (MAX_COLLISION_CORRECTION / length)
+        } else {
+            correction
+        }
+    }
+
+    fn spatial_cell(position: Vec2) -> NavCell {
+        NavCell {
+            x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
+            y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
+        }
+    }
+
+    fn overlap_direction(index: usize, other_index: usize) -> Vec2 {
+        let low = index.min(other_index) as u64;
+        let high = index.max(other_index) as u64;
+        let seed = low.wrapping_mul(1_103_515_245) ^ high.wrapping_mul(12_345);
+        let angle = (seed % 6_283) as f32 / 1_000.0;
+        let direction = Vec2::new(angle.cos(), angle.sin());
+        if index < other_index { direction } else { -direction }
     }
 }
 
@@ -632,6 +692,18 @@ mod tests {
         crowd.update(0.05, Vec2::ZERO);
 
         assert!(crowd.positions[0].length() < start.length());
+    }
+
+    #[test]
+    fn overlapping_zombies_receive_separation_correction() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 2).unwrap();
+        crowd.positions[0] = Vec2::ZERO;
+        crowd.positions[1] = Vec2::ZERO;
+        crowd.previous_positions[0] = Vec2::ZERO;
+        crowd.previous_positions[1] = Vec2::ZERO;
+        crowd.update(0.05, Vec2::new(500.0, 0.0));
+        assert!(crowd.positions[0].distance(crowd.positions[1]) > 0.1);
     }
 
     #[test]
