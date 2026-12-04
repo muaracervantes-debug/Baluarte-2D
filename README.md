@@ -50,11 +50,15 @@ O benchmark mede a simulação de zumbis sem abrir a janela do jogo. Ele executa
 .\scripts\run_navigation_benchmark.bat --quick
 ```
 
-A execução completa usa, por padrão, 10.000, 50.000 e 100.000 zumbis em dois cenários:
-- **open_crowd:** população distribuída em uma grade determinística, perseguindo o jogador em área aberta.
-- **obstacle_corridor:** população em uma região compacta, destino distante e paredes com aberturas alternadas; força o uso da navegação hierárquica e dos Flow Fields locais dos portais.
+A execução completa usa, por padrão, 10.000, 50.000 e 100.000 zumbis em quatro cenários:
+- **open_crowd:** grade determinística com espaçamento de 20 unidades, destino distante e mapa aberto.
+- **obstacle_corridor:** exatamente a mesma posição inicial, espaçamento e destino de open_crowd; a diferença controlada são quatro paredes com aberturas alternadas.
+- **dense_swarm:** spawn radial concentrado e destino próximo; isola densidade dos buckets, steering/separação e colisões.
+- **many_portals:** mesma grade distribuída, destino distante e nove paredes sucessivas; pressiona o limite de oito Flow Fields locais de portais e permite observar misses/evicções.
 
-Cada caso executa 10 atualizações de aquecimento e mede 60 atualizações. A simulação mantém o passo de 20 Hz. O limite de referência é **50 ms por atualização**.
+Os cenários open_crowd e obstacle_corridor formam um par comparável: população, posição, espaçamento e destino são iguais. Assim, a diferença entre eles deixa de misturar navegação com uma distribuição espacial mais concentrada.
+
+Cada caso registra primeiro uma atualização com caches frios, antes do aquecimento. Em seguida, executa 10 atualizações de aquecimento e mede 60 atualizações em regime estável. O tempo de aquecimento não entra nas estatísticas de regime estável. A simulação mantém o passo de 20 Hz. O limite de referência é **50 ms por atualização**.
 
 O relatório é salvo em:
 
@@ -68,18 +72,24 @@ O JSON registra:
 - Configuração, commit, sistema operacional, arquitetura, quantidade de threads lógicas e threads do Rayon.
 - Tempo de atualização: mínimo, média, mediana, p95, p99, máximo e percentual acima de 50 ms.
 - Tempos separados de Flow Field principal, navegação hierárquica, Flow Fields de portais, Spatial Hash, steering/separação, integração e resolução de colisões.
-- Quantidade média de setores, portais e buckets; hits/misses dos caches; zumbis sem rota hierárquica.
+- Quantidade média de setores, portais e buckets; densidade média de zumbis por bucket; hits/misses; pressão sobre a capacidade do cache de portais; zumbis sem rota.
+- Diagnóstico completo da primeira atualização com caches frios, separado das estatísticas das atualizações aquecidas.
+- SHA do commit identificado pelo launcher ou por git rev-parse HEAD.
 - CPU do processo e do sistema, memória do processo e memória usada pelo sistema, amostradas durante o teste.
 - Estado da suíte de testes funcionais executada pelo script.
 
 **Opções úteis:**
 
 ```powershell
-# Somente o cenário de obstáculos, em três populações
+# Comparar multidão distribuída em mapa aberto versus paredes
+.\scripts\run_navigation_benchmark.bat --scenario open
 .\scripts\run_navigation_benchmark.bat --scenario obstacles
 
-# Somente a multidão em área aberta
-.\scripts\run_navigation_benchmark.bat --scenario open
+# Isolar densidade alta, steering e colisões
+.\scripts\run_navigation_benchmark.bat --scenario dense
+
+# Pressionar o cache de Flow Fields de portais
+.\scripts\run_navigation_benchmark.bat --scenario portals
 
 # Definir populações, duração e número de threads do Rayon
 .\scripts\run_navigation_benchmark.bat --zombies 10000,50000,100000 --frames 120 --warmup 20 --threads 8

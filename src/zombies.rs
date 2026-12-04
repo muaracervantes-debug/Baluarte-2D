@@ -23,7 +23,7 @@ const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
 // Reuse one destination field while the player moves inside a 2x2 nav-cell sector.
 const FLOW_TARGET_SECTOR_SIZE: i32 = 2;
 const FLOW_FIELD_CACHE_CAPACITY: usize = 4;
-const PORTAL_FLOW_FIELD_CACHE_CAPACITY: usize = 8;
+pub const PORTAL_FLOW_FIELD_CACHE_CAPACITY: usize = 8;
 const DIRECT_TARGET_STEERING_RADIUS: f32 = NAV_CELL_SIZE * 1.5;
 
 const HORDE_MAX_SIZE: usize = 50;

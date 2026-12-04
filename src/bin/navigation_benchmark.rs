@@ -13,6 +13,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     thread,
+    process::Command,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -40,6 +41,8 @@ struct Options {
 enum Scenario {
     OpenCrowd,
     ObstacleCorridor,
+    DenseSwarm,
+    ManyPortals,
 }
 
 impl Scenario {
@@ -47,16 +50,24 @@ impl Scenario {
         match self {
             Self::OpenCrowd => "open_crowd",
             Self::ObstacleCorridor => "obstacle_corridor",
+            Self::DenseSwarm => "dense_swarm",
+            Self::ManyPortals => "many_portals",
         }
     }
 
     fn description(self) -> &'static str {
         match self {
             Self::OpenCrowd => {
-                "Multidão distribuída em grade, perseguindo o jogador em mapa aberto."
+                "Grade determinística distribuída, destino distante e mapa sem obstáculos; cenário de controle."
             }
             Self::ObstacleCorridor => {
-                "Multidão distribuída em vários setores, destino distante e paredes com passagens alternadas."
+                "Mesma posição inicial e destino de open_crowd, mas com paredes e passagens alternadas."
+            }
+            Self::DenseSwarm => {
+                "Multidão concentrada em anel radial, com destino próximo; isola o custo de densidade e colisões."
+            }
+            Self::ManyPortals => {
+                "Grade distribuída atravessando nove paredes; pressiona o limite e o LRU dos Flow Fields de portais."
             }
         }
     }
@@ -127,9 +138,16 @@ struct ScenarioReport {
     internal_update_time: TimingSummary,
     stages: StageSummary,
     caches_and_navigation: CacheSummary,
+    cold_cache_first_update: ColdCacheSample,
     resources: ResourceSummary,
     frame_samples: Vec<FrameSample>,
     notes: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+struct ColdCacheSample {
+    wall_update_ms: f64,
+    diagnostics: ZombieFrameDiagnostics,
 }
 
 #[derive(Serialize)]
@@ -236,6 +254,10 @@ struct CacheSummary {
     average_portal_flow_cache_entries: f64,
     average_source_sectors_per_update: f64,
     average_distinct_portals_per_update: f64,
+    maximum_distinct_portals_per_update: usize,
+    updates_over_portal_cache_capacity: usize,
+    portal_flow_field_cache_capacity: usize,
+    average_zombies_per_spatial_bucket: f64,
     average_unresolved_source_zombies: f64,
     route_cache_hits: usize,
     route_cache_misses: usize,
@@ -252,13 +274,32 @@ impl CacheSummary {
         };
         let hits = samples.iter().filter(|d| d.flow_field_cache_hit).count();
 
+        let average_buckets = sum(|d| d.spatial_bucket_count);
+        let average_zombies = sum(|d| d.zombie_count);
+        let portal_capacity = zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY;
+
         Self {
-            average_spatial_buckets: sum(|d| d.spatial_bucket_count),
+            average_spatial_buckets: average_buckets,
             average_loaded_sector_cache_entries: sum(|d| d.sector_cache_entries),
             average_sector_route_cache_entries: sum(|d| d.sector_route_cache_entries),
             average_portal_flow_cache_entries: sum(|d| d.portal_flow_cache_entries),
             average_source_sectors_per_update: sum(|d| d.source_sector_count),
             average_distinct_portals_per_update: sum(|d| d.distinct_portal_count),
+            maximum_distinct_portals_per_update: samples
+                .iter()
+                .map(|d| d.distinct_portal_count)
+                .max()
+                .unwrap_or(0),
+            updates_over_portal_cache_capacity: samples
+                .iter()
+                .filter(|d| d.distinct_portal_count > portal_capacity)
+                .count(),
+            portal_flow_field_cache_capacity: portal_capacity,
+            average_zombies_per_spatial_bucket: if average_buckets > 0.0 {
+                average_zombies / average_buckets
+            } else {
+                0.0
+            },
             average_unresolved_source_zombies: sum(|d| d.unresolved_source_zombies),
             route_cache_hits: samples.iter().map(|d| d.route_cache_hits).sum(),
             route_cache_misses: samples.iter().map(|d| d.route_cache_misses).sum(),
@@ -440,7 +481,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let available_ram = system.available_memory();
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let report = Report {
-        schema_version: 2,
+        schema_version: 3,
         generated_at_unix_ms: now,
         project: "Baluarte 2D".to_owned(),
         project_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -481,7 +522,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             "Process CPU can exceed 100 percent when multiple logical CPU threads are used.",
             "System CPU and system RAM include other programs; process CPU and process memory isolate this benchmark process.",
             "Stage timings are instrumented CPU timings; small measurement overhead is expected.",
-            "frame_samples stores every measured update; resources.raw_samples stores every system/process telemetry sample with its frame index.",
+            "cold_cache_first_update captures the first update before any warmup; update_time and frame_samples cover later steady-state measurements.",
+            "open_crowd and obstacle_corridor use exactly the same deterministic grid, spacing and distant target; obstacle topology is the controlled difference.",
+            "dense_swarm isolates a concentrated spawn from the distributed-grid navigation scenarios.",
+            "many_portals stresses portal demand above the bounded portal Flow Field cache capacity; compare distinct_portal_count, misses and cache entries.",
+            "average_zombies_per_spatial_bucket is an approximate density indicator derived from average population and occupied bucket count.",
+            "frame_samples stores every steady-state measured update; resources.raw_samples stores system/process telemetry with its frame index.",
             "The benchmark does not measure FPS or GPU rendering performance.",
             "A non-zero unresolved_source_zombies value means some zombies outside the main flow field had no sector route/portal available during that update.",
         ],
@@ -505,7 +551,12 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
         frames: 60,
         warmup_frames: 10,
         populations: vec![10_000, 50_000, 100_000],
-        scenarios: vec![Scenario::OpenCrowd, Scenario::ObstacleCorridor],
+        scenarios: vec![
+            Scenario::OpenCrowd,
+            Scenario::ObstacleCorridor,
+            Scenario::DenseSwarm,
+            Scenario::ManyPortals,
+        ],
         tests_passed: false,
         rayon_threads: None,
     };
@@ -536,10 +587,20 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
                     .next()
                     .ok_or("--scenario requires open, obstacles or all")?;
                 options.scenarios = match value.as_str() {
-                    "open" => vec![Scenario::OpenCrowd],
-                    "obstacles" => vec![Scenario::ObstacleCorridor],
-                    "all" => vec![Scenario::OpenCrowd, Scenario::ObstacleCorridor],
-                    _ => return Err("invalid --scenario value".into()),
+                    "open" | "open_spread" => vec![Scenario::OpenCrowd],
+                    "obstacles" | "obstacle_spread" => vec![Scenario::ObstacleCorridor],
+                    "dense" | "dense_swarm" => vec![Scenario::DenseSwarm],
+                    "portals" | "many_portals" => vec![Scenario::ManyPortals],
+                    "all" => vec![
+                        Scenario::OpenCrowd,
+                        Scenario::ObstacleCorridor,
+                        Scenario::DenseSwarm,
+                        Scenario::ManyPortals,
+                    ],
+                    _ => return Err(
+                        "invalid --scenario value (use open, obstacles, dense, portals or all)"
+                            .into(),
+                    ),
                 };
             }
             "--threads" => {
@@ -580,19 +641,100 @@ fn print_help() {
     println!(
         "Baluarte 2D navigation benchmark\n\
          \n\
-         Default: all scenarios with 10k, 50k and 100k zombies, 10 warmup + 60 measured updates.\n\
+         Default: all four scenarios with 10k, 50k and 100k zombies, one cold update, 10 warmup + 60 measured updates.\n\
          \n\
          Options:\n\
            --quick                 quick smoke benchmark (10k, 20 updates)\n\
-           --scenario all|open|obstacles\n\
+           --scenario all|open|obstacles|dense|portals\n\
            --zombies 10000,50000,100000\n\
            --frames N              measured simulation updates per case\n\
-           --warmup N              warmup updates per case\n\
+           --warmup N              warmup updates after the cold sample\n\
            --threads N             Rayon worker thread count\n\
            --output PATH           JSON destination\n\
            --tests-passed          set by the launcher after cargo test succeeds\n\
            --help                  show this help\n"
     );
+}
+
+struct ScenarioSetup {
+    crowd: ZombieCrowd,
+    target: Vec2,
+    blocked_cells: usize,
+    layout: &'static str,
+    spacing_world_units: f64,
+    notes: Vec<&'static str>,
+}
+
+fn prepare_scenario(
+    scenario: Scenario,
+    population: usize,
+) -> Result<ScenarioSetup, Box<dyn Error>> {
+    let mut crowd = ZombieCrowd::default();
+    crowd.spawn_debug_zombies(Vec2::ZERO, population)?;
+
+    let (target, blocked_cells, layout, spacing_world_units, notes) = match scenario {
+        Scenario::OpenCrowd => {
+            crowd.spread_debug_zombies(Vec2::ZERO, 20.0);
+            (
+                Vec2::new(12_000.0, 0.0),
+                0,
+                "deterministic_square_grid",
+                20.0,
+                vec![
+                    "Uses the same deterministic square-grid placement, 20-unit spacing and distant target as obstacle_corridor.",
+                    "There are no blocked navigation cells; this is the control case for hierarchical routing.",
+                ],
+            )
+        }
+        Scenario::ObstacleCorridor => {
+            crowd.spread_debug_zombies(Vec2::ZERO, 20.0);
+            let blocked = install_obstacle_corridor(&mut crowd);
+            (
+                Vec2::new(12_000.0, 0.0),
+                blocked,
+                "deterministic_square_grid",
+                20.0,
+                vec![
+                    "Uses the exact same deterministic placement, spacing and target as open_crowd; obstacle topology is the controlled difference.",
+                    "Four long walls have alternating openings and extend beyond the starting crowd bounds.",
+                ],
+            )
+        }
+        Scenario::DenseSwarm => (
+            Vec2::ZERO,
+            0,
+            "default_radial_ring",
+            0.0,
+            vec![
+                "Keeps the original compact radial-ring spawn and a nearby target.",
+                "This case isolates dense spatial buckets, steering/separation and collision work from distant hierarchical routing.",
+            ],
+        ),
+        Scenario::ManyPortals => {
+            crowd.spread_debug_zombies(Vec2::ZERO, 20.0);
+            let blocked = install_many_portals(&mut crowd);
+            (
+                Vec2::new(14_000.0, 0.0),
+                blocked,
+                "deterministic_square_grid",
+                20.0,
+                vec![
+                    "Uses a distributed deterministic grid and nine successive walls with alternating openings.",
+                    "The wall chain is placed beyond all initial zombie positions and before the distant target.",
+                    "This scenario is intended to create portal demand above the eight-entry portal Flow Field cache; verify the measured distinct_portal_count and misses.",
+                ],
+            )
+        }
+    };
+
+    Ok(ScenarioSetup {
+        crowd,
+        target,
+        blocked_cells,
+        layout,
+        spacing_world_units,
+        notes,
+    })
 }
 
 fn run_scenario(
@@ -602,31 +744,20 @@ fn run_scenario(
     warmup_frames: usize,
 ) -> Result<ScenarioReport, Box<dyn Error>> {
     let setup_started = Instant::now();
-    let mut crowd = ZombieCrowd::default();
-    crowd.spawn_debug_zombies(Vec2::ZERO, population)?;
-
-    let (target, blocked_cells, layout, spacing_world_units) = match scenario {
-        Scenario::OpenCrowd => {
-            crowd.spread_debug_zombies(Vec2::ZERO, 20.0);
-            (Vec2::ZERO, 0, "deterministic_square_grid", 20.0)
-        }
-        Scenario::ObstacleCorridor => {
-            // Keep this crowd inside a compact set of source sectors so the
-            // test measures large-population hierarchical navigation without
-            // artificially creating thousands of distinct portal requests.
-            let blocked = install_obstacle_corridor(&mut crowd);
-            (
-                Vec2::new(12_000.0, 0.0),
-                blocked,
-                "default_radial_ring",
-                0.0,
-            )
-        }
-    };
+    let mut setup = prepare_scenario(scenario, population)?;
     let setup_ms = setup_started.elapsed().as_secs_f64() * 1_000.0;
 
+    // Capture the first update on genuinely cold navigation caches.
+    // Warmup begins only after this snapshot.
+    let cold_started = Instant::now();
+    setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
+    let cold_cache_first_update = ColdCacheSample {
+        wall_update_ms: cold_started.elapsed().as_secs_f64() * 1_000.0,
+        diagnostics: setup.crowd.diagnostics(),
+    };
+
     for _ in 0..warmup_frames {
-        crowd.update(FIXED_STEP_SECONDS, target);
+        setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
     }
 
     let mut monitor = ResourceSampler::new()?;
@@ -639,10 +770,10 @@ fn run_scenario(
 
     for frame in 0..frames {
         let started = Instant::now();
-        crowd.update(FIXED_STEP_SECONDS, target);
+        setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
         frame_times.push(started.elapsed().as_secs_f64() * 1_000.0);
 
-        let frame_diagnostics = crowd.diagnostics();
+        let frame_diagnostics = setup.crowd.diagnostics();
         internal_times.push(frame_diagnostics.total_update_ms);
         diagnostics.push(frame_diagnostics);
         frame_samples.push(FrameSample {
@@ -657,18 +788,18 @@ fn run_scenario(
     }
 
     let wall_clock_ms = wall_started.elapsed().as_secs_f64() * 1_000.0;
-    let last = crowd.diagnostics();
+    let last = setup.crowd.diagnostics();
 
     Ok(ScenarioReport {
         scenario: scenario.name(),
         description: scenario.description(),
         status: "completed",
-        zombie_count: crowd.len(),
-        horde_count: crowd.horde_count(),
-        layout,
-        spacing_world_units,
-        target_world: [target.x, target.y],
-        blocked_navigation_cells: blocked_cells,
+        zombie_count: setup.crowd.len(),
+        horde_count: setup.crowd.horde_count(),
+        layout: setup.layout,
+        spacing_world_units: setup.spacing_world_units,
+        target_world: [setup.target.x, setup.target.y],
+        blocked_navigation_cells: setup.blocked_cells,
         navigation_revision: last.navigation_revision,
         setup_ms,
         measured_frames: frames,
@@ -679,27 +810,46 @@ fn run_scenario(
         internal_update_time: TimingSummary::from_samples(&internal_times),
         stages: StageSummary::from_diagnostics(&diagnostics),
         caches_and_navigation: CacheSummary::from_diagnostics(&diagnostics),
+        cold_cache_first_update,
         resources: monitor.summary(),
         frame_samples,
-        notes: match scenario {
-            Scenario::OpenCrowd => vec![
-                "Crowd placement is deterministic and spans multiple spatial-hash buckets.",
-                "The player target is at the origin and the active destination field is reused.",
-            ],
-            Scenario::ObstacleCorridor => vec![
-                "The destination is deliberately outside the main 97x97 flow-field region.",
-                "Vertical blocked-cell walls force sector/portal routing through offset openings.",
-                "This case exercises sector lookup, sector route cache and local portal flow fields.",
-            ],
-        },
+        notes: setup.notes,
     })
 }
 
 fn install_obstacle_corridor(crowd: &mut ZombieCrowd) -> usize {
     let mut blocked = 0;
-    // Four long walls with alternating openings force a zig-zag route across sectors.
-    for (x, opening_y) in [(8, 10), (16, -10), (24, 18), (32, -18)] {
-        for y in -32..=32 {
+    // The distributed starting grid ends near navigation cell +/-25. These
+    // walls are placed beyond it, so no zombie starts inside a blocked cell.
+    for (x, opening_y) in [(32, 16), (48, -16), (64, 20), (80, -20)] {
+        for y in -48..=48 {
+            if (opening_y - 2..=opening_y + 2).contains(&y) {
+                continue;
+            }
+            crowd.navigation_mut().set_blocked(x, y, true);
+            blocked += 1;
+        }
+    }
+    blocked
+}
+
+fn install_many_portals(crowd: &mut ZombieCrowd) -> usize {
+    let mut blocked = 0;
+    // Nine successive sector-boundary walls create a long route with a
+    // different opening at each crossing. They are beyond the initial crowd.
+    let walls = [
+        (32, -20),
+        (40, 20),
+        (48, -22),
+        (56, 22),
+        (64, -18),
+        (72, 18),
+        (80, -24),
+        (88, 24),
+        (96, 0),
+    ];
+    for (x, opening_y) in walls {
+        for y in -56..=56 {
             if (opening_y - 2..=opening_y + 2).contains(&y) {
                 continue;
             }
@@ -711,13 +861,38 @@ fn install_obstacle_corridor(crowd: &mut ZombieCrowd) -> usize {
 }
 
 fn git_revision() -> Option<String> {
+    // The launcher injects the checked-out revision. Direct CLI runs fall back
+    // to git itself, which also handles packed refs and worktrees.
+    for variable in ["BALUARTE_GIT_COMMIT", "GIT_COMMIT"] {
+        if let Ok(value) = env::var(variable) {
+            let value = value.trim().to_owned();
+            if is_valid_git_revision(&value) {
+                return Some(value);
+            }
+        }
+    }
+
+    if let Ok(output) = Command::new("git").args(["rev-parse", "HEAD"]).output() {
+        if output.status.success() {
+            let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            if is_valid_git_revision(&value) {
+                return Some(value);
+            }
+        }
+    }
+
     let head = fs::read_to_string(Path::new(".git").join("HEAD")).ok()?;
     let head = head.trim();
     if let Some(reference) = head.strip_prefix("ref: ") {
-        fs::read_to_string(Path::new(".git").join(reference))
-            .ok()
-            .map(|sha| sha.trim().to_owned())
+        let loose_ref = fs::read_to_string(Path::new(".git").join(reference)).ok()?;
+        let revision = loose_ref.trim().to_owned();
+        is_valid_git_revision(&revision).then_some(revision)
     } else {
-        Some(head.to_owned())
+        let revision = head.to_owned();
+        is_valid_git_revision(&revision).then_some(revision)
     }
+}
+
+fn is_valid_git_revision(value: &str) -> bool {
+    value.len() >= 7 && value.chars().all(|character| character.is_ascii_hexdigit())
 }

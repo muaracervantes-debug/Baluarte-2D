@@ -13,6 +13,14 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+$revision = git rev-parse HEAD 2>$null
+if ($LASTEXITCODE -eq 0 -and $revision) {
+    $env:BALUARTE_GIT_COMMIT = $revision.Trim()
+} else {
+    Remove-Item Env:BALUARTE_GIT_COMMIT -ErrorAction SilentlyContinue
+    Write-Warning "Nao foi possivel identificar o commit Git."
+}
+
 Write-Host ""
 Write-Host "[2/2] Executando benchmark em modo release..."
 & cargo run --release --bin navigation_benchmark -- --tests-passed @BenchmarkArgs
