@@ -9,7 +9,7 @@ use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
     game::{Camera, Player},
-    pause_menu::{PauseMenu, PauseMenuLayout, UiRect},
+    pause_menu::{PauseMenu, UiRect},
 };
 
 const WORLD_TILE_SIZE: f32 = 32.0;
@@ -255,16 +255,19 @@ impl Renderer {
         let viewport = Vec2::new(self.config.width as f32, self.config.height as f32);
         let lighting = WorldLighting::from_daylight(daylight_factor);
         self.vertices.clear();
-        build_world_vertices(
-            &mut self.vertices,
-            camera,
-            player,
-            zombie_positions,
-            viewport,
-            lighting,
-        );
         if let Some(menu) = pause_menu {
+            // The pause overlay fully covers the world, so skip crowd culling
+            // and world-geometry generation while the simulation is stopped.
             append_pause_menu(&mut self.vertices, viewport, zombie_positions.len(), menu);
+        } else {
+            build_world_vertices(
+                &mut self.vertices,
+                camera,
+                player,
+                zombie_positions,
+                viewport,
+                lighting,
+            );
         }
         let required_vertices = self.vertices.len();
         self.ensure_vertex_capacity(required_vertices);
