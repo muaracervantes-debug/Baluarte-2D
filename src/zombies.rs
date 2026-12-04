@@ -405,16 +405,21 @@ impl ZombieCrowd {
                 let distance_squared = to_target.length_squared();
 
                 let mut desired = flow_field.sample_direction(position);
-                if distance_squared < (NAV_CELL_SIZE * 0.75).powi(2) {
+                if NavCell::from_world(position) == target_cell
+                    || distance_squared < (NAV_CELL_SIZE * 0.75).powi(2)
+                {
+                    // The goal cell itself has no downhill direction. Use the
+                    // exact player position for zombies that have entered it.
                     desired = to_target.normalize_or_zero();
                 }
 
+                let separation = self.separation_direction(index, position);
                 if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
-                    desired = Vec2::ZERO;
+                    // Keep arrived zombies loosely distributed around the player
+                    // instead of allowing every entity to occupy the same point.
+                    desired = separation;
                 } else {
-                    desired = (desired
-                        + self.separation_direction(index, position) * SEPARATION_WEIGHT)
-                        .normalize_or_zero();
+                    desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
                 }
 
                 self.next_velocities[index] = desired * ZOMBIE_SPEED;
