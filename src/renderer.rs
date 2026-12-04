@@ -15,6 +15,7 @@ use crate::{
 
 const WORLD_TILE_SIZE: f32 = 32.0;
 const INITIAL_VERTEX_CAPACITY: usize = 4096;
+const INITIAL_ZOMBIE_INSTANCE_CAPACITY: usize = 1024;
 
 const NIGHT_BACKGROUND: [f32; 4] = [0.010, 0.016, 0.038, 1.0];
 const TWILIGHT_BACKGROUND: [f32; 4] = [0.27, 0.13, 0.12, 1.0];
@@ -33,6 +34,13 @@ const ZOMBIE_COLOR: [f32; 4] = [0.035, 0.23, 0.075, 1.0];
 const ZOMBIE_SIZE: f32 = 13.0;
 
 #[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct ZombieInstance {
+    center: [f32; 2],
+    size: [f32; 2],
+    color: [f32; 4],
+}
+
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct Vertex {
     position: [f32; 2],
@@ -59,6 +67,11 @@ pub struct Renderer {
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
     vertices: Vec<Vertex>,
+    zombie_pipeline: wgpu::RenderPipeline,
+    zombie_quad_buffer: wgpu::Buffer,
+    zombie_instance_buffer: wgpu::Buffer,
+    zombie_instance_capacity: usize,
+    zombie_instances: Vec<ZombieInstance>,
 }
 
 impl Renderer {
@@ -198,6 +211,110 @@ impl Renderer {
         let vertex_capacity = INITIAL_VERTEX_CAPACITY;
         let vertex_buffer = create_vertex_buffer(&device, vertex_capacity);
 
+        // Zombies share one immutable quad. Per-zombie data is uploaded as
+        // compact instances, so CPU work and transfer volume no longer scale
+        // with six generated vertices per visible zombie.
+        let zombie_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Baluarte 2D zombie instancing shader"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(
+                r#"
+struct VertexInput {
+    @location(0) local_position: vec2<f32>,
+    @location(1) center: vec2<f32>,
+    @location(2) size: vec2<f32>,
+    @location(3) color: vec4<f32>,
+};
+
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+
+@vertex
+fn vs_main(input: VertexInput) -> VertexOutput {
+    var output: VertexOutput;
+    output.clip_position = vec4<f32>(
+        input.center + input.local_position * input.size,
+        0.0,
+        1.0
+    );
+    output.color = input.color;
+    return output;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    return input.color;
+}
+"#,
+            )),
+        });
+        let zombie_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Baluarte 2D zombie instancing pipeline layout"),
+                bind_group_layouts: &[],
+                immediate_size: 0,
+            });
+        let quad_attributes = wgpu::vertex_attr_array![0 => Float32x2];
+        let quad_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<[f32; 2]>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &quad_attributes,
+        };
+        let instance_attributes =
+            wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x4];
+        let instance_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<ZombieInstance>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &instance_attributes,
+        };
+        let zombie_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Baluarte 2D zombie instancing pipeline"),
+            layout: Some(&zombie_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &zombie_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(quad_layout), Some(instance_layout)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &zombie_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let zombie_quad: [[f32; 2]; 6] = [
+            [-0.5, -0.5],
+            [0.5, -0.5],
+            [0.5, 0.5],
+            [-0.5, -0.5],
+            [0.5, 0.5],
+            [-0.5, 0.5],
+        ];
+        let zombie_quad_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Baluarte 2D immutable zombie quad"),
+            size: size_of_val(&zombie_quad) as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&zombie_quad_buffer, 0, bytemuck::cast_slice(&zombie_quad));
+        let zombie_instance_capacity = INITIAL_ZOMBIE_INSTANCE_CAPACITY;
+        let zombie_instance_buffer = create_zombie_instance_buffer(&device, zombie_instance_capacity);
+
         Ok(Self {
             _instance: instance,
             window,
@@ -209,6 +326,11 @@ impl Renderer {
             vertex_buffer,
             vertex_capacity,
             vertices: Vec::with_capacity(INITIAL_VERTEX_CAPACITY),
+            zombie_pipeline,
+            zombie_quad_buffer,
+            zombie_instance_buffer,
+            zombie_instance_capacity,
+            zombie_instances: Vec::with_capacity(INITIAL_ZOMBIE_INSTANCE_CAPACITY),
         })
     }
 
@@ -257,6 +379,7 @@ impl Renderer {
         let viewport = Vec2::new(self.config.width as f32, self.config.height as f32);
         let lighting = WorldLighting::from_daylight(daylight_factor);
         self.vertices.clear();
+        self.zombie_instances.clear();
         if let Some(menu) = pause_menu {
             // The pause overlay fully covers the world, so skip crowd culling
             // and world-geometry generation while the simulation is stopped.
@@ -266,20 +389,33 @@ impl Renderer {
                 &mut self.vertices,
                 camera,
                 player,
-                zombie_positions,
                 viewport,
                 lighting,
+            );
+            build_zombie_instances(
+                &mut self.zombie_instances,
+                camera,
+                zombie_positions,
+                viewport,
             );
         }
         append_performance_hud(&mut self.vertices, viewport, performance);
         let required_vertices = self.vertices.len();
         self.ensure_vertex_capacity(required_vertices);
+        self.ensure_zombie_instance_capacity(self.zombie_instances.len());
 
         if required_vertices > 0 {
             self.queue.write_buffer(
                 &self.vertex_buffer,
                 0,
                 bytemuck::cast_slice(self.vertices.as_slice()),
+            );
+        }
+        if !self.zombie_instances.is_empty() {
+            self.queue.write_buffer(
+                &self.zombie_instance_buffer,
+                0,
+                bytemuck::cast_slice(self.zombie_instances.as_slice()),
             );
         }
 
@@ -318,6 +454,13 @@ impl Renderer {
             render_pass.set_pipeline(&self.pipeline);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             render_pass.draw(0..self.vertices.len() as u32, 0..1);
+
+            if !self.zombie_instances.is_empty() {
+                render_pass.set_pipeline(&self.zombie_pipeline);
+                render_pass.set_vertex_buffer(0, self.zombie_quad_buffer.slice(..));
+                render_pass.set_vertex_buffer(1, self.zombie_instance_buffer.slice(..));
+                render_pass.draw(0..6, 0..self.zombie_instances.len() as u32);
+            }
         }
 
         self.queue.submit(Some(encoder.finish()));
@@ -333,12 +476,31 @@ impl Renderer {
         self.vertex_capacity = required.next_power_of_two();
         self.vertex_buffer = create_vertex_buffer(&self.device, self.vertex_capacity);
     }
+
+    fn ensure_zombie_instance_capacity(&mut self, required: usize) {
+        if required <= self.zombie_instance_capacity {
+            return;
+        }
+
+        self.zombie_instance_capacity = required.next_power_of_two();
+        self.zombie_instance_buffer =
+            create_zombie_instance_buffer(&self.device, self.zombie_instance_capacity);
+    }
 }
 
 fn create_vertex_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Baluarte 2D dynamic world vertices"),
         size: (capacity * size_of::<Vertex>()) as wgpu::BufferAddress,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_zombie_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Baluarte 2D dynamic zombie instances"),
+        size: (capacity * size_of::<ZombieInstance>()) as wgpu::BufferAddress,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
@@ -398,7 +560,6 @@ fn build_world_vertices(
     vertices: &mut Vec<Vertex>,
     camera: &Camera,
     player: &Player,
-    zombie_positions: &[Vec2],
     viewport: Vec2,
     lighting: WorldLighting,
 ) {
@@ -451,10 +612,21 @@ fn build_world_vertices(
         );
     }
 
-    // All zombies are appended to the same vertex batch: one draw call for
-    // the entire crowd, independent of the number of visible entities.
+/// Converts visible zombies into compact GPU instance records. The quad itself
+/// lives in a static vertex buffer and is reused for every zombie.
+fn build_zombie_instances(
+    instances: &mut Vec<ZombieInstance>,
+    camera: &Camera,
+    zombie_positions: &[Vec2],
+    viewport: Vec2,
+) {
+    let half_view = camera.half_view_size(viewport);
+    let min_world = camera.position() - half_view;
+    let max_world = camera.position() + half_view;
+    let ndc_size = Vec2::splat(ZOMBIE_SIZE * camera.zoom() * 2.0)
+        / viewport.max(Vec2::ONE);
+
     for &position in zombie_positions {
-        // Simulation remains active off-screen; only GPU submission is culled.
         if position.x + ZOMBIE_SIZE < min_world.x
             || position.x - ZOMBIE_SIZE > max_world.x
             || position.y + ZOMBIE_SIZE < min_world.y
@@ -463,15 +635,13 @@ fn build_world_vertices(
             continue;
         }
 
-        append_world_rect(
-            vertices,
-            camera,
-            viewport,
-            position,
-            Vec2::splat(ZOMBIE_SIZE),
-            ZOMBIE_COLOR,
-        );
+        instances.push(ZombieInstance {
+            center: camera.world_to_ndc(position, viewport).to_array(),
+            size: ndc_size.to_array(),
+            color: ZOMBIE_COLOR,
+        });
     }
+}
 
     // A dark edge makes the temporary player marker stand out from the grid.
     append_world_rect(
