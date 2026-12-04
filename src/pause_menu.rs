@@ -5,7 +5,7 @@ use winit::keyboard::KeyCode;
 
 use crate::zombies::MAX_ZOMBIES;
 
-const MAX_INPUT_DIGITS: usize = 10;
+const MAX_INPUT_DIGITS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseMenuAction {
