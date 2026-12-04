@@ -93,6 +93,11 @@ impl BuildingKind {
 
 pub const TURRET_RANGE_BLOCKS: f32 = 16.0;
 pub const TURRET_FIRE_INTERVAL_SECONDS: f32 = 0.5;
+pub const TURRET_PROJECTILE_SPEED: f32 = 720.0;
+pub const TURRET_PROJECTILE_HIT_RADIUS: f32 = 10.0;
+pub const TURRET_PROJECTILE_SIZE: f32 = 7.0;
+const TURRET_PROJECTILE_MAX_AGE_SECONDS: f32 = 0.85;
+const TURRET_AIM_SPREAD_RADIANS: f32 = 0.045;
 pub const MINERADORA_SOUND_RADIUS_BLOCKS: f32 = 16.0;
 const MINERADORA_PRODUCTION_INTERVAL_SECONDS: f32 = 1.0;
 
@@ -101,8 +106,24 @@ pub struct PlacedStructure {
     pub kind: BuildingKind,
     pub health: u16,
     fire_cooldown: f32,
+    shot_sequence: u32,
     attack_cooldown: f32,
     mining_timer: f32,
+}
+
+fn turret_spread_angle(anchor: GridCell, shot_sequence: u32) -> f32 {
+    // Stable integer mixing gives each shot a repeatable but varied small angle
+    // without adding an RNG dependency or touching global simulation state.
+    let mut value = (anchor.x as u32).wrapping_mul(0x9E37_79B9)
+        ^ (anchor.y as u32).wrapping_mul(0x85EB_CA6B)
+        ^ shot_sequence.wrapping_mul(0xC2B2_AE35);
+    value ^= value >> 16;
+    value = value.wrapping_mul(0x7FEB_352D);
+    value ^= value >> 15;
+    value = value.wrapping_mul(0x846C_A68B);
+    value ^= value >> 16;
+    let unit = value as f32 / u32::MAX as f32;
+    (unit * 2.0 - 1.0) * TURRET_AIM_SPREAD_RADIANS
 }
 
 impl PlacedStructure {
@@ -111,10 +132,20 @@ impl PlacedStructure {
             kind,
             health: kind.max_health(),
             fire_cooldown: 0.0,
+            shot_sequence: 0,
             attack_cooldown: 0.0,
             mining_timer: 0.0,
         }
     }
+}
+
+
+/// A visible turret bullet. Position is world-space; velocity is units per second.
+#[derive(Debug, Clone, Copy)]
+pub struct TurretProjectile {
+    pub position: Vec2,
+    velocity: Vec2,
+    lifetime_remaining: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +222,7 @@ pub struct BuildMenu {
     cursor_position: Vec2,
     structures: HashMap<GridCell, PlacedStructure>,
     occupied_cells: HashMap<GridCell, GridCell>,
+    projectiles: Vec<TurretProjectile>,
 }
 
 impl BuildMenu {
@@ -214,6 +246,10 @@ impl BuildMenu {
         self.structures
             .iter()
             .map(|(&cell, &structure)| (cell, structure))
+    }
+
+    pub fn projectiles(&self) -> &[TurretProjectile] {
+        &self.projectiles
     }
 
     pub fn set_cursor_position(&mut self, position: Vec2) {
@@ -410,31 +446,71 @@ impl BuildMenu {
         destroyed
     }
 
-    /// Each turret checks only the spatial-hash cells inside its range. A hit
-    /// instantly kills the nearest target and the turret waits half a second
-    /// before firing again. No bullets or projectile entities are created.
+    /// Turrets acquire the nearest zombie within range, fire a slightly
+    /// inaccurate projectile, and damage a zombie only when the projectile
+    /// physically intersects it. The swept-segment test prevents tunnelling.
     pub fn update_turrets(&mut self, delta_seconds: f32, zombies: &mut ZombieCrowd) {
-        if zombies.is_empty() {
-            return;
-        }
-
+        let delta = delta_seconds.max(0.0);
         let range = TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE;
+        let mut spawned = Vec::new();
+
         for (&anchor, structure) in &mut self.structures {
             if structure.kind != BuildingKind::Turret {
                 continue;
             }
 
-            structure.fire_cooldown = (structure.fire_cooldown - delta_seconds.max(0.0)).max(0.0);
+            structure.fire_cooldown = (structure.fire_cooldown - delta).max(0.0);
             if structure.fire_cooldown > 0.0 {
                 continue;
             }
 
             let center = BuildingKind::Turret.world_center(anchor);
-            // Check at a fixed cadence even when no target is currently in
-            // range, so idle turrets do not scan their full radius every tick.
-            zombies.kill_nearest_zombie_in_range(center, range);
+            if let Some(target) = zombies.nearest_zombie_position_in_range(center, range) {
+                let base_direction = (target - center).normalize_or_zero();
+                if base_direction != Vec2::ZERO {
+                    let spread = turret_spread_angle(anchor, structure.shot_sequence);
+                    structure.shot_sequence = structure.shot_sequence.wrapping_add(1);
+                    let (sin, cos) = spread.sin_cos();
+                    let direction = Vec2::new(
+                        base_direction.x * cos - base_direction.y * sin,
+                        base_direction.x * sin + base_direction.y * cos,
+                    );
+                    spawned.push(TurretProjectile {
+                        position: center + direction * 12.0,
+                        velocity: direction * TURRET_PROJECTILE_SPEED,
+                        lifetime_remaining: TURRET_PROJECTILE_MAX_AGE_SECONDS,
+                    });
+                }
+            }
+            // Idle turrets also scan at this cadence instead of searching every tick.
             structure.fire_cooldown = TURRET_FIRE_INTERVAL_SECONDS;
         }
+
+        self.projectiles.extend(spawned);
+
+        // Compact projectiles in-place. A hit consumes the bullet; a miss keeps
+        // travelling until its short lifetime expires.
+        let mut write = 0usize;
+        for read in 0..self.projectiles.len() {
+            let mut projectile = self.projectiles[read];
+            let next_position = projectile.position + projectile.velocity * delta;
+            let hit = zombies.kill_zombie_intersecting_segment(
+                projectile.position,
+                next_position,
+                TURRET_PROJECTILE_HIT_RADIUS,
+            );
+            if hit.is_some() {
+                continue;
+            }
+
+            projectile.position = next_position;
+            projectile.lifetime_remaining -= delta;
+            if projectile.lifetime_remaining > 0.0 {
+                self.projectiles[write] = projectile;
+                write += 1;
+            }
+        }
+        self.projectiles.truncate(write);
     }
 
     fn cell_under_cursor(&self, viewport: Vec2, camera: &Camera) -> GridCell {
@@ -598,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn turret_kills_a_zombie_inside_its_sixteen_block_range() {
+    fn turret_fires_a_projectile_instead_of_killing_instantly() {
         let mut menu = BuildMenu::default();
         let mut zombies = ZombieCrowd::default();
         zombies.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
@@ -606,7 +682,31 @@ mod tests {
 
         menu.update_turrets(0.05, &mut zombies);
 
-        assert_eq!(zombies.len(), 0);
+        assert_eq!(zombies.len(), 1, "the target must survive until the bullet reaches it");
+        assert_eq!(menu.projectiles().len(), 1);
+    }
+
+    #[test]
+    fn turret_projectiles_expire_or_hit_after_travelling() {
+        let mut menu = BuildMenu::default();
+        let mut zombies = ZombieCrowd::default();
+        zombies.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        assert!(menu.add_structure(BuildingKind::Turret, GridCell::new(0, 0)));
+
+        for _ in 0..20 {
+            menu.update_turrets(0.05, &mut zombies);
+        }
+
+        assert!(zombies.is_empty() || menu.projectiles().is_empty());
+    }
+
+    #[test]
+    fn turret_spread_is_small_and_varies_between_shots() {
+        let first = turret_spread_angle(GridCell::new(2, -3), 0);
+        let second = turret_spread_angle(GridCell::new(2, -3), 1);
+        assert!(first.abs() <= TURRET_AIM_SPREAD_RADIANS);
+        assert!(second.abs() <= TURRET_AIM_SPREAD_RADIANS);
+        assert_ne!(first, second);
     }
 
     #[test]
