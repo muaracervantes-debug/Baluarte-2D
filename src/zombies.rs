@@ -692,6 +692,103 @@ impl ZombieCrowd {
         false
     }
 
+    /// Instantly kills the nearest living zombie inside a circular world-space
+    /// radius. Spatial buckets bound the query to local cells; no all-zombie
+    /// scan or per-kill vector shifting is performed.
+    pub fn kill_nearest_zombie_in_range(
+        &mut self,
+        center: Vec2,
+        radius_world: f32,
+    ) -> Option<Vec2> {
+        let radius = radius_world.max(0.0);
+        let radius_squared = radius * radius;
+        let min_cell = Self::spatial_cell(center - Vec2::splat(radius));
+        let max_cell = Self::spatial_cell(center + Vec2::splat(radius));
+        let mut nearest: Option<(usize, f32)> = None;
+
+        for cell_y in min_cell.y..=max_cell.y {
+            for cell_x in min_cell.x..=max_cell.x {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell {
+                    x: cell_x,
+                    y: cell_y,
+                }) else {
+                    continue;
+                };
+
+                for &index in bucket {
+                    if self.alive[index] == 0 {
+                        continue;
+                    }
+                    let distance_squared = self.positions[index].distance_squared(center);
+                    if distance_squared > radius_squared {
+                        continue;
+                    }
+                    if nearest.is_none_or(|(_, best_distance)| distance_squared < best_distance) {
+                        nearest = Some((index, distance_squared));
+                    }
+                }
+            }
+        }
+
+        let (index, _) = nearest?;
+        let killed_position = self.positions[index];
+        self.alive[index] = 0;
+        self.alive_count = self.alive_count.saturating_sub(1);
+
+        // Remove the killed index from its local bucket immediately. That keeps
+        // rendering and placement-occupancy checks correct before the next tick.
+        let bucket_cell = Self::spatial_cell(killed_position);
+        if let Some(bucket) = self.spatial_buckets.get_mut(&bucket_cell) {
+            bucket.retain(|&other_index| other_index != index);
+        }
+
+        let dead_count = self.positions.len().saturating_sub(self.alive_count);
+        if self.alive_count == 0 || dead_count >= 128.max(self.positions.len() / 8) {
+            self.compact_dead_slots();
+        }
+
+        Some(killed_position)
+    }
+
+    /// Packs living entities only after enough turret kills have accumulated.
+    /// This keeps the normal per-shot operation O(1) while periodically
+    /// restoring dense iteration and accurate horde ranges.
+    fn compact_dead_slots(&mut self) {
+        let mut write = 0usize;
+        for read in 0..self.positions.len() {
+            if self.alive[read] == 0 {
+                continue;
+            }
+
+            if write != read {
+                self.positions[write] = self.positions[read];
+                self.previous_positions[write] = self.previous_positions[read];
+                self.velocities[write] = self.velocities[read];
+                self.next_velocities[write] = self.next_velocities[read];
+                self.collision_due[write] = self.collision_due[read];
+            }
+            self.alive[write] = 1;
+            write += 1;
+        }
+
+        self.positions.truncate(write);
+        self.previous_positions.truncate(write);
+        self.velocities.truncate(write);
+        self.next_velocities.truncate(write);
+        self.collision_due.truncate(write);
+        self.alive.truncate(write);
+        self.alive_count = write;
+
+        self.hordes.clear();
+        for start in (0..write).step_by(HORDE_MAX_SIZE) {
+            self.hordes.push(Horde {
+                start,
+                len: (write - start).min(HORDE_MAX_SIZE),
+            });
+        }
+        self.rebuild_spatial_hash();
+    }
+
     /// Returns diagnostics for the most recently completed simulation update.
     pub fn diagnostics(&self) -> ZombieFrameDiagnostics {
         self.last_diagnostics
@@ -2039,6 +2136,34 @@ mod tests {
     }
 
     #[test]
+    fn turret_query_kills_nearest_zombie_in_range_without_shifting_every_shot() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 3).unwrap();
+        crowd.positions[0] = Vec2::new(80.0, 0.0);
+        crowd.positions[1] = Vec2::new(150.0, 0.0);
+        crowd.positions[2] = Vec2::new(500.0, 0.0);
+        crowd.previous_positions.clone_from(&crowd.positions);
+        crowd.rebuild_spatial_hash();
+
+        assert_eq!(
+            crowd.kill_nearest_zombie_in_range(Vec2::ZERO, 200.0),
+            Some(Vec2::new(80.0, 0.0))
+        );
+        assert_eq!(crowd.len(), 2);
+        assert_eq!(
+            crowd.kill_nearest_zombie_in_range(Vec2::ZERO, 200.0),
+            Some(Vec2::new(150.0, 0.0))
+        );
+        assert_eq!(crowd.len(), 1);
+        assert_eq!(
+            crowd.kill_nearest_zombie_in_range(Vec2::ZERO, 200.0),
+            None
+        );
+        assert_eq!(crowd.len(), 1);
+    }
+
+    #[test]
+    fn diagnostics_report_workload_and_cache_state_after_update() {    #[test]
     fn diagnostics_report_workload_and_cache_state_after_update() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 128).unwrap();
