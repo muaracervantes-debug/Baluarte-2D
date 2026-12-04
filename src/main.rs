@@ -136,30 +136,65 @@ impl App {
         match action {
             BuildMenuAction::None => {}
             BuildMenuAction::WallSelected => {
-                log::info!("Wall selected. Click on the ground to place it; right-click cancels.");
+                log::info!("Wall selected. Right-click on the ground to place it.");
+            }
+            BuildMenuAction::TurretSelected => {
+                log::info!("Turret selected. Right-click on the ground to place it.");
             }
             BuildMenuAction::MenuClosed => {
                 log::debug!("Construction menu closed.");
             }
-            BuildMenuAction::PlaceWall(cell) => {
-                if self.zombies.is_navigation_cell_occupied(cell.x, cell.y) {
+            BuildMenuAction::PlaceStructure(kind, anchor) => {
+                if !self.build_menu.can_place(kind, anchor) {
                     log::warn!(
-                        "Cannot place a wall at ({}, {}): a zombie is occupying that cell.",
-                        cell.x,
-                        cell.y
+                        "Cannot place {:?} at ({}, {}): the footprint overlaps another structure.",
+                        kind,
+                        anchor.x,
+                        anchor.y
                     );
                     return;
                 }
-                if self.build_menu.add_wall(cell) {
-                    self.zombies
-                        .set_navigation_cell_blocked(cell.x, cell.y, true);
+
+                let footprint = kind.footprint_cells(anchor);
+                if footprint
+                    .iter()
+                    .any(|cell| self.zombies.is_navigation_cell_occupied(cell.x, cell.y))
+                {
+                    log::warn!(
+                        "Cannot place {:?} at ({}, {}): a zombie occupies its footprint.",
+                        kind,
+                        anchor.x,
+                        anchor.y
+                    );
+                    return;
+                }
+
+                if self.build_menu.add_structure(kind, anchor) {
+                    for cell in footprint {
+                        self.zombies
+                            .set_navigation_cell_blocked(cell.x, cell.y, true);
+                    }
                     log::info!(
-                        "Wall placed at navigation cell ({}, {}) / world center {:?}.",
-                        cell.x,
-                        cell.y,
-                        cell.world_center()
+                        "{:?} placed at ({}, {}) with {}x{} footprint.",
+                        kind,
+                        anchor.x,
+                        anchor.y,
+                        kind.footprint_size(),
+                        kind.footprint_size()
                     );
                 }
+            }
+            BuildMenuAction::RemoveStructure(kind, anchor) => {
+                for cell in kind.footprint_cells(anchor) {
+                    self.zombies
+                        .set_navigation_cell_blocked(cell.x, cell.y, false);
+                }
+                log::info!(
+                    "{:?} removed from ({}, {}).",
+                    kind,
+                    anchor.x,
+                    anchor.y
+                );
             }
         }
     }
@@ -309,8 +344,11 @@ impl ApplicationHandler for App {
                 button: MouseButton::Right,
                 ..
             } => {
-                if !self.pause_menu.is_paused() && self.build_menu.right_click() {
-                    log::info!("Wall placement cancelled.");
+                if !self.pause_menu.is_paused() {
+                    let size = window.inner_size();
+                    let viewport = Vec2::new(size.width as f32, size.height as f32);
+                    let action = self.build_menu.right_click(viewport, &self.camera);
+                    self.handle_build_menu_action(action);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -345,6 +383,8 @@ impl ApplicationHandler for App {
                     while self.simulation_accumulator >= ZOMBIE_FIXED_STEP {
                         self.zombies
                             .update(ZOMBIE_FIXED_STEP, self.player.position());
+                        self.build_menu
+                            .update_turrets(ZOMBIE_FIXED_STEP, &mut self.zombies);
                         self.simulation_accumulator -= ZOMBIE_FIXED_STEP;
                     }
                     self.camera.follow(self.player.position());
