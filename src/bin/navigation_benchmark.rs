@@ -898,7 +898,6 @@ fn is_valid_git_revision(value: &str) -> bool {
     value.len() >= 7 && value.chars().all(|character| character.is_ascii_hexdigit())
 }
 
-
 #[cfg(test)]
 mod benchmark_scenario_tests {
     use super::*;
