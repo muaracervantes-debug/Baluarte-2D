@@ -192,8 +192,7 @@ impl FlowField {
                     let next_cost = distances[next_index];
                     if next_cost < best_cost {
                         best_cost = next_cost;
-                        best_direction =
-                            Vec2::new(dx as f32, dy as f32).normalize_or_zero();
+                        best_direction = Vec2::new(dx as f32, dy as f32).normalize_or_zero();
                     }
                 }
 
@@ -245,8 +244,7 @@ impl FlowField {
     fn index_in(origin: NavCell, cell: NavCell) -> Option<usize> {
         let x = cell.x - origin.x;
         let y = cell.y - origin.y;
-        if !(0..FLOW_FIELD_WIDTH as i32).contains(&x)
-            || !(0..FLOW_FIELD_WIDTH as i32).contains(&y)
+        if !(0..FLOW_FIELD_WIDTH as i32).contains(&x) || !(0..FLOW_FIELD_WIDTH as i32).contains(&y)
         {
             return None;
         }
@@ -392,7 +390,10 @@ impl ZombieCrowd {
         self.rebuild_spatial_hash();
         let zombie_count = self.positions.len();
         self.next_velocities.resize(zombie_count, Vec2::ZERO);
-        let flow_field = self.flow_field.as_ref().expect("flow field was initialized");
+        let flow_field = self
+            .flow_field
+            .as_ref()
+            .expect("flow field was initialized");
 
         // Hordes are processed as contiguous ranges. All currently use the same
         // target and therefore share the same flow field and navigation solve.
@@ -435,10 +436,7 @@ impl ZombieCrowd {
         output.reserve(self.len());
         let alpha = alpha.clamp(0.0, 1.0);
         for index in 0..self.len() {
-            output.push(
-                self.previous_positions[index]
-                    .lerp(self.positions[index], alpha),
-            );
+            output.push(self.previous_positions[index].lerp(self.positions[index], alpha));
         }
     }
 
@@ -547,10 +545,8 @@ mod tests {
         }
 
         let field = FlowField::build(NavCell { x: 4, y: 0 }, &navigation);
-        let direction = field.sample_direction(Vec2::new(
-            NAV_CELL_SIZE * -3.5,
-            NAV_CELL_SIZE * 0.5,
-        ));
+        let direction =
+            field.sample_direction(Vec2::new(NAV_CELL_SIZE * -3.5, NAV_CELL_SIZE * 0.5));
 
         assert!(direction.y.abs() > 0.1);
         assert_ne!(
