@@ -19,7 +19,7 @@ const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
 
 const HORDE_MAX_SIZE: usize = 50;
 const DEBUG_WAVE_SIZE: usize = 1_000;
-const MAX_ZOMBIES: usize = 5_000;
+const MAX_ZOMBIES: usize = 1_000;
 const ZOMBIE_SPEED: f32 = 82.0;
 const PLAYER_ARRIVAL_RADIUS: f32 = 26.0;
 
