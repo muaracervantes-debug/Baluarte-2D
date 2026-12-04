@@ -1376,9 +1376,9 @@ impl ZombieCrowd {
                             position,
                         );
                         // Keep target attraction active even when a zombie is close to
-                // the player. A fixed arrival radius creates an invisible
-                // ring: the front row stops and the crowd behind it compresses.
-                desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
+                        // the player. A fixed arrival radius creates an invisible
+                        // ring: the front row stops and the crowd behind it compresses.
+                        desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
                         *due = 1;
                         *next_velocity = desired * ZOMBIE_SPEED;
                     }
