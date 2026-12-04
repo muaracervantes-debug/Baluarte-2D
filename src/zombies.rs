@@ -2410,6 +2410,54 @@ mod tests {
     }
 
     #[test]
+    fn projectile_segment_hits_a_zombie_between_its_endpoints() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.positions[0] = Vec2::new(50.0, 5.0);
+        crowd.previous_positions[0] = crowd.positions[0];
+        crowd.rebuild_spatial_hash();
+
+        assert_eq!(
+            crowd.kill_zombie_intersecting_segment(
+                Vec2::ZERO,
+                Vec2::new(100.0, 0.0),
+                10.0,
+            ),
+            Some(Vec2::new(50.0, 5.0))
+        );
+        assert!(crowd.is_empty());
+    }
+
+    #[test]
+    fn projectile_segment_can_miss_a_zombie() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.positions[0] = Vec2::new(50.0, 30.0);
+        crowd.previous_positions[0] = crowd.positions[0];
+        crowd.rebuild_spatial_hash();
+
+        assert_eq!(
+            crowd.kill_zombie_intersecting_segment(
+                Vec2::ZERO,
+                Vec2::new(100.0, 0.0),
+                10.0,
+            ),
+            None
+        );
+        assert_eq!(crowd.len(), 1);
+    }
+
+    #[test]
+    fn nearest_zombie_turret_query_does_not_damage_the_target() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        let target = crowd.positions[0];
+
+        assert_eq!(crowd.nearest_zombie_position_in_range(Vec2::ZERO, 512.0), Some(target));
+        assert_eq!(crowd.len(), 1);
+    }
+
+    #[test]
     fn diagnostics_report_workload_and_cache_state_after_update() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 128).unwrap();
