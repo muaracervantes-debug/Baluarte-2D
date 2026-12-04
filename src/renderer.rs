@@ -307,13 +307,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         ];
         let zombie_quad_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Baluarte 2D immutable zombie quad"),
-            size: size_of_val(&zombie_quad) as wgpu::BufferAddress,
+            size: size_of::<[[f32; 2]; 6]>() as wgpu::BufferAddress,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         queue.write_buffer(&zombie_quad_buffer, 0, bytemuck::cast_slice(&zombie_quad));
         let zombie_instance_capacity = INITIAL_ZOMBIE_INSTANCE_CAPACITY;
-        let zombie_instance_buffer = create_zombie_instance_buffer(&device, zombie_instance_capacity);
+        let zombie_instance_buffer =
+            create_zombie_instance_buffer(&device, zombie_instance_capacity);
 
         Ok(Self {
             _instance: instance,
@@ -612,6 +613,25 @@ fn build_world_vertices(
         );
     }
 
+    // A dark edge makes the temporary player marker stand out from the grid.
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        player.position(),
+        Vec2::splat(player.size() + 3.0),
+        PLAYER_BORDER_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        player.position(),
+        Vec2::splat(player.size()),
+        PLAYER_COLOR,
+    );
+}
+
 /// Converts visible zombies into compact GPU instance records. The quad itself
 /// lives in a static vertex buffer and is reused for every zombie.
 fn build_zombie_instances(
@@ -643,24 +663,6 @@ fn build_zombie_instances(
     }
 }
 
-    // A dark edge makes the temporary player marker stand out from the grid.
-    append_world_rect(
-        vertices,
-        camera,
-        viewport,
-        player.position(),
-        Vec2::splat(player.size() + 3.0),
-        PLAYER_BORDER_COLOR,
-    );
-    append_world_rect(
-        vertices,
-        camera,
-        viewport,
-        player.position(),
-        Vec2::splat(player.size()),
-        PLAYER_COLOR,
-    );
-}
 
 const PAUSE_OVERLAY_COLOR: [f32; 4] = [0.008, 0.012, 0.022, 1.0];
 const PAUSE_PANEL_COLOR: [f32; 4] = [0.055, 0.068, 0.086, 1.0];
