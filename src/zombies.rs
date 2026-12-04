@@ -788,8 +788,16 @@ impl ZombieCrowd {
                         } else {
                             source_nodes[index]
                                 .and_then(|node| portal_targets.get(&node).copied())
-                                .and_then(|portal| portal_flow_fields.iter().find(|field| field.target_cell == portal))
-                                .map(|field| field.sample_direction(position))
+                                .map(|portal| {
+                                    portal_flow_fields
+                                        .iter()
+                                        .find(|field| field.target_cell == portal)
+                                        .map(|field| field.sample_direction(position))
+                                        .unwrap_or_else(|| {
+                                            (SectorNavigator::cell_center(portal) - position)
+                                                .normalize_or_zero()
+                                        })
+                                })
                                 .unwrap_or(Vec2::ZERO)
                         };
                         if NavCell::from_world(position) == target_cell
@@ -833,8 +841,16 @@ impl ZombieCrowd {
                     } else {
                         source_nodes[index]
                             .and_then(|node| portal_targets.get(&node).copied())
-                            .and_then(|portal| portal_flow_fields.iter().find(|field| field.target_cell == portal))
-                            .map(|field| field.sample_direction(position))
+                            .map(|portal| {
+                                portal_flow_fields
+                                    .iter()
+                                    .find(|field| field.target_cell == portal)
+                                    .map(|field| field.sample_direction(position))
+                                    .unwrap_or_else(|| {
+                                        (SectorNavigator::cell_center(portal) - position)
+                                            .normalize_or_zero()
+                                    })
+                            })
                             .unwrap_or(Vec2::ZERO)
                     };
                 if NavCell::from_world(position) == target_cell
@@ -1451,6 +1467,31 @@ mod tests {
         assert!(navigator
             .route_waypoint(start, goal, NavCell { x: 12, y: 3 }, &navigation)
             .is_none());
+    }
+
+    #[test]
+    fn portal_flow_field_cache_is_reused_and_invalidated() {
+        let mut crowd = ZombieCrowd::default();
+        let portal = NavCell { x: 8, y: 3 };
+
+        crowd.ensure_portal_flow_field(portal);
+        assert_eq!(crowd.portal_flow_fields.len(), 1);
+        let cached_ptr = crowd.portal_flow_fields.front().unwrap() as *const FlowField;
+
+        crowd.ensure_portal_flow_field(portal);
+        let cached_ptr_after = crowd.portal_flow_fields.front().unwrap() as *const FlowField;
+        assert_eq!(cached_ptr, cached_ptr_after);
+
+        crowd.navigation.set_blocked(7, 3, true);
+        crowd.invalidate_navigation_caches();
+        assert!(crowd.portal_flow_fields.is_empty());
+
+        crowd.ensure_portal_flow_field(portal);
+        assert_eq!(crowd.portal_flow_fields.len(), 1);
+        assert_eq!(
+            crowd.portal_flow_fields.front().unwrap().navigation_revision,
+            crowd.navigation.revision
+        );
     }
 
     #[test]
