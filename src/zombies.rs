@@ -450,6 +450,13 @@ impl ZombieCrowd {
             bucket.clear();
         }
 
+        // Reuse recently active buckets, but periodically discard empty cells
+        // left behind as the horde travels across the large world.
+        let bucket_limit = self.positions.len().saturating_mul(4).max(256);
+        if self.spatial_buckets.len() > bucket_limit {
+            self.spatial_buckets.retain(|_, bucket| !bucket.is_empty());
+        }
+
         for (index, position) in self.positions.iter().enumerate() {
             let cell = NavCell {
                 x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
