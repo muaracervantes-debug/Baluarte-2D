@@ -162,7 +162,6 @@ pub fn procedural_tile(world: TileCoord, seed: u64) -> Tile {
     }
 }
 
-
 fn local_index(local: TileCoord) -> Option<usize> {
     if !(0..CHUNK_SIZE).contains(&local.x) || !(0..CHUNK_SIZE).contains(&local.y) {
         return None;
@@ -182,7 +181,10 @@ pub struct Terrain {
 
 impl Default for Terrain {
     fn default() -> Self {
-        Self { chunks: HashMap::new(), seed: DEFAULT_TERRAIN_SEED }
+        Self {
+            chunks: HashMap::new(),
+            seed: DEFAULT_TERRAIN_SEED,
+        }
     }
 }
 
@@ -192,7 +194,10 @@ impl Terrain {
     }
 
     pub fn with_seed(seed: u64) -> Self {
-        Self { chunks: HashMap::new(), seed }
+        Self {
+            chunks: HashMap::new(),
+            seed,
+        }
     }
 
     pub const fn seed(&self) -> u64 {
@@ -406,7 +411,11 @@ mod tests {
             }
         }
         assert!(coal > 0 && iron > 0 && grass > coal + iron);
-        assert_eq!(first.chunk_count(), 0, "read-only queries must not allocate");
+        assert_eq!(
+            first.chunk_count(),
+            0,
+            "read-only queries must not allocate"
+        );
     }
 
     #[test]

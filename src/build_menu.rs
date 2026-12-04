@@ -324,10 +324,9 @@ impl BuildMenu {
             .map(|(&anchor, structure)| {
                 let (radius, priority) = match structure.kind {
                     BuildingKind::Alarm => (NAV_CELL_WORLD_SIZE * 64.0, 2),
-                    BuildingKind::Mineradora => (
-                        NAV_CELL_WORLD_SIZE * MINERADORA_SOUND_RADIUS_BLOCKS,
-                        1,
-                    ),
+                    BuildingKind::Mineradora => {
+                        (NAV_CELL_WORLD_SIZE * MINERADORA_SOUND_RADIUS_BLOCKS, 1)
+                    }
                     BuildingKind::Wall | BuildingKind::Turret => (0.0, 0),
                 };
                 (structure.kind.world_center(anchor), radius, priority)
