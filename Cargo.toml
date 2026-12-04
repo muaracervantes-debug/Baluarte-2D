@@ -17,6 +17,7 @@ path = "src/main.rs"
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.34.3"
 log = "0.4"
+rayon = "1.12"
 pollster = "0.4"
 sysinfo = "0.33.1"
 wgpu = "30.0.2"
