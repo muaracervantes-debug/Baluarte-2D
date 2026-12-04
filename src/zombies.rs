@@ -8,7 +8,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap, HashSet, TryReserveError},
+    collections::{BinaryHeap, HashMap, HashSet, TryReserveError, VecDeque},
 };
 
 use glam::Vec2;
@@ -17,6 +17,10 @@ const NAV_CELL_SIZE: f32 = 128.0;
 const FLOW_FIELD_RADIUS: i32 = 48;
 const FLOW_FIELD_WIDTH: usize = (FLOW_FIELD_RADIUS as usize) * 2 + 1;
 const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
+// Reuse one destination field while the player moves inside a 2x2 nav-cell sector.
+const FLOW_TARGET_SECTOR_SIZE: i32 = 2;
+const FLOW_FIELD_CACHE_CAPACITY: usize = 4;
+const DIRECT_TARGET_STEERING_RADIUS: f32 = NAV_CELL_SIZE * 1.5;
 
 const HORDE_MAX_SIZE: usize = 50;
 const DEBUG_WAVE_SIZE: usize = 1_000;
@@ -61,6 +65,15 @@ impl NavCell {
         Self {
             x: (position.x / NAV_CELL_SIZE).floor() as i32,
             y: (position.y / NAV_CELL_SIZE).floor() as i32,
+        }
+    }
+
+    /// Stable destination anchor shared by nearby player cells. Euclidean
+    /// division keeps sectors consistent across negative world coordinates.
+    fn flow_anchor(self) -> Self {
+        Self {
+            x: self.x.div_euclid(FLOW_TARGET_SECTOR_SIZE) * FLOW_TARGET_SECTOR_SIZE,
+            y: self.y.div_euclid(FLOW_TARGET_SECTOR_SIZE) * FLOW_TARGET_SECTOR_SIZE,
         }
     }
 }
@@ -269,6 +282,18 @@ impl FlowField {
     }
 
     fn sample_direction(&self, world_position: Vec2) -> Vec2 {
+        // Outside the local field, steer toward its destination instead of
+        // clamping to an unrelated edge cell. This keeps far-away hordes moving
+        // into the region covered by the detailed field.
+        let world_cell = NavCell::from_world(world_position);
+        if Self::index_in(self.origin, world_cell).is_none() {
+            let destination = Vec2::new(
+                (self.target_cell.x as f32 + 0.5) * NAV_CELL_SIZE,
+                (self.target_cell.y as f32 + 0.5) * NAV_CELL_SIZE,
+            );
+            return (destination - world_position).normalize_or_zero();
+        }
+
         // Bilinear interpolation between cell-center directions softens the
         // 8-direction field and avoids visible right-angle steering changes.
         let grid_x = world_position.x / NAV_CELL_SIZE - self.origin.x as f32 - 0.5;
@@ -318,7 +343,7 @@ pub struct ZombieCrowd {
     hordes: Vec<Horde>,
     spatial_buckets: HashMap<NavCell, Vec<usize>>,
     navigation: NavigationGrid,
-    flow_field: Option<FlowField>,
+    flow_fields: VecDeque<FlowField>,
     simulation_tick: u64,
 }
 
@@ -409,7 +434,7 @@ impl ZombieCrowd {
         for bucket in self.spatial_buckets.values_mut() {
             bucket.clear();
         }
-        self.flow_field = None;
+        self.flow_fields.clear();
     }
 
     pub fn update(&mut self, delta_seconds: f32, target: Vec2) {
@@ -418,12 +443,26 @@ impl ZombieCrowd {
         }
 
         let target_cell = NavCell::from_world(target);
-        let rebuild = self
-            .flow_field
-            .as_ref()
-            .map_or(true, |field| field.is_stale(target_cell, &self.navigation));
-        if rebuild {
-            self.flow_field = Some(FlowField::build(target_cell, &self.navigation));
+        let flow_anchor = target_cell.flow_anchor();
+
+        // Keep a tiny LRU cache of destination fields. Player movement inside a
+        // 2x2-cell sector reuses the current field; revisiting a recent sector
+        // restores its field without running reverse Dijkstra again.
+        if let Some(cached_index) = self
+            .flow_fields
+            .iter()
+            .position(|field| !field.is_stale(flow_anchor, &self.navigation))
+        {
+            if cached_index != 0 {
+                let cached = self.flow_fields.remove(cached_index).expect("cache index exists");
+                self.flow_fields.push_front(cached);
+            }
+        } else {
+            self.flow_fields
+                .push_front(FlowField::build(flow_anchor, &self.navigation));
+            while self.flow_fields.len() > FLOW_FIELD_CACHE_CAPACITY {
+                self.flow_fields.pop_back();
+            }
         }
 
         let tick = self.simulation_tick;
@@ -435,9 +474,9 @@ impl ZombieCrowd {
         self.next_velocities.resize(zombie_count, Vec2::ZERO);
         self.collision_due.resize(zombie_count, 0);
         let flow_field = self
-            .flow_field
-            .as_ref()
-            .expect("flow field was initialized");
+            .flow_fields
+            .front()
+            .expect("flow field cache was initialized");
 
         // Steering decisions are staggered across ticks by stable zombie index.
         // This avoids updating every medium/far zombie on the same frame.
@@ -460,7 +499,7 @@ impl ZombieCrowd {
 
                 let mut desired = flow_field.sample_direction(position);
                 if NavCell::from_world(position) == target_cell
-                    || distance_squared < (NAV_CELL_SIZE * 0.75).powi(2)
+                    || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2)
                 {
                     desired = to_target.normalize_or_zero();
                 }
@@ -728,6 +767,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nearby_player_cells_share_a_flow_field_anchor() {
+        let a = NavCell { x: 0, y: 0 }.flow_anchor();
+        let b = NavCell { x: 1, y: 1 }.flow_anchor();
+        let c = NavCell { x: 2, y: 0 }.flow_anchor();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+
+        let negative_a = NavCell { x: -1, y: -1 }.flow_anchor();
+        let negative_b = NavCell { x: -2, y: -2 }.flow_anchor();
+        assert_eq!(negative_a, negative_b);
+    }
+
+    #[test]
     fn flow_field_points_toward_an_open_destination() {
         let navigation = NavigationGrid::default();
         let field = FlowField::build(NavCell { x: 0, y: 0 }, &navigation);
@@ -753,6 +805,15 @@ mod tests {
             field.distance_at_world_cell(NavCell { x: -4, y: 0 }),
             Some(u32::MAX)
         );
+    }
+
+    #[test]
+    fn flow_field_outside_local_bounds_points_toward_destination() {
+        let navigation = NavigationGrid::default();
+        let field = FlowField::build(NavCell { x: 0, y: 0 }, &navigation);
+        let direction = field.sample_direction(Vec2::new(20_000.0, 0.0));
+        assert!(direction.x < -0.9);
+        assert!(direction.y.abs() < 0.1);
     }
 
     #[test]
