@@ -399,8 +399,8 @@ impl BuildMenu {
     }
 
     /// Each mineradora produces once per second from resource deposits under
-    /// its 2x2 footprint: exposed stone, coal and iron. Grass and dirt are not
-    /// automated resource nodes; those tiles can only be mined manually.
+    /// its 2x2 footprint: exposed stone, coal and iron. Grass is not a resource
+    /// node and does not produce materials.
     pub fn update_mineradoras(
         &mut self,
         delta_seconds: f32,
@@ -422,7 +422,7 @@ impl BuildMenu {
                             Tile::Stone => produced.stone = produced.stone.saturating_add(1),
                             Tile::Coal => produced.coal = produced.coal.saturating_add(1),
                             Tile::Iron => produced.iron = produced.iron.saturating_add(1),
-                            Tile::Grass | Tile::Dirt | Tile::Water | Tile::Empty => {}
+                            Tile::Grass | Tile::Water | Tile::Empty => {}
                         }
                     }
                 }
@@ -648,13 +648,13 @@ mod tests {
     }
 
     #[test]
-    fn mineradora_does_not_produce_from_grass_or_dirt() {
+    fn mineradora_does_not_produce_from_grass() {
         let mut menu = BuildMenu::default();
         let mut terrain = Terrain::with_seed(0);
         terrain.set_tile(TileCoord::new(0, 0), Tile::Grass);
-        terrain.set_tile(TileCoord::new(1, 0), Tile::Dirt);
+        terrain.set_tile(TileCoord::new(1, 0), Tile::Grass);
         terrain.set_tile(TileCoord::new(0, 1), Tile::Grass);
-        terrain.set_tile(TileCoord::new(1, 1), Tile::Dirt);
+        terrain.set_tile(TileCoord::new(1, 1), Tile::Grass);
         assert!(menu.add_structure(BuildingKind::Mineradora, GridCell::new(0, 0)));
 
         assert_eq!(
