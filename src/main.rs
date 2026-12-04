@@ -9,7 +9,6 @@ use std::{sync::Arc, time::Instant};
 use day_night::DayNightCycle;
 use game::{Camera, Player, PlayerInput};
 use renderer::Renderer;
-use zombies::ZombieCrowd;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -18,6 +17,7 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
+use zombies::ZombieCrowd;
 
 const WINDOW_WIDTH: u32 = 1280;
 const WINDOW_HEIGHT: u32 = 720;
