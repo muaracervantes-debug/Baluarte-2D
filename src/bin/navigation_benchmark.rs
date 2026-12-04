@@ -164,7 +164,10 @@ impl TimingSummary {
         }
 
         let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
-        let over_budget = sorted.iter().filter(|value| **value > SIMULATION_BUDGET_MS).count();
+        let over_budget = sorted
+            .iter()
+            .filter(|value| **value > SIMULATION_BUDGET_MS)
+            .count();
 
         Self {
             samples: sorted.len(),
@@ -321,10 +324,7 @@ impl ResourceSampler {
 
     fn summary(&self) -> ResourceSummary {
         let optional_values = |select: fn(&ResourceSample) -> Option<f64>| {
-            self.samples
-                .iter()
-                .filter_map(select)
-                .collect::<Vec<_>>()
+            self.samples.iter().filter_map(select).collect::<Vec<_>>()
         };
         let average = |values: &[f64]| {
             if values.is_empty() {
@@ -340,18 +340,38 @@ impl ResourceSampler {
             .iter()
             .filter_map(|sample| sample.process_memory_bytes)
             .collect::<Vec<_>>();
-        let memory_start = self.samples.first().map_or(0, |sample| sample.system_memory_used_bytes);
-        let memory_end = self.samples.last().map_or(0, |sample| sample.system_memory_used_bytes);
-        let process_memory_start = self.samples.first().and_then(|sample| sample.process_memory_bytes);
-        let process_memory_end = self.samples.last().and_then(|sample| sample.process_memory_bytes);
+        let memory_start = self
+            .samples
+            .first()
+            .map_or(0, |sample| sample.system_memory_used_bytes);
+        let memory_end = self
+            .samples
+            .last()
+            .map_or(0, |sample| sample.system_memory_used_bytes);
+        let process_memory_start = self
+            .samples
+            .first()
+            .and_then(|sample| sample.process_memory_bytes);
+        let process_memory_end = self
+            .samples
+            .last()
+            .and_then(|sample| sample.process_memory_bytes);
 
         ResourceSummary {
             samples: self.samples.len(),
             average_system_cpu_percent: average(
-                &self.samples.iter().map(|sample| sample.system_cpu_percent).collect::<Vec<_>>(),
+                &self
+                    .samples
+                    .iter()
+                    .map(|sample| sample.system_cpu_percent)
+                    .collect::<Vec<_>>(),
             ),
             maximum_system_cpu_percent: maximum(
-                &self.samples.iter().map(|sample| sample.system_cpu_percent).collect::<Vec<_>>(),
+                &self
+                    .samples
+                    .iter()
+                    .map(|sample| sample.system_cpu_percent)
+                    .collect::<Vec<_>>(),
             ),
             average_process_cpu_percent: average(&process_cpu),
             maximum_process_cpu_percent: maximum(&process_cpu),
@@ -391,12 +411,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 scenario.name(),
                 options.frames
             );
-            let result = run_scenario(
-                *scenario,
-                population,
-                options.frames,
-                options.warmup_frames,
-            )?;
+            let result =
+                run_scenario(*scenario, population, options.frames, options.warmup_frames)?;
             println!(
                 "  média: {:.3} ms | p95: {:.3} ms | CPU do processo: {:?}% | RAM do processo: {:?} MB",
                 result.update_time.mean_ms,
@@ -484,18 +500,28 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
     let mut args = env::args().skip(1);
     while let Some(argument) = args.next() {
         match argument.as_str() {
-            "--output" => options.output = PathBuf::from(args.next().ok_or("--output requires a path")?),
-            "--frames" => options.frames = args.next().ok_or("--frames requires a number")?.parse()?,
-            "--warmup" => options.warmup_frames = args.next().ok_or("--warmup requires a number")?.parse()?,
+            "--output" => {
+                options.output = PathBuf::from(args.next().ok_or("--output requires a path")?)
+            }
+            "--frames" => {
+                options.frames = args.next().ok_or("--frames requires a number")?.parse()?
+            }
+            "--warmup" => {
+                options.warmup_frames = args.next().ok_or("--warmup requires a number")?.parse()?
+            }
             "--zombies" => {
-                let value = args.next().ok_or("--zombies requires comma-separated counts")?;
+                let value = args
+                    .next()
+                    .ok_or("--zombies requires comma-separated counts")?;
                 options.populations = value
                     .split(',')
                     .map(str::parse)
                     .collect::<Result<Vec<usize>, _>>()?;
             }
             "--scenario" => {
-                let value = args.next().ok_or("--scenario requires open, obstacles or all")?;
+                let value = args
+                    .next()
+                    .ok_or("--scenario requires open, obstacles or all")?;
                 options.scenarios = match value.as_str() {
                     "open" => vec![Scenario::OpenCrowd],
                     "obstacles" => vec![Scenario::ObstacleCorridor],
@@ -504,7 +530,8 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
                 };
             }
             "--threads" => {
-                options.rayon_threads = Some(args.next().ok_or("--threads requires a number")?.parse()?);
+                options.rayon_threads =
+                    Some(args.next().ok_or("--threads requires a number")?.parse()?);
             }
             "--tests-passed" => options.tests_passed = true,
             "--quick" => {
@@ -575,7 +602,12 @@ fn run_scenario(
             // test measures large-population hierarchical navigation without
             // artificially creating thousands of distinct portal requests.
             let blocked = install_obstacle_corridor(&mut crowd);
-            (Vec2::new(12_000.0, 0.0), blocked, "default_radial_ring", 0.0)
+            (
+                Vec2::new(12_000.0, 0.0),
+                blocked,
+                "default_radial_ring",
+                0.0,
+            )
         }
     };
     let setup_ms = setup_started.elapsed().as_secs_f64() * 1_000.0;

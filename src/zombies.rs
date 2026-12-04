@@ -819,7 +819,12 @@ impl ZombieCrowd {
         diagnostics.route_planning_ms = route_started.elapsed().as_secs_f64() * 1_000.0;
         diagnostics.source_sector_count = route_waypoints.len();
         for source_node in source_nodes.iter().flatten() {
-            if route_waypoints.get(source_node).copied().flatten().is_none() {
+            if route_waypoints
+                .get(source_node)
+                .copied()
+                .flatten()
+                .is_none()
+            {
                 diagnostics.unresolved_source_zombies += 1;
             }
         }
@@ -1667,7 +1672,6 @@ mod tests {
         assert_eq!(SectorNavigator::sector_of(NavCell { x: -9, y: 7 }), (-2, 0));
     }
 
-
     #[test]
     fn flow_field_routes_through_the_only_open_gap_in_a_long_wall() {
         let mut navigation = NavigationGrid::default();
@@ -1696,11 +1700,17 @@ mod tests {
             assert!(navigation.is_walkable(next), "gradient entered {next:?}");
             let current_cost = field.distance_at_world_cell(cursor).unwrap();
             let next_cost = field.distance_at_world_cell(next).unwrap();
-            assert!(next_cost < current_cost, "gradient did not descend at {cursor:?}");
+            assert!(
+                next_cost < current_cost,
+                "gradient did not descend at {cursor:?}"
+            );
             cursor = next;
         }
 
-        assert_eq!(cursor, goal, "path did not reach the destination through the gap");
+        assert_eq!(
+            cursor, goal,
+            "path did not reach the destination through the gap"
+        );
     }
 
     #[test]
@@ -1755,15 +1765,24 @@ mod tests {
                     x: cell.x + dx,
                     y: cell.y + dy,
                 };
-                assert!(navigation.is_walkable(next), "gradient from {cell:?} enters {next:?}");
+                assert!(
+                    navigation.is_walkable(next),
+                    "gradient from {cell:?} enters {next:?}"
+                );
                 let next_index = FlowField::index_in(field.origin, next).unwrap();
                 assert!(
                     field.distances[next_index] < current_cost,
                     "gradient from {cell:?} does not reduce integration cost"
                 );
                 if dx != 0 && dy != 0 {
-                    assert!(navigation.is_walkable(NavCell { x: cell.x + dx, y: cell.y }));
-                    assert!(navigation.is_walkable(NavCell { x: cell.x, y: cell.y + dy }));
+                    assert!(navigation.is_walkable(NavCell {
+                        x: cell.x + dx,
+                        y: cell.y
+                    }));
+                    assert!(navigation.is_walkable(NavCell {
+                        x: cell.x,
+                        y: cell.y + dy
+                    }));
                 }
             }
         }
