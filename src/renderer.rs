@@ -441,6 +441,15 @@ fn build_world_vertices(
     // All zombies are appended to the same vertex batch: one draw call for
     // the entire crowd, independent of the number of visible entities.
     for &position in zombie_positions {
+        // Simulation remains active off-screen; only GPU submission is culled.
+        if position.x + ZOMBIE_SIZE < min_world.x
+            || position.x - ZOMBIE_SIZE > max_world.x
+            || position.y + ZOMBIE_SIZE < min_world.y
+            || position.y - ZOMBIE_SIZE > max_world.y
+        {
+            continue;
+        }
+
         append_world_rect(
             vertices,
             camera,
