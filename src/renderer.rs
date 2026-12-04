@@ -264,7 +264,7 @@ impl Renderer {
             lighting,
         );
         if let Some(menu) = pause_menu {
-            append_pause_menu(&mut self.vertices, viewport, menu);
+            append_pause_menu(&mut self.vertices, viewport, zombie_positions.len(), menu);
         }
         let required_vertices = self.vertices.len();
         self.ensure_vertex_capacity(required_vertices);
@@ -506,7 +506,12 @@ const PAUSE_RESUME_HOVER_COLOR: [f32; 4] = [0.20, 0.25, 0.31, 1.0];
 const PAUSE_INPUT_COLOR: [f32; 4] = [0.015, 0.022, 0.035, 1.0];
 const PAUSE_INPUT_BORDER_COLOR: [f32; 4] = [0.26, 0.31, 0.38, 1.0];
 
-fn append_pause_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &PauseMenu) {
+fn append_pause_menu(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    zombie_count: usize,
+    menu: &PauseMenu,
+) {
     let layout = menu.layout(viewport);
     let scale = layout.scale;
     let mouse = menu.cursor_position();
@@ -549,7 +554,7 @@ fn append_pause_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &PauseMen
         viewport,
         layout.panel.center_x(),
         layout.count_y,
-        &format!("ZUMBIS ATUAIS: {}", menu_zombie_count_label(menu)),
+        &format!("ZUMBIS ATUAIS: {zombie_count}"),
         2.0 * scale,
         PAUSE_MUTED_TEXT_COLOR,
     );
@@ -650,13 +655,6 @@ fn append_pause_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &PauseMen
         2.0 * scale,
         PAUSE_TEXT_COLOR,
     );
-}
-
-fn menu_zombie_count_label(_menu: &PauseMenu) -> String {
-    // The live count is drawn separately by the caller in a later UI iteration.
-    // Keep this helper isolated so the pause renderer remains independent of
-    // simulation storage.
-    " ".to_owned()
 }
 
 fn append_centered_text(
