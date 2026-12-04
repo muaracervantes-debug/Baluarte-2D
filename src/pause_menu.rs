@@ -271,10 +271,7 @@ mod tests {
         menu.toggle();
 
         for key in [KeyCode::Digit2, KeyCode::Digit5, KeyCode::Digit0] {
-            assert_eq!(
-                menu.handle_key(key, true, 0),
-                PauseMenuAction::None
-            );
+            assert_eq!(menu.handle_key(key, true, 0), PauseMenuAction::None);
         }
 
         assert_eq!(menu.quantity_input(), "250");
@@ -317,10 +314,7 @@ mod tests {
             layout.input_field.center_x(),
             layout.input_field.top + layout.input_field.height * 0.5,
         ));
-        assert_eq!(
-            menu.handle_mouse_click(viewport, 0),
-            PauseMenuAction::None
-        );
+        assert_eq!(menu.handle_mouse_click(viewport, 0), PauseMenuAction::None);
         assert!(menu.input_focused());
 
         for key in [KeyCode::Digit1, KeyCode::Digit0] {
