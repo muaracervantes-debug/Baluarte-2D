@@ -203,9 +203,14 @@ mod tests {
     #[test]
     fn opening_the_menu_exits_placement_mode_and_right_click_cancels() {
         let mut menu = BuildMenu::default();
+        let viewport = Vec2::new(1280.0, 720.0);
+        let layout = BuildMenuLayout::new(viewport);
         menu.toggle();
-        menu.set_cursor_position(Vec2::new(60.0, 90.0));
-        menu.left_click(Vec2::new(1280.0, 720.0), &Camera::default());
+        menu.set_cursor_position(Vec2::new(
+            layout.wall_button.left + layout.wall_button.width * 0.5,
+            layout.wall_button.top + layout.wall_button.height * 0.5,
+        ));
+        menu.left_click(viewport, &Camera::default());
         assert!(menu.is_placing_wall());
 
         assert!(menu.toggle());
