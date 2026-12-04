@@ -682,8 +682,7 @@ mod tests {
         let mut app = App::default();
         let viewport = Vec2::new(1280.0, 720.0);
         app.terrain.set_tile(TileCoord::new(2, 0), Tile::Iron);
-        app.build_menu
-            .set_cursor_position(Vec2::new(720.0, 360.0));
+        app.build_menu.set_cursor_position(Vec2::new(720.0, 360.0));
         app.mouse_left_held = true;
         app.manual_mining_active = true;
 
@@ -704,8 +703,7 @@ mod tests {
         app.manual_mining_active = true;
 
         app.update_manual_mining(0.5, viewport);
-        app.build_menu
-            .set_cursor_position(Vec2::new(672.0, 360.0));
+        app.build_menu.set_cursor_position(Vec2::new(672.0, 360.0));
         app.update_manual_mining(0.5, viewport);
         assert_eq!(app.resources.stone, 0);
         assert_eq!(app.resources.coal, 0);
