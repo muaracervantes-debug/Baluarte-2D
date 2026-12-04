@@ -28,7 +28,6 @@ const TWILIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.72, 0.34, 0.18, 1.0];
 const DAY_CHUNK_GRID_COLOR: [f32; 4] = [0.34, 0.48, 0.36, 1.0];
 const PLAYER_BORDER_COLOR: [f32; 4] = [0.035, 0.045, 0.05, 1.0];
 const PLAYER_COLOR: [f32; 4] = [0.92, 0.12, 0.20, 1.0];
-const ZOMBIE_BORDER_COLOR: [f32; 4] = [0.025, 0.045, 0.028, 1.0];
 const ZOMBIE_COLOR: [f32; 4] = [0.24, 0.34, 0.20, 1.0];
 const ZOMBIE_SIZE: f32 = 13.0;
 
@@ -465,14 +464,6 @@ fn build_world_vertices(
             camera,
             viewport,
             position,
-            Vec2::splat(ZOMBIE_SIZE + 2.0),
-            ZOMBIE_BORDER_COLOR,
-        );
-        append_world_rect(
-            vertices,
-            camera,
-            viewport,
-            position,
             Vec2::splat(ZOMBIE_SIZE),
             ZOMBIE_COLOR,
         );
@@ -625,7 +616,7 @@ fn append_pause_menu(
     );
 
     let message = if menu.message().is_empty() {
-        "ENTER PARA ADICIONAR"
+        "LIMITE: 50000"
     } else {
         menu.message()
     };
