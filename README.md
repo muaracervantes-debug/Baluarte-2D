@@ -58,7 +58,7 @@ Um painel fixo no canto superior esquerdo mostra somente:
 - **FPS:** média de quadros por segundo em uma janela de aproximadamente meio segundo.
 - **RAM:** memória física usada pelo sistema, em GB, acompanhada do percentual.
 - **CPU:** utilização global do processador.
-- **GPU:** utilização agregada dos motores 3D do Windows, obtida pelos contadores de desempenho do Windows. Em plataformas sem esse contador, aparece **N/D**.
+- **GPU:** utilização agregada dos motores 3D do Windows, obtida pelos contadores de desempenho do Windows. Em plataformas sem esse contador, ou quando o driver não expõe os motores 3D ao Windows, aparece **N/D**.
 
 CPU, RAM e GPU são atualizadas em uma thread de monitoramento separada, aproximadamente duas vezes por segundo, para evitar consultas de hardware no loop de renderização. Os valores de CPU, RAM e GPU representam o uso total do computador, não apenas o processo do jogo.
 
