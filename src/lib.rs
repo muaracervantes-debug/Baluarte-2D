@@ -150,12 +150,14 @@ fn terrain_hash(x: i32, y: i32, seed: u64) -> u64 {
     value ^ (value >> 31)
 }
 
-/// 1% coal, 1% iron and 98% grass. Each world tile is hashed independently,
-/// so ore deposits occupy exactly one 1x1 tile instead of forming 2x2 patches.
+/// Procedural ground distribution, evaluated independently for every 1x1 tile:
+/// 1% coal, 1% iron, 3% exposed stone, 5% dirt and 90% grass.
 pub fn procedural_tile(world: TileCoord, seed: u64) -> Tile {
     match terrain_hash(world.x, world.y, seed) % 100 {
         0 => Tile::Coal,
         1 => Tile::Iron,
+        2..=4 => Tile::Stone,
+        5..=9 => Tile::Dirt,
         _ => Tile::Grass,
     }
 }
@@ -404,11 +406,13 @@ mod tests {
     }
 
     #[test]
-    fn procedural_terrain_is_deterministic_with_rare_single_tile_ores() {
+    fn procedural_terrain_is_deterministic_with_stone_and_dirt_tiles() {
         let first = Terrain::with_seed(12345);
         let second = Terrain::with_seed(12345);
         let mut coal = 0usize;
         let mut iron = 0usize;
+        let mut stone = 0usize;
+        let mut dirt = 0usize;
         let mut grass = 0usize;
         const SAMPLE_SIDE: usize = 1_000;
         let total = SAMPLE_SIDE * SAMPLE_SIDE;
@@ -421,23 +425,20 @@ mod tests {
                 match tile {
                     Tile::Coal => coal += 1,
                     Tile::Iron => iron += 1,
+                    Tile::Stone => stone += 1,
+                    Tile::Dirt => dirt += 1,
                     Tile::Grass => grass += 1,
                     _ => panic!("unexpected procedural tile"),
                 }
             }
         }
 
-        let coal_ratio = coal as f64 / total as f64;
-        let iron_ratio = iron as f64 / total as f64;
-        assert!(
-            (0.009..0.011).contains(&coal_ratio),
-            "coal ratio: {coal_ratio:.4}"
-        );
-        assert!(
-            (0.009..0.011).contains(&iron_ratio),
-            "iron ratio: {iron_ratio:.4}"
-        );
-        assert_eq!(grass + coal + iron, total);
+        let ratio = |count: usize| count as f64 / total as f64;
+        assert!((0.009..0.011).contains(&ratio(coal)), "coal: {:.4}", ratio(coal));
+        assert!((0.009..0.011).contains(&ratio(iron)), "iron: {:.4}", ratio(iron));
+        assert!((0.029..0.031).contains(&ratio(stone)), "stone: {:.4}", ratio(stone));
+        assert!((0.049..0.051).contains(&ratio(dirt)), "dirt: {:.4}", ratio(dirt));
+        assert_eq!(coal + iron + stone + dirt + grass, total);
         assert_eq!(
             first.chunk_count(),
             0,
