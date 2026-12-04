@@ -44,9 +44,13 @@ cargo fmt --all -- --check
 
 - **WASD:** movimentar o jogador.
 - **Scroll do mouse:** aproximar e afastar a câmera.
-- **Z:** adicionar manualmente uma onda de até 1.000 zumbis de teste (limite total atual: 1.000).
+- **Z:** adicionar rapidamente uma onda de 1.000 zumbis.
 - **X:** remover todos os zumbis de teste.
-- **Esc:** fechar a janela.
+- **Esc:** abrir/fechar o menu de pausa.
+- **Menu de pausa:** clicar no campo, digitar a quantidade e pressionar **Enter** ou clicar em **ADICIONAR ZUMBIS**. Também é possível clicar em **VOLTAR AO JOGO** para retomar.
+- **Alt + F4:** fechar a janela.
+
+O menu pausa o jogador, o relógio de dia/noite e a simulação dos zumbis. A quantidade pode ser definida de 1 até o limite simultâneo de **50.000 zumbis**; o jogo rejeita valores que excedam o espaço restante.
 
 ### Ciclo de dia e noite
 
@@ -63,8 +67,8 @@ A iluminação ambiente altera a cor do fundo e da grade de referência, incluin
 
 ### Zumbis e navegação por flow field
 
-- O jogo inicia com **zero zumbis**. Eles só aparecem quando o usuário pressiona **Z**; pressionar novamente adiciona outra onda até o limite de teste.
-- Cada onda cria até 1.000 zumbis distribuídos ao redor do jogador. **X** limpa a população.
+- O jogo inicia com **zero zumbis**. Não existe spawn natural ou automático. Eles aparecem somente por ação manual no menu de pausa ou pelo atalho **Z**.
+- O atalho **Z** adiciona uma onda de 1.000 zumbis; o menu de pausa permite informar uma quantidade específica de 1 até o limite de 50.000 simultâneos. **X** limpa a população.
 - Os zumbis são organizados em hordas contíguas de até **50 entidades**, mantendo a arquitetura preparada para grupos com destinos próprios.
 - As hordas que perseguem o mesmo destino compartilham um único flow field. O campo é calculado do destino para o restante da área usando Dijkstra reverso com custos cardinais/diagonais; cada zumbi consulta a direção local em O(1), sem executar A* individualmente.
 - O campo possui células de navegação de 128 unidades e uma região de 97 × 97 células. Só é reconstruído quando o jogador muda de célula de navegação ou quando a revisão da malha de navegação muda.
