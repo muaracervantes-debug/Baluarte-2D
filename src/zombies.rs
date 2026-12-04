@@ -583,6 +583,19 @@ mod tests {
     }
 
     #[test]
+    fn zombies_inside_the_goal_cell_keep_moving_toward_the_player() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_wave(Vec2::ZERO);
+        let start = Vec2::new(80.0, 80.0);
+        crowd.positions[0] = start;
+        crowd.previous_positions[0] = start;
+
+        crowd.update(0.05, Vec2::ZERO);
+
+        assert!(crowd.positions[0].length() < start.length());
+    }
+
+    #[test]
     fn clear_keeps_the_crowd_ready_for_reuse() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_wave(Vec2::ZERO);
