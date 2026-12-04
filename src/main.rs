@@ -270,7 +270,7 @@ impl ApplicationHandler for App {
                     || self.last_title_zombie_count != Some(zombie_count)
                 {
                     window.set_title(&format!(
-                        "Baluarte 2D | {} | {} | Zumbis: {} | Z: +1000 | X: limpar | Scroll zoom",
+                        "Baluarte 2D | {} | {} | Zumbis: {} | Z: +1000 | X: limpar | Esc: pausar",
                         self.day_night.time_string(),
                         self.day_night.period().label(),
                         zombie_count
