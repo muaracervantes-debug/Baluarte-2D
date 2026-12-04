@@ -741,7 +741,7 @@ fn prepare_scenario(
                 vec![
                     "Uses a distributed deterministic grid and nine successive walls with alternating openings.",
                     "The wall chain is placed beyond all initial zombie positions and before the distant target.",
-                    "This scenario is intended to create portal demand above the eight-entry portal Flow Field cache; verify the measured distinct_portal_count and misses.",
+                    "This scenario creates multiple distinct portal routes; compare distinct_portal_count, cache capacity and misses to evaluate bounded-cache pressure.",
                 ],
             )
         }
@@ -948,15 +948,19 @@ mod benchmark_scenario_tests {
 
     #[test]
     fn many_portals_scenario_exceeds_the_portal_cache_without_stranding_zombies() {
+        // Keep this regression test independent from the production default.
+        // The scenario currently exposes 16 distinct portals; a small test cache
+        // proves eviction/overflow behavior while production can use a larger LRU.
+        let test_cache_capacity = 8;
         let mut setup = prepare_scenario(
             Scenario::ManyPortals,
             20_000,
-            zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
+            test_cache_capacity,
         )
         .unwrap();
         setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
         let diagnostics = setup.crowd.diagnostics();
-        let capacity = zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY;
+        let capacity = test_cache_capacity;
 
         assert!(diagnostics.source_sector_count > 0);
         assert!(
