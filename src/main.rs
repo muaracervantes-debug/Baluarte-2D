@@ -10,6 +10,7 @@ mod zombies;
 
 use std::{sync::Arc, time::Instant};
 
+use baluarte_2d::Terrain;
 use glam::Vec2;
 
 use build_menu::{BuildMenu, BuildMenuAction};
@@ -42,6 +43,7 @@ struct App {
     pause_menu: PauseMenu,
     build_menu: BuildMenu,
     resources: ResourceInventory,
+    terrain: Terrain,
     performance: PerformanceMonitor,
     day_night: DayNightCycle,
     night_wave_director: NightWaveDirector,
@@ -64,6 +66,7 @@ impl Default for App {
             pause_menu: PauseMenu::default(),
             build_menu: BuildMenu::default(),
             resources: ResourceInventory::default(),
+            terrain: Terrain::new(),
             performance: PerformanceMonitor::new(),
             day_night: DayNightCycle::default(),
             night_wave_director: NightWaveDirector::default(),
@@ -437,6 +440,11 @@ impl ApplicationHandler for App {
                         self.zombies
                             .update(ZOMBIE_FIXED_STEP, self.player.position());
 
+                        let mined = self
+                            .build_menu
+                            .update_mineradoras(ZOMBIE_FIXED_STEP, &self.terrain);
+                        self.resources.add(mined);
+
                         let destroyed = self
                             .build_menu
                             .update_zombie_attacks(ZOMBIE_FIXED_STEP, &self.zombies);
@@ -506,6 +514,7 @@ impl ApplicationHandler for App {
                         self.pause_menu.is_paused().then_some(&self.pause_menu),
                         &self.build_menu,
                         &self.resources,
+                        &self.terrain,
                     );
                 }
             }
