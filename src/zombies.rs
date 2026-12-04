@@ -390,7 +390,8 @@ impl ZombieCrowd {
             self.flow_field = Some(FlowField::build(target_cell, &self.navigation));
         }
         self.rebuild_spatial_hash();
-        self.next_velocities.resize(self.len(), Vec2::ZERO);
+        let zombie_count = self.positions.len();
+        self.next_velocities.resize(zombie_count, Vec2::ZERO);
         let flow_field = self.flow_field.as_ref().expect("flow field was initialized");
 
         // Hordes are processed as contiguous ranges. All currently use the same
@@ -421,7 +422,7 @@ impl ZombieCrowd {
 
         // Apply movement in a second pass so all separation queries observe the
         // same pre-step positions rather than partially updated entities.
-        for index in 0..self.len() {
+        for index in 0..zombie_count {
             self.previous_positions[index] = self.positions[index];
             self.velocities[index] = self.next_velocities[index];
             self.positions[index] += self.velocities[index] * delta_seconds;
