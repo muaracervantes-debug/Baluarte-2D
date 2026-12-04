@@ -189,12 +189,7 @@ impl App {
                     self.zombies
                         .set_navigation_cell_blocked(cell.x, cell.y, false);
                 }
-                log::info!(
-                    "{:?} removed from ({}, {}).",
-                    kind,
-                    anchor.x,
-                    anchor.y
-                );
+                log::info!("{:?} removed from ({}, {}).", kind, anchor.x, anchor.y);
             }
         }
     }

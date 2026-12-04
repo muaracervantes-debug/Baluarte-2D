@@ -677,13 +677,10 @@ impl ZombieCrowd {
                     y: bucket_y,
                 };
                 if let Some(indices) = self.spatial_buckets.get(&bucket) {
-                    if indices
-                        .iter()
-                        .any(|&index| {
-                            self.alive[index] != 0
-                                && NavCell::from_world(self.positions[index]) == target
-                        })
-                    {
+                    if indices.iter().any(|&index| {
+                        self.alive[index] != 0
+                            && NavCell::from_world(self.positions[index]) == target
+                    }) {
                         return true;
                     }
                 }
@@ -1317,16 +1314,17 @@ impl ZombieCrowd {
                 });
         } else {
             for index in 0..zombie_count {
-                self.next_velocities[index] = if self.alive[index] != 0 && self.collision_due[index] != 0 {
-                    Self::collision_correction_from(
-                        &self.positions,
-                        &self.spatial_buckets,
-                        index,
-                        self.positions[index],
-                    )
-                } else {
-                    Vec2::ZERO
-                };
+                self.next_velocities[index] =
+                    if self.alive[index] != 0 && self.collision_due[index] != 0 {
+                        Self::collision_correction_from(
+                            &self.positions,
+                            &self.spatial_buckets,
+                            index,
+                            self.positions[index],
+                        )
+                    } else {
+                        Vec2::ZERO
+                    };
             }
             for index in 0..zombie_count {
                 if self.alive[index] == 0 {
@@ -1474,7 +1472,7 @@ impl ZombieCrowd {
                 .filter_map(|(index, (position, &is_alive))| {
                     if is_alive == 0 {
                         return None;
-                    } 
+                    }
                     Some((index, position))
                 })
                 .map(|(index, position)| {
@@ -1956,7 +1954,10 @@ mod tests {
             SectorNavigator::sector_of(NavCell { x: -1, y: -8 }),
             (-1, -1)
         );
-        assert_eq!(SectorNavigator::sector_of(NavCell { x: -33, y: 7 }), (-2, 0));
+        assert_eq!(
+            SectorNavigator::sector_of(NavCell { x: -33, y: 7 }),
+            (-2, 0)
+        );
     }
 
     #[test]
@@ -2157,10 +2158,7 @@ mod tests {
             Some(Vec2::new(150.0, 0.0))
         );
         assert_eq!(crowd.len(), 1);
-        assert_eq!(
-            crowd.kill_nearest_zombie_in_range(Vec2::ZERO, 200.0),
-            None
-        );
+        assert_eq!(crowd.kill_nearest_zombie_in_range(Vec2::ZERO, 200.0), None);
         assert_eq!(crowd.len(), 1);
     }
 
