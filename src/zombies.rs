@@ -1660,7 +1660,7 @@ mod tests {
     fn nearby_player_cells_share_a_flow_field_anchor() {
         let a = NavCell { x: 0, y: 0 }.flow_anchor();
         let b = NavCell { x: 1, y: 1 }.flow_anchor();
-        let c = NavCell { x: 2, y: 0 }.flow_anchor();
+        let c = NavCell { x: 8, y: 0 }.flow_anchor();
         assert_eq!(a, b);
         assert_ne!(a, c);
 
@@ -1865,7 +1865,7 @@ mod tests {
             .unwrap();
         let portal = NavCell::from_world(waypoint);
         assert!(navigation.is_walkable(portal));
-        assert_eq!(SectorNavigator::sector_of(portal), (-2, 0));
+        assert_eq!(SectorNavigator::sector_of(portal), (0, 0));
     }
 
     #[test]
@@ -1881,11 +1881,13 @@ mod tests {
         let start = navigator
             .node_for_cell(NavCell { x: 3, y: 3 }, &navigation)
             .unwrap();
-        let goal = navigator
-            .node_for_cell(NavCell { x: 12, y: 3 }, &navigation)
-            .unwrap();
+        let goal_cell = NavCell {
+            x: NAV_SECTOR_SIZE + 4,
+            y: 3,
+        };
+        let goal = navigator.node_for_cell(goal_cell, &navigation).unwrap();
         assert!(navigator
-            .route_waypoint(start, goal, NavCell { x: 12, y: 3 }, &navigation)
+            .route_waypoint(start, goal, goal_cell, &navigation)
             .is_none());
     }
 
@@ -1954,7 +1956,7 @@ mod tests {
             SectorNavigator::sector_of(NavCell { x: -1, y: -8 }),
             (-1, -1)
         );
-        assert_eq!(SectorNavigator::sector_of(NavCell { x: -9, y: 7 }), (-2, 0));
+        assert_eq!(SectorNavigator::sector_of(NavCell { x: -33, y: 7 }), (-2, 0));
     }
 
     #[test]
@@ -2079,33 +2081,33 @@ mod tests {
 
         // Enclose the map region so the route cannot walk around the wall's
         // endpoints. The only crossing from sector 0 to sector 1 is y=5.
-        for x in -8..=24 {
+        for x in -8..=56 {
             navigation.set_blocked(x, -17, true);
             navigation.set_blocked(x, 17, true);
         }
         for y in -17..=17 {
             navigation.set_blocked(-8, y, true);
-            navigation.set_blocked(24, y, true);
+            navigation.set_blocked(56, y, true);
         }
         for y in -16..=16 {
             if y != 5 {
-                navigation.set_blocked(8, y, true);
+                navigation.set_blocked(32, y, true);
             }
         }
 
         let mut navigator = SectorNavigator::default();
         let start = navigator
-            .node_for_cell(NavCell { x: 3, y: 3 }, &navigation)
+            .node_for_cell(NavCell { x: 24, y: 3 }, &navigation)
             .unwrap();
         let goal = navigator
-            .node_for_cell(NavCell { x: 12, y: 3 }, &navigation)
+            .node_for_cell(NavCell { x: 40, y: 3 }, &navigation)
             .unwrap();
         let waypoint = navigator
-            .route_waypoint(start, goal, NavCell { x: 12, y: 3 }, &navigation)
+            .route_waypoint(start, goal, NavCell { x: 40, y: 3 }, &navigation)
             .expect("the single portal should connect the sectors");
         let portal = NavCell::from_world(waypoint);
 
-        assert_eq!(portal, NavCell { x: 8, y: 5 });
+        assert_eq!(portal, NavCell { x: 32, y: 5 });
         assert!(navigation.is_walkable(portal));
     }
 
