@@ -21,7 +21,7 @@ const NAV_CELL_SIZE: f32 = NAV_CELL_WORLD_SIZE;
 const FLOW_FIELD_RADIUS: i32 = 48;
 const FLOW_FIELD_WIDTH: usize = (FLOW_FIELD_RADIUS as usize) * 2 + 1;
 const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
-// Reuse one destination field while the player moves inside a 2x2 nav-cell sector.
+// Reuse one destination field while the player moves inside an 8x8-cell sector.
 const FLOW_TARGET_SECTOR_SIZE: i32 = 8;
 const FLOW_FIELD_CACHE_CAPACITY: usize = 4;
 pub const PORTAL_FLOW_FIELD_CACHE_CAPACITY: usize = 64;
