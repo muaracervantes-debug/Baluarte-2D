@@ -206,7 +206,7 @@ impl<'a> SectorNavigator<'a> {
     }
 
     fn heuristic(a: SectorNode, b: SectorNode) -> u32 {
-        (a.x.abs_diff(b.x) + a.y.abs_diff(b.y)).saturating_mul(100)
+        a.x.abs_diff(b.x).saturating_add(a.y.abs_diff(b.y)).saturating_mul(100)
     }
 
     /// Searches the graph of connected sector-components. An edge exists only
@@ -271,7 +271,7 @@ impl<'a> SectorNavigator<'a> {
                     let next_cost = cost.saturating_add(100);
                     if next_cost < costs.get(&next).copied().unwrap_or(u32::MAX) {
                         costs.insert(next, next_cost);
-                        previous.insert(next, (current, cell));
+                        previous.insert(next, (current, neighbor));
                         open.push(Reverse((
                             next_cost.saturating_add(Self::heuristic(next, goal)),
                             next_cost,
@@ -1341,7 +1341,7 @@ mod tests {
             .unwrap();
         let portal = NavCell::from_world(waypoint);
         assert!(navigation.is_walkable(portal));
-        assert_eq!(SectorNavigator::sector_of(portal), (-3, 0));
+        assert_eq!(SectorNavigator::sector_of(portal), (-2, 0));
     }
 
     #[test]
