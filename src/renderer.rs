@@ -8,7 +8,7 @@ use glam::Vec2;
 use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
-    build_menu::{BuildMenu, BuildMenuLayout, WallCell},
+    build_menu::{BuildMenu, BuildMenuLayout, BuildingKind, GridCell, PlacedStructure},
     game::{Camera, Player},
     metrics::PerformanceSnapshot,
     pause_menu::{PauseMenu, UiRect},
@@ -392,9 +392,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             self.vertices.len()
         } else {
             build_world_vertices(&mut self.vertices, camera, viewport, lighting);
-            append_placed_walls(&mut self.vertices, camera, viewport, build_menu.walls());
-            if let Some(preview) = build_menu.preview_wall(viewport, camera) {
-                append_wall_preview(&mut self.vertices, camera, viewport, preview);
+            append_placed_structures(&mut self.vertices, camera, viewport, build_menu);
+            if let Some((kind, anchor)) = build_menu.preview(viewport, camera) {
+                append_structure_preview(&mut self.vertices, camera, viewport, kind, anchor);
             }
             let grid_vertex_count = self.vertices.len();
             build_zombie_instances(
@@ -640,33 +640,37 @@ const WALL_PREVIEW_BORDER: [f32; 4] = [0.92, 0.62, 0.12, 1.0];
 const WALL_PREVIEW_FILL: [f32; 4] = [0.66, 0.46, 0.14, 1.0];
 
 /// Appends only walls intersecting the current camera bounds.
-fn append_placed_walls(
+fn append_placed_structures(
     vertices: &mut Vec<Vertex>,
     camera: &Camera,
     viewport: Vec2,
-    walls: &[WallCell],
+    menu: &BuildMenu,
 ) {
     let half_view = camera.half_view_size(viewport);
     let min_world = camera.position() - half_view;
     let max_world = camera.position() + half_view;
-    let wall_size = zombies::NAV_CELL_WORLD_SIZE;
 
-    for &wall in walls {
-        let center = wall.world_center();
-        let half = wall_size * 0.5;
-        if center.x + half < min_world.x
-            || center.x - half > max_world.x
-            || center.y + half < min_world.y
-            || center.y - half > max_world.y
+    for (anchor, structure) in menu.structures() {
+        let center = structure.kind.world_center(anchor);
+        let half_size = structure.kind.world_size() * 0.5;
+        if center.x + half_size < min_world.x
+            || center.x - half_size > max_world.x
+            || center.y + half_size < min_world.y
+            || center.y - half_size > max_world.y
         {
             continue;
         }
-        append_wall_visual(vertices, camera, viewport, center);
+
+        match structure.kind {
+            BuildingKind::Wall => append_wall_visual(vertices, camera, viewport, center),
+            BuildingKind::Turret => append_turret_visual(vertices, camera, viewport, center),
+        }
     }
 }
 
 fn append_wall_visual(vertices: &mut Vec<Vertex>, camera: &Camera, viewport: Vec2, center: Vec2) {
-    let wall_size = zombies::NAV_CELL_WORLD_SIZE;
+    // A wall occupies exactly 2x2 construction cells: 64x64 world units.
+    let wall_size = BuildingKind::Wall.world_size();
     append_world_rect(
         vertices,
         camera,
@@ -680,23 +684,23 @@ fn append_wall_visual(vertices: &mut Vec<Vertex>, camera: &Camera, viewport: Vec
         camera,
         viewport,
         center,
-        Vec2::splat(wall_size - 14.0),
+        Vec2::splat(wall_size - 8.0),
         WALL_BODY_COLOR,
     );
     append_world_rect(
         vertices,
         camera,
         viewport,
-        center + Vec2::new(0.0, 18.0),
-        Vec2::new(wall_size - 14.0, 4.0),
+        center + Vec2::new(0.0, 12.0),
+        Vec2::new(wall_size - 8.0, 3.0),
         WALL_MORTAR_COLOR,
     );
     append_world_rect(
         vertices,
         camera,
         viewport,
-        center + Vec2::new(0.0, -18.0),
-        Vec2::new(wall_size - 14.0, 4.0),
+        center + Vec2::new(0.0, -12.0),
+        Vec2::new(wall_size - 8.0, 3.0),
         WALL_MORTAR_COLOR,
     );
     append_world_rect(
@@ -704,19 +708,64 @@ fn append_wall_visual(vertices: &mut Vec<Vertex>, camera: &Camera, viewport: Vec
         camera,
         viewport,
         center,
-        Vec2::new(4.0, wall_size - 14.0),
+        Vec2::new(3.0, wall_size - 8.0),
         WALL_MORTAR_COLOR,
     );
 }
 
-fn append_wall_preview(
+const TURRET_BASE_COLOR: [f32; 4] = [0.12, 0.16, 0.18, 1.0];
+const TURRET_BODY_COLOR: [f32; 4] = [0.24, 0.40, 0.31, 1.0];
+const TURRET_BARREL_COLOR: [f32; 4] = [0.58, 0.65, 0.58, 1.0];
+
+fn append_turret_visual(vertices: &mut Vec<Vertex>, camera: &Camera, viewport: Vec2, center: Vec2) {
+    let size = BuildingKind::Turret.world_size();
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center,
+        Vec2::splat(size - 2.0),
+        TURRET_BASE_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center,
+        Vec2::splat(size - 10.0),
+        TURRET_BODY_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center,
+        Vec2::splat(12.0),
+        WALL_BORDER_COLOR,
+    );
+    append_world_rect(
+        vertices,
+        camera,
+        viewport,
+        center + Vec2::new(10.0, 0.0),
+        Vec2::new(12.0, 4.0),
+        TURRET_BARREL_COLOR,
+    );
+}
+
+fn append_structure_preview(
     vertices: &mut Vec<Vertex>,
     camera: &Camera,
     viewport: Vec2,
-    cell: WallCell,
+    kind: BuildingKind,
+    anchor: GridCell,
 ) {
-    let center = cell.world_center();
-    let size = zombies::NAV_CELL_WORLD_SIZE;
+    let center = kind.world_center(anchor);
+    let size = kind.world_size();
+    let color = match kind {
+        BuildingKind::Wall => WALL_PREVIEW_FILL,
+        BuildingKind::Turret => [0.45, 0.78, 0.48, 1.0],
+    };
     append_world_rect(
         vertices,
         camera,
@@ -730,8 +779,8 @@ fn append_wall_preview(
         camera,
         viewport,
         center,
-        Vec2::splat(size - 14.0),
-        WALL_PREVIEW_FILL,
+        Vec2::splat((size - 6.0).max(4.0)),
+        color,
     );
 }
 
@@ -762,21 +811,48 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
         layout.panel.center_x(),
         layout.panel.top + 22.0 * scale,
         "CONSTRUCAO",
-        2.0 * scale,
+        1.8 * scale,
         BUILD_MENU_TEXT_COLOR,
     );
 
-    let hovered = layout.wall_button.contains(menu.cursor_position());
+    append_build_slot(
+        vertices,
+        viewport,
+        layout.wall_button,
+        BuildingKind::Wall,
+        menu,
+        scale,
+    );
+    append_build_slot(
+        vertices,
+        viewport,
+        layout.turret_button,
+        BuildingKind::Turret,
+        menu,
+        scale,
+    );
+}
+
+fn append_build_slot(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    button: UiRect,
+    kind: BuildingKind,
+    menu: &BuildMenu,
+    scale: f32,
+) {
+    let hovered = button.contains(menu.cursor_position());
+    let selected = menu.selected() == Some(kind);
     append_screen_rect(
         vertices,
         viewport,
         UiRect {
-            left: layout.wall_button.left - 2.0 * scale,
-            top: layout.wall_button.top - 2.0 * scale,
-            width: layout.wall_button.width + 4.0 * scale,
-            height: layout.wall_button.height + 4.0 * scale,
+            left: button.left - 2.0 * scale,
+            top: button.top - 2.0 * scale,
+            width: button.width + 4.0 * scale,
+            height: button.height + 4.0 * scale,
         },
-        if hovered {
+        if selected || hovered {
             BUILD_MENU_ACCENT_COLOR
         } else {
             WALL_BORDER_COLOR
@@ -785,7 +861,7 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
     append_screen_rect(
         vertices,
         viewport,
-        layout.wall_button,
+        button,
         if hovered {
             BUILD_MENU_BUTTON_HOVER
         } else {
@@ -793,49 +869,86 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
         },
     );
 
-    let icon_size = 42.0 * scale;
-    let icon_left = layout.wall_button.left + (layout.wall_button.width - icon_size) * 0.5;
-    let icon_top = layout.wall_button.top + (layout.wall_button.height - icon_size) * 0.5;
-    append_screen_rect(
-        vertices,
-        viewport,
-        UiRect {
-            left: icon_left,
-            top: icon_top,
-            width: icon_size,
-            height: icon_size,
-        },
-        WALL_BORDER_COLOR,
-    );
-    append_screen_rect(
-        vertices,
-        viewport,
-        UiRect {
-            left: icon_left + 4.0 * scale,
-            top: icon_top + 4.0 * scale,
-            width: icon_size - 8.0 * scale,
-            height: icon_size - 8.0 * scale,
-        },
-        WALL_BODY_COLOR,
-    );
-    append_screen_rect(
-        vertices,
-        viewport,
-        UiRect {
-            left: icon_left + 4.0 * scale,
-            top: icon_top + 20.0 * scale,
-            width: icon_size - 8.0 * scale,
-            height: 3.0 * scale,
-        },
-        WALL_MORTAR_COLOR,
-    );
+    match kind {
+        BuildingKind::Wall => {
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 18.0 * scale,
+                    top: button.top + 7.0 * scale,
+                    width: 28.0 * scale,
+                    height: 26.0 * scale,
+                },
+                WALL_BORDER_COLOR,
+            );
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 21.0 * scale,
+                    top: button.top + 10.0 * scale,
+                    width: 22.0 * scale,
+                    height: 20.0 * scale,
+                },
+                WALL_BODY_COLOR,
+            );
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 21.0 * scale,
+                    top: button.top + 19.0 * scale,
+                    width: 22.0 * scale,
+                    height: 2.5 * scale,
+                },
+                WALL_MORTAR_COLOR,
+            );
+        }
+        BuildingKind::Turret => {
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 17.0 * scale,
+                    top: button.top + 14.0 * scale,
+                    width: 30.0 * scale,
+                    height: 22.0 * scale,
+                },
+                TURRET_BASE_COLOR,
+            );
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 22.0 * scale,
+                    top: button.top + 17.0 * scale,
+                    width: 20.0 * scale,
+                    height: 16.0 * scale,
+                },
+                TURRET_BODY_COLOR,
+            );
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: button.left + 39.0 * scale,
+                    top: button.top + 21.0 * scale,
+                    width: 14.0 * scale,
+                    height: 4.0 * scale,
+                },
+                TURRET_BARREL_COLOR,
+            );
+        }
+    }
+
     append_centered_text(
         vertices,
         viewport,
-        layout.wall_button.center_x(),
-        layout.wall_button.top + layout.wall_button.height + 7.0 * scale,
-        "MURO",
-        1.6 * scale,
+        button.center_x(),
+        button.top + 43.0 * scale,
+        kind.label(),
+        1.0 * scale,
         BUILD_MENU_TEXT_COLOR,
     );
 }
@@ -845,9 +958,9 @@ fn append_build_hint(vertices: &mut Vec<Vertex>, viewport: Vec2) {
         .min(viewport.y / 720.0)
         .clamp(0.65, 1.25);
     let panel = UiRect {
-        left: (viewport.x - 390.0 * scale) * 0.5,
+        left: (viewport.x - 470.0 * scale) * 0.5,
         top: viewport.y - 68.0 * scale,
-        width: 390.0 * scale,
+        width: 470.0 * scale,
         height: 54.0 * scale,
     };
     append_screen_rect(vertices, viewport, panel, BUILD_MENU_PANEL_COLOR);
@@ -856,8 +969,8 @@ fn append_build_hint(vertices: &mut Vec<Vertex>, viewport: Vec2) {
         viewport,
         panel.center_x(),
         panel.top + 5.0 * scale,
-        "CLIQUE PARA COLOCAR MURO",
-        1.55 * scale,
+        "BOTAO DIREITO: CONSTRUIR",
+        1.4 * scale,
         BUILD_MENU_TEXT_COLOR,
     );
     append_centered_text(
@@ -865,8 +978,8 @@ fn append_build_hint(vertices: &mut Vec<Vertex>, viewport: Vec2) {
         viewport,
         panel.center_x(),
         panel.top + 30.0 * scale,
-        "BOTAO DIREITO CANCELA",
-        1.35 * scale,
+        "BOTAO ESQUERDO: REMOVER",
+        1.4 * scale,
         PAUSE_MUTED_TEXT_COLOR,
     );
 }
