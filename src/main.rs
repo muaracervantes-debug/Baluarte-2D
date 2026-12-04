@@ -74,9 +74,8 @@ impl App {
                 "A quantidade informada excede a capacidade endereçável.".to_owned()
             })?;
 
-        self.render_positions.clear();
         self.render_positions
-            .try_reserve(required_render_capacity)
+            .try_reserve(required_render_capacity.saturating_sub(self.render_positions.capacity()))
             .map_err(|error| format!("Falha ao reservar memória para a renderização: {error}"))?;
 
         let added = self
@@ -87,6 +86,22 @@ impl App {
         Ok(added)
     }
 
+    /// Sets the population to the exact requested amount, replacing the old one.
+    fn set_zombie_count(&mut self, requested: usize) -> Result<usize, String> {
+        self.render_positions.clear();
+        self.zombies.clear();
+
+        self.render_positions
+            .try_reserve(requested.saturating_sub(self.render_positions.capacity()))
+            .map_err(|error| format!("Falha ao reservar memória para a renderização: {error}"))?;
+
+        self.zombies
+            .spawn_debug_zombies(self.player.position(), requested)
+            .map_err(|error| format!("Memória insuficiente para criar os zumbis: {error}"))?;
+
+        Ok(self.zombies.len())
+    }
+
     fn handle_pause_action(&mut self, action: PauseMenuAction) {
         match action {
             PauseMenuAction::None => {}
@@ -95,12 +110,12 @@ impl App {
                 self.simulation_accumulator = 0.0;
                 log::info!("Resumed the game from the pause menu.");
             }
-            PauseMenuAction::Spawn(requested) => match self.spawn_zombies(requested) {
+            PauseMenuAction::Spawn(requested) => match self.set_zombie_count(requested) {
                 Ok(added) => {
                     self.pause_menu
-                        .set_message(format!("ADICIONADOS {added} ZUMBIS"));
+                        .set_message(format!("POPULACAO DEFINIDA: {added} ZUMBIS"));
                     log::info!(
-                        "Pause menu spawned {added} zombies; total: {} in {} hordes.",
+                        "Pause menu set population to {added} zombies across {} hordes.",
                         self.zombies.len(),
                         self.zombies.horde_count()
                     );
