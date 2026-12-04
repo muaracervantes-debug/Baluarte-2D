@@ -285,12 +285,10 @@ impl BuildMenu {
             }
 
             let center = BuildingKind::Turret.world_center(anchor);
-            if zombies
-                .kill_nearest_zombie_in_range(center, range)
-                .is_some()
-            {
-                structure.fire_cooldown = TURRET_FIRE_INTERVAL_SECONDS;
-            }
+            // Check at a fixed cadence even when no target is currently in
+            // range, so idle turrets do not scan their full radius every tick.
+            zombies.kill_nearest_zombie_in_range(center, range);
+            structure.fire_cooldown = TURRET_FIRE_INTERVAL_SECONDS;
         }
     }
 
