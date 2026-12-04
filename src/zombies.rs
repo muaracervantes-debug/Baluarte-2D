@@ -640,12 +640,7 @@ impl ZombieCrowd {
 
     /// Marks one world-space navigation cell as blocked/unblocked by a building.
     /// The normal navigation revision mechanism invalidates dependent caches.
-    pub fn set_navigation_cell_blocked(
-        &mut self,
-        cell_x: i32,
-        cell_y: i32,
-        blocked: bool,
-    ) -> bool {
+    pub fn set_navigation_cell_blocked(&mut self, cell_x: i32, cell_y: i32, blocked: bool) -> bool {
         self.navigation.set_blocked(cell_x, cell_y, blocked)
     }
 
@@ -656,7 +651,10 @@ impl ZombieCrowd {
         let buckets_per_cell = (NAV_CELL_WORLD_SIZE / SPATIAL_CELL_SIZE) as i32;
         let first_x = cell_x.saturating_mul(buckets_per_cell);
         let first_y = cell_y.saturating_mul(buckets_per_cell);
-        let target = NavCell { x: cell_x, y: cell_y };
+        let target = NavCell {
+            x: cell_x,
+            y: cell_y,
+        };
 
         for bucket_y in first_y..first_y.saturating_add(buckets_per_cell) {
             for bucket_x in first_x..first_x.saturating_add(buckets_per_cell) {
@@ -998,10 +996,7 @@ impl ZombieCrowd {
                         };
                         if (NavCell::from_world(position) == target_cell
                             || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
-                            && navigation.has_clear_line(
-                                NavCell::from_world(position),
-                                target_cell,
-                            )
+                            && navigation.has_clear_line(NavCell::from_world(position), target_cell)
                         {
                             desired = to_target.normalize_or_zero();
                         }
@@ -1055,10 +1050,9 @@ impl ZombieCrowd {
                     };
                 if (NavCell::from_world(position) == target_cell
                     || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
-                    && self.navigation.has_clear_line(
-                        NavCell::from_world(position),
-                        target_cell,
-                    )
+                    && self
+                        .navigation
+                        .has_clear_line(NavCell::from_world(position), target_cell)
                 {
                     desired = to_target.normalize_or_zero();
                 }

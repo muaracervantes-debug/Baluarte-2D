@@ -151,7 +151,8 @@ impl App {
                     return;
                 }
                 if self.build_menu.add_wall(cell) {
-                    self.zombies.set_navigation_cell_blocked(cell.x, cell.y, true);
+                    self.zombies
+                        .set_navigation_cell_blocked(cell.x, cell.y, true);
                     log::info!(
                         "Wall placed at navigation cell ({}, {}) / world center {:?}.",
                         cell.x,

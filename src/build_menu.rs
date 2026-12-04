@@ -4,11 +4,7 @@ use std::collections::HashSet;
 
 use glam::Vec2;
 
-use crate::{
-    game::Camera,
-    pause_menu::UiRect,
-    zombies::NAV_CELL_WORLD_SIZE,
-};
+use crate::{game::Camera, pause_menu::UiRect, zombies::NAV_CELL_WORLD_SIZE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WallCell {
@@ -162,8 +158,7 @@ impl BuildMenu {
         let viewport = viewport.max(Vec2::ONE);
         let offset = self.cursor_position - viewport * 0.5;
         // Screen Y grows downwards while world Y grows upwards.
-        let world = camera.position()
-            + Vec2::new(offset.x, -offset.y) / camera.zoom().max(0.001);
+        let world = camera.position() + Vec2::new(offset.x, -offset.y) / camera.zoom().max(0.001);
         WallCell {
             x: (world.x / NAV_CELL_WORLD_SIZE).floor() as i32,
             y: (world.y / NAV_CELL_WORLD_SIZE).floor() as i32,
