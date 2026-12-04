@@ -140,7 +140,7 @@ impl Chunk {
     }
 }
 
-/// Stable coordinate hash used for 2x2 ore deposits (small veins).
+/// Stable coordinate hash used to generate each terrain tile independently.
 fn terrain_hash(x: i32, y: i32, seed: u64) -> u64 {
     let mut value = seed
         ^ (x as u32 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -150,14 +150,12 @@ fn terrain_hash(x: i32, y: i32, seed: u64) -> u64 {
     value ^ (value >> 31)
 }
 
-/// 3% coal veins, 3% iron veins and 94% grass. Each vein fills an aligned
-/// 2x2 patch, making it possible for one 2x2 mineradora to cover multiple ore cells.
+/// 1% coal, 1% iron and 98% grass. Each world tile is hashed independently,
+/// so ore deposits occupy exactly one 1x1 tile instead of forming 2x2 patches.
 pub fn procedural_tile(world: TileCoord, seed: u64) -> Tile {
-    let region_x = world.x.div_euclid(2);
-    let region_y = world.y.div_euclid(2);
-    match terrain_hash(region_x, region_y, seed) % 100 {
-        0..=2 => Tile::Coal,
-        3..=5 => Tile::Iron,
+    match terrain_hash(world.x, world.y, seed) % 100 {
+        0 => Tile::Coal,
+        1 => Tile::Iron,
         _ => Tile::Grass,
     }
 }
@@ -406,14 +404,17 @@ mod tests {
     }
 
     #[test]
-    fn procedural_terrain_is_deterministic_and_contains_both_ores() {
+    fn procedural_terrain_is_deterministic_with_rare_single_tile_ores() {
         let first = Terrain::with_seed(12345);
         let second = Terrain::with_seed(12345);
-        let mut coal = 0;
-        let mut iron = 0;
-        let mut grass = 0;
-        for y in -100..100 {
-            for x in -100..100 {
+        let mut coal = 0usize;
+        let mut iron = 0usize;
+        let mut grass = 0usize;
+        const SAMPLE_SIDE: usize = 1_000;
+        let total = SAMPLE_SIDE * SAMPLE_SIDE;
+
+        for y in -500..500 {
+            for x in -500..500 {
                 let coord = TileCoord::new(x, y);
                 let tile = first.get_tile(coord);
                 assert_eq!(tile, second.get_tile(coord));
@@ -425,7 +426,12 @@ mod tests {
                 }
             }
         }
-        assert!(coal > 0 && iron > 0 && grass > coal + iron);
+
+        let coal_ratio = coal as f64 / total as f64;
+        let iron_ratio = iron as f64 / total as f64;
+        assert!((0.009..0.011).contains(&coal_ratio), "coal ratio: {coal_ratio:.4}");
+        assert!((0.009..0.011).contains(&iron_ratio), "iron ratio: {iron_ratio:.4}");
+        assert_eq!(grass + coal + iron, total);
         assert_eq!(
             first.chunk_count(),
             0,
