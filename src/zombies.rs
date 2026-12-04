@@ -683,6 +683,8 @@ impl ZombieCrowd {
         let zombie_count = self.positions.len();
         self.next_velocities.resize(zombie_count, Vec2::ZERO);
         self.collision_due.resize(zombie_count, 0);
+        // Invalidate topology-dependent caches before borrowing the active field.
+        self.invalidate_navigation_caches();
         let flow_field = self
             .flow_fields
             .front()
@@ -690,7 +692,6 @@ impl ZombieCrowd {
 
         // Only zombies outside the detailed field need hierarchical routing.
         // Zombies sharing a connected sector component reuse the same next portal.
-        self.invalidate_navigation_caches();
         let goal_cell = flow_field.goal_cell.unwrap_or(flow_anchor);
         let goal_node = self
             .sector_navigator
@@ -861,9 +862,7 @@ impl ZombieCrowd {
                         chunk_index,
                         (((positions_chunk, previous_chunk), velocities_chunk), next_chunk),
                     )| {
-                        let start = chunk_index * chunk_size;
                         for offset in 0..positions_chunk.len() {
-                            let index = start + offset;
                             previous_chunk[offset] = positions_chunk[offset];
                             velocities_chunk[offset] = next_chunk[offset];
                             positions_chunk[offset] += velocities_chunk[offset] * delta_seconds;
