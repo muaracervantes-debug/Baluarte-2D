@@ -351,7 +351,10 @@ mod tests {
         let mut menu = BuildMenu::default();
 
         menu.toggle();
-        menu.set_cursor_position(layout.wall_button.center());
+        menu.set_cursor_position(Vec2::new(
+            layout.wall_button.center_x(),
+            layout.wall_button.top + layout.wall_button.height * 0.5,
+        ));
         menu.left_click(viewport, &camera);
         menu.set_cursor_position(Vec2::new(640.0, 360.0));
 
