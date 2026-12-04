@@ -632,7 +632,6 @@ fn build_world_vertices(
     }
 }
 
-
 const WALL_BORDER_COLOR: [f32; 4] = [0.075, 0.085, 0.10, 1.0];
 const WALL_BODY_COLOR: [f32; 4] = [0.34, 0.37, 0.40, 1.0];
 const WALL_MORTAR_COLOR: [f32; 4] = [0.16, 0.18, 0.20, 1.0];
