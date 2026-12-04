@@ -12,6 +12,7 @@ use std::{
 };
 
 use glam::Vec2;
+use rayon::prelude::*;
 
 const NAV_CELL_SIZE: f32 = 128.0;
 const FLOW_FIELD_RADIUS: i32 = 48;
@@ -23,6 +24,8 @@ const FLOW_FIELD_CACHE_CAPACITY: usize = 4;
 const DIRECT_TARGET_STEERING_RADIUS: f32 = NAV_CELL_SIZE * 1.5;
 
 const HORDE_MAX_SIZE: usize = 50;
+// Small crowds stay on the main thread to avoid parallel scheduling overhead.
+const PARALLEL_MIN_ZOMBIES: usize = 2_048;
 const DEBUG_WAVE_SIZE: usize = 1_000;
 const ZOMBIE_SPEED: f32 = 82.0;
 const PLAYER_ARRIVAL_RADIUS: f32 = 26.0;
@@ -482,10 +485,10 @@ impl ZombieCrowd {
             .expect("flow field cache was initialized");
 
         // Steering decisions are staggered across ticks by stable zombie index.
-        // For large crowds, independent zombie decisions run on scoped worker
-        // threads. Each worker writes only to its own output slice and reads the
-        // immutable position/spatial snapshots from the start of this phase.
-        let worker_count = Self::parallel_worker_count(zombie_count);
+        // Rayon reuses a persistent worker pool; no operating-system threads are
+        // created on every simulation tick. Workers read immutable snapshots and
+        // write only to disjoint output slices.
+        let parallel = zombie_count >= PARALLEL_MIN_ZOMBIES;
         let positions = &self.positions;
         let velocities = &self.velocities;
         let spatial_buckets = &self.spatial_buckets;
@@ -493,22 +496,62 @@ impl ZombieCrowd {
             .flow_fields
             .front()
             .expect("flow field cache was initialized");
-        let update_steering = |start: usize,
-                               next_velocities: &mut [Vec2],
-                               collision_due: &mut [u8]| {
-            for (offset, (next_velocity, due)) in next_velocities
-                .iter_mut()
-                .zip(collision_due.iter_mut())
+
+        if parallel {
+            let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
+            self.next_velocities[..zombie_count]
+                .par_chunks_mut(chunk_size)
+                .zip(self.collision_due[..zombie_count].par_chunks_mut(chunk_size))
                 .enumerate()
-            {
-                let index = start + offset;
-                let position = positions[index];
+                .for_each(|(chunk_index, (velocity_chunk, due_chunk))| {
+                    let start = chunk_index * chunk_size;
+                    for (offset, (next_velocity, due)) in velocity_chunk
+                        .iter_mut()
+                        .zip(due_chunk.iter_mut())
+                        .enumerate()
+                    {
+                        let index = start + offset;
+                        let position = positions[index];
+                        let to_target = target - position;
+                        let distance_squared = to_target.length_squared();
+                        let interval = Self::update_interval(distance_squared);
+                        if !Self::should_update(index, tick, interval) {
+                            *next_velocity = velocities[index];
+                            *due = 0;
+                            continue;
+                        }
+
+                        let mut desired = flow_field.sample_direction(position);
+                        if NavCell::from_world(position) == target_cell
+                            || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2)
+                        {
+                            desired = to_target.normalize_or_zero();
+                        }
+                        let separation = Self::separation_direction_from(
+                            positions,
+                            spatial_buckets,
+                            index,
+                            position,
+                        );
+                        if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
+                            desired = separation;
+                        } else {
+                            desired =
+                                (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
+                        }
+                        *due = 1;
+                        *next_velocity = desired * ZOMBIE_SPEED;
+                    }
+                });
+        } else {
+            for index in 0..zombie_count {
+                let position = self.positions[index];
                 let to_target = target - position;
                 let distance_squared = to_target.length_squared();
                 let interval = Self::update_interval(distance_squared);
                 if !Self::should_update(index, tick, interval) {
-                    *next_velocity = velocities[index];
-                    *due = 0;
+                    self.next_velocities[index] = self.velocities[index];
+                    self.collision_due[index] = 0;
                     continue;
                 }
 
@@ -518,143 +561,99 @@ impl ZombieCrowd {
                 {
                     desired = to_target.normalize_or_zero();
                 }
-
-                let separation =
-                    Self::separation_direction_from(positions, spatial_buckets, index, position);
+                let separation = Self::separation_direction_from(
+                    &self.positions,
+                    &self.spatial_buckets,
+                    index,
+                    position,
+                );
                 if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
                     desired = separation;
                 } else {
                     desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
                 }
-                *due = 1;
-                *next_velocity = desired * ZOMBIE_SPEED;
+                self.collision_due[index] = 1;
+                self.next_velocities[index] = desired * ZOMBIE_SPEED;
             }
-        };
-
-        if worker_count == 1 {
-            update_steering(
-                0,
-                &mut self.next_velocities[..zombie_count],
-                &mut self.collision_due[..zombie_count],
-            );
-        } else {
-            let chunk_size = zombie_count.div_ceil(worker_count);
-            std::thread::scope(|scope| {
-                for (chunk_index, (velocity_chunk, due_chunk)) in self.next_velocities
-                    [..zombie_count]
-                    .chunks_mut(chunk_size)
-                    .zip(self.collision_due[..zombie_count].chunks_mut(chunk_size))
-                    .enumerate()
-                {
-                    let start = chunk_index * chunk_size;
-                    let update = &update_steering;
-                    scope.spawn(move || update(start, velocity_chunk, due_chunk));
-                }
-            });
         }
 
-        // Integrate positions in parallel. Every worker owns a disjoint range;
-        // no zombie reads another zombie's partially-updated position.
-        if worker_count == 1 {
+        // Integrate from the completed steering buffer. No worker reads a
+        // position while another worker is changing that same position.
+        if parallel {
+            let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
+            self.positions[..zombie_count]
+                .par_chunks_mut(chunk_size)
+                .zip(self.previous_positions[..zombie_count].par_chunks_mut(chunk_size))
+                .zip(self.velocities[..zombie_count].par_chunks_mut(chunk_size))
+                .zip(self.next_velocities[..zombie_count].par_chunks(chunk_size))
+                .enumerate()
+                .for_each(
+                    |(chunk_index, (((positions_chunk, previous_chunk), velocities_chunk), next_chunk))| {
+                        let start = chunk_index * chunk_size;
+                        for offset in 0..positions_chunk.len() {
+                            let index = start + offset;
+                            previous_chunk[offset] = positions_chunk[offset];
+                            velocities_chunk[offset] = next_chunk[offset];
+                            positions_chunk[offset] += velocities_chunk[offset] * delta_seconds;
+                        }
+                    },
+                );
+        } else {
             for index in 0..zombie_count {
                 self.previous_positions[index] = self.positions[index];
                 self.velocities[index] = self.next_velocities[index];
                 self.positions[index] += self.velocities[index] * delta_seconds;
             }
-        } else {
-            let chunk_size = zombie_count.div_ceil(worker_count);
-            std::thread::scope(|scope| {
-                for (chunk_index, ((positions_chunk, previous_chunk), velocities_chunk)) in self
-                    .positions[..zombie_count]
-                    .chunks_mut(chunk_size)
-                    .zip(self.previous_positions[..zombie_count].chunks_mut(chunk_size))
-                    .zip(self.velocities[..zombie_count].chunks_mut(chunk_size))
-                    .enumerate()
-                {
-                    let start = chunk_index * chunk_size;
-                    let next_velocities = &self.next_velocities;
-                    scope.spawn(move || {
-                        for offset in 0..positions_chunk.len() {
-                            let index = start + offset;
-                            previous_chunk[offset] = positions_chunk[offset];
-                            velocities_chunk[offset] = next_velocities[index];
-                            positions_chunk[offset] += velocities_chunk[offset] * delta_seconds;
-                        }
-                    });
-                }
-            });
         }
 
-        // Reindex after movement so collision workers query one stable snapshot.
+        // Rebuild once after movement. Collision workers then read one stable
+        // spatial snapshot and calculate corrections without modifying positions.
         self.rebuild_spatial_hash();
         let positions = &self.positions;
         let spatial_buckets = &self.spatial_buckets;
         let collision_due = &self.collision_due;
-        let calculate_collisions = |start: usize, corrections: &mut [Vec2]| {
-            for (offset, correction) in corrections.iter_mut().enumerate() {
-                let index = start + offset;
-                *correction = if collision_due[index] != 0 {
+        if parallel {
+            let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
+            self.next_velocities[..zombie_count]
+                .par_chunks_mut(chunk_size)
+                .enumerate()
+                .for_each(|(chunk_index, corrections)| {
+                    let start = chunk_index * chunk_size;
+                    for (offset, correction) in corrections.iter_mut().enumerate() {
+                        let index = start + offset;
+                        *correction = if collision_due[index] != 0 {
+                            Self::collision_correction_from(
+                                positions,
+                                spatial_buckets,
+                                index,
+                                positions[index],
+                            )
+                        } else {
+                            Vec2::ZERO
+                        };
+                    }
+                });
+            self.positions[..zombie_count]
+                .par_iter_mut()
+                .zip(self.next_velocities[..zombie_count].par_iter())
+                .for_each(|(position, correction)| *position += *correction);
+        } else {
+            for index in 0..zombie_count {
+                self.next_velocities[index] = if self.collision_due[index] != 0 {
                     Self::collision_correction_from(
-                        positions,
-                        spatial_buckets,
+                        &self.positions,
+                        &self.spatial_buckets,
                         index,
-                        positions[index],
+                        self.positions[index],
                     )
                 } else {
                     Vec2::ZERO
                 };
             }
-        };
-        if worker_count == 1 {
-            calculate_collisions(0, &mut self.next_velocities[..zombie_count]);
-        } else {
-            let chunk_size = zombie_count.div_ceil(worker_count);
-            std::thread::scope(|scope| {
-                for (chunk_index, correction_chunk) in self.next_velocities[..zombie_count]
-                    .chunks_mut(chunk_size)
-                    .enumerate()
-                {
-                    let start = chunk_index * chunk_size;
-                    let calculate = &calculate_collisions;
-                    scope.spawn(move || calculate(start, correction_chunk));
-                }
-            });
-        }
-
-        // Apply the already-computed corrections independently in parallel.
-        if worker_count == 1 {
             for index in 0..zombie_count {
                 self.positions[index] += self.next_velocities[index];
             }
-        } else {
-            let chunk_size = zombie_count.div_ceil(worker_count);
-            std::thread::scope(|scope| {
-                for (positions_chunk, correction_chunk) in self.positions[..zombie_count]
-                    .chunks_mut(chunk_size)
-                    .zip(self.next_velocities[..zombie_count].chunks(chunk_size))
-                {
-                    scope.spawn(move || {
-                        for (position, correction) in
-                            positions_chunk.iter_mut().zip(correction_chunk.iter())
-                        {
-                            *position += *correction;
-                        }
-                    });
-                }
-            });
         }
-    }
-
-    fn parallel_worker_count(zombie_count: usize) -> usize {
-        const PARALLEL_MIN_ZOMBIES: usize = 2_048;
-        if zombie_count < PARALLEL_MIN_ZOMBIES {
-            return 1;
-        }
-        std::thread::available_parallelism()
-            .map(usize::from)
-            .unwrap_or(1)
-            .min(zombie_count)
-            .max(1)
     }
 
     fn update_interval(distance_squared: f32) -> u64 {
