@@ -348,7 +348,8 @@ impl ZombieCrowd {
         self.previous_positions.try_reserve(requested)?;
         self.velocities.try_reserve(requested)?;
         self.next_velocities.try_reserve(requested)?;
-        self.hordes.try_reserve(requested.div_ceil(HORDE_MAX_SIZE))?;
+        self.hordes
+            .try_reserve(requested.div_ceil(HORDE_MAX_SIZE))?;
 
         let amount = requested;
 
@@ -486,7 +487,10 @@ impl ZombieCrowd {
 
         for cell_y in min_cell.y..=max_cell.y {
             for cell_x in min_cell.x..=max_cell.x {
-                let cell = NavCell { x: cell_x, y: cell_y };
+                let cell = NavCell {
+                    x: cell_x,
+                    y: cell_y,
+                };
                 let Some(bucket) = self.spatial_buckets.get(&cell) else {
                     continue;
                 };
@@ -541,15 +545,27 @@ impl ZombieCrowd {
 
         for offset_y in -1..=1 {
             for offset_x in -1..=1 {
-                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
-                let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else { continue };
+                let neighbor_cell = NavCell {
+                    x: cell.x + offset_x,
+                    y: cell.y + offset_y,
+                };
+                let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else {
+                    continue;
+                };
                 for &other_index in bucket {
-                    if other_index == index { continue; }
+                    if other_index == index {
+                        continue;
+                    }
                     let distance_squared = position.distance_squared(self.positions[other_index]);
-                    if distance_squared >= radius_squared { continue; }
+                    if distance_squared >= radius_squared {
+                        continue;
+                    }
                     let mut insertion = MAX_SEPARATION_NEIGHBORS;
                     for slot in 0..MAX_SEPARATION_NEIGHBORS {
-                        if distance_squared < nearest[slot].0 { insertion = slot; break; }
+                        if distance_squared < nearest[slot].0 {
+                            insertion = slot;
+                            break;
+                        }
                     }
                     if insertion < MAX_SEPARATION_NEIGHBORS {
                         for slot in (insertion + 1..MAX_SEPARATION_NEIGHBORS).rev() {
@@ -563,7 +579,9 @@ impl ZombieCrowd {
 
         let mut separation = Vec2::ZERO;
         for (distance_squared, other_index) in nearest {
-            if other_index == usize::MAX { continue; }
+            if other_index == usize::MAX {
+                continue;
+            }
             let delta = position - self.positions[other_index];
             if distance_squared > 0.0001 {
                 let distance = distance_squared.sqrt();
@@ -582,15 +600,27 @@ impl ZombieCrowd {
 
         for offset_y in -1..=1 {
             for offset_x in -1..=1 {
-                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
-                let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else { continue };
+                let neighbor_cell = NavCell {
+                    x: cell.x + offset_x,
+                    y: cell.y + offset_y,
+                };
+                let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else {
+                    continue;
+                };
                 for &other_index in bucket {
-                    if other_index == index { continue; }
+                    if other_index == index {
+                        continue;
+                    }
                     let distance_squared = position.distance_squared(self.positions[other_index]);
-                    if distance_squared >= minimum_distance_squared { continue; }
+                    if distance_squared >= minimum_distance_squared {
+                        continue;
+                    }
                     let mut insertion = MAX_COLLISION_NEIGHBORS;
                     for slot in 0..MAX_COLLISION_NEIGHBORS {
-                        if distance_squared < nearest[slot].0 { insertion = slot; break; }
+                        if distance_squared < nearest[slot].0 {
+                            insertion = slot;
+                            break;
+                        }
                     }
                     if insertion < MAX_COLLISION_NEIGHBORS {
                         for slot in (insertion + 1..MAX_COLLISION_NEIGHBORS).rev() {
@@ -604,13 +634,16 @@ impl ZombieCrowd {
 
         let mut correction = Vec2::ZERO;
         for (distance_squared, other_index) in nearest {
-            if other_index == usize::MAX { continue; }
+            if other_index == usize::MAX {
+                continue;
+            }
             let delta = position - self.positions[other_index];
             if distance_squared > 0.0001 {
                 let distance = distance_squared.sqrt();
                 correction += delta / distance * ((COLLISION_DIAMETER - distance) * 0.5);
             } else {
-                correction += Self::overlap_direction(index, other_index) * (COLLISION_DIAMETER * 0.5);
+                correction +=
+                    Self::overlap_direction(index, other_index) * (COLLISION_DIAMETER * 0.5);
             }
         }
         let length = correction.length();
@@ -634,7 +667,11 @@ impl ZombieCrowd {
         let seed = low.wrapping_mul(1_103_515_245) ^ high.wrapping_mul(12_345);
         let angle = (seed % 6_283) as f32 / 1_000.0;
         let direction = Vec2::new(angle.cos(), angle.sin());
-        if index < other_index { direction } else { -direction }
+        if index < other_index {
+            direction
+        } else {
+            -direction
+        }
     }
 }
 
@@ -750,12 +787,7 @@ mod tests {
         crowd.rebuild_spatial_hash();
 
         let mut visible = Vec::new();
-        crowd.fill_render_positions_in_bounds(
-            1.0,
-            Vec2::ZERO,
-            Vec2::splat(100.0),
-            &mut visible,
-        );
+        crowd.fill_render_positions_in_bounds(1.0, Vec2::ZERO, Vec2::splat(100.0), &mut visible);
 
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0], Vec2::new(10.0, 10.0));

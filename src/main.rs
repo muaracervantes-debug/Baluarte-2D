@@ -69,11 +69,10 @@ impl Default for App {
 
 impl App {
     fn spawn_zombies(&mut self, requested: usize) -> Result<usize, String> {
-        let required_render_capacity = self
-            .zombies
-            .len()
-            .checked_add(requested)
-            .ok_or_else(|| "A quantidade informada excede a capacidade endereçável.".to_owned())?;
+        let required_render_capacity =
+            self.zombies.len().checked_add(requested).ok_or_else(|| {
+                "A quantidade informada excede a capacidade endereçável.".to_owned()
+            })?;
 
         self.render_positions.clear();
         self.render_positions
@@ -198,8 +197,7 @@ impl ApplicationHandler for App {
                         // Prevent holding Enter from repeatedly spawning waves, but allow
                         // normal key repeat for numeric entry and backspace.
                         if !event.repeat || !matches!(key, KeyCode::Enter | KeyCode::NumpadEnter) {
-                            let action =
-                                self.pause_menu.handle_key(key, pressed);
+                            let action = self.pause_menu.handle_key(key, pressed);
                             self.handle_pause_action(action);
                         }
                         return;
@@ -238,10 +236,9 @@ impl ApplicationHandler for App {
             } => {
                 if self.pause_menu.is_paused() {
                     let size = window.inner_size();
-                    let action = self.pause_menu.handle_mouse_click(Vec2::new(
-                        size.width as f32,
-                        size.height as f32,
-                    ));
+                    let action = self
+                        .pause_menu
+                        .handle_mouse_click(Vec2::new(size.width as f32, size.height as f32));
                     self.handle_pause_action(action);
                 }
             }

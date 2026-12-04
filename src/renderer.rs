@@ -655,7 +655,6 @@ fn append_pause_menu(
     );
 }
 
-
 const METRICS_PANEL_COLOR: [f32; 4] = [0.018, 0.025, 0.034, 1.0];
 const METRICS_ACCENT_COLOR: [f32; 4] = [0.035, 0.23, 0.075, 1.0];
 const METRICS_TEXT_COLOR: [f32; 4] = [0.88, 0.92, 0.94, 1.0];
@@ -691,7 +690,10 @@ fn append_performance_hud(
         .unwrap_or_else(|| "GPU N/D".to_owned());
     let lines = [
         format!("FPS {:.0}", metrics.fps),
-        format!("RAM {:.1}GB {:.0}%", metrics.ram_used_gb, metrics.ram_percent),
+        format!(
+            "RAM {:.1}GB {:.0}%",
+            metrics.ram_used_gb, metrics.ram_percent
+        ),
         format!("CPU {:.0}%", metrics.cpu_percent),
         gpu_text,
     ];

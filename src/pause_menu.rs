@@ -286,10 +286,7 @@ mod tests {
         let mut menu = PauseMenu::default();
         menu.toggle();
 
-        assert_eq!(
-            menu.handle_key(KeyCode::Enter, true),
-            PauseMenuAction::None
-        );
+        assert_eq!(menu.handle_key(KeyCode::Enter, true), PauseMenuAction::None);
         assert!(!menu.message().is_empty());
 
         for _ in 0..5 {
@@ -303,10 +300,7 @@ mod tests {
         for _ in 0..20 {
             menu.handle_key(KeyCode::Digit9, true);
         }
-        assert_eq!(
-            menu.handle_key(KeyCode::Enter, true),
-            PauseMenuAction::None
-        );
+        assert_eq!(menu.handle_key(KeyCode::Enter, true), PauseMenuAction::None);
         assert!(menu.message().starts_with("VALOR INVALIDO"));
     }
 
@@ -320,10 +314,7 @@ mod tests {
         }
 
         assert!(menu.message().starts_with("VALOR EXCEDE"));
-        assert_eq!(
-            menu.handle_key(KeyCode::Enter, true),
-            PauseMenuAction::None
-        );
+        assert_eq!(menu.handle_key(KeyCode::Enter, true), PauseMenuAction::None);
         assert_eq!(menu.quantity_input().len(), MAX_INPUT_DIGITS);
 
         menu.handle_key(KeyCode::Delete, true);
@@ -366,9 +357,6 @@ mod tests {
             layout.resume_button.center_x(),
             layout.resume_button.top + layout.resume_button.height * 0.5,
         ));
-        assert_eq!(
-            menu.handle_mouse_click(viewport),
-            PauseMenuAction::Resume
-        );
+        assert_eq!(menu.handle_mouse_click(viewport), PauseMenuAction::Resume);
     }
 }

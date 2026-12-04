@@ -199,11 +199,7 @@ mod gpu_pdh {
 
     #[link(name = "pdh")]
     unsafe extern "system" {
-        fn PdhOpenQueryW(
-            data_source: *const u16,
-            user_data: usize,
-            query: *mut PdhQuery,
-        ) -> u32;
+        fn PdhOpenQueryW(data_source: *const u16, user_data: usize, query: *mut PdhQuery) -> u32;
         fn PdhAddEnglishCounterW(
             query: PdhQuery,
             full_counter_path: *const u16,
@@ -250,7 +246,9 @@ mod gpu_pdh {
             let mut query = ptr::null_mut();
             let open_status = unsafe { PdhOpenQueryW(ptr::null(), 0, &mut query) };
             if open_status != 0 {
-                log::warn!("Could not open Windows GPU performance-counter query: {open_status:#x}");
+                log::warn!(
+                    "Could not open Windows GPU performance-counter query: {open_status:#x}"
+                );
                 return None;
             }
 
@@ -276,14 +274,8 @@ mod gpu_pdh {
             }
 
             let mut info_size = 0_u32;
-            let info_status = unsafe {
-                PdhGetCounterInfoW(
-                    wildcard_counter,
-                    0,
-                    &mut info_size,
-                    ptr::null_mut(),
-                )
-            };
+            let info_status =
+                unsafe { PdhGetCounterInfoW(wildcard_counter, 0, &mut info_size, ptr::null_mut()) };
             if info_status != PDH_MORE_DATA || info_size == 0 {
                 log::warn!("Could not query the localized GPU counter path: {info_status:#x}");
                 unsafe {
@@ -299,9 +291,7 @@ mod gpu_pdh {
                     wildcard_counter,
                     0,
                     &mut info_size,
-                    info_storage
-                        .as_mut_ptr()
-                        .cast::<PdhCounterInfoW>(),
+                    info_storage.as_mut_ptr().cast::<PdhCounterInfoW>(),
                 )
             };
             if info_status != 0 {
@@ -312,9 +302,7 @@ mod gpu_pdh {
                 return None;
             }
 
-            let info = info_storage
-                .as_ptr()
-                .cast::<PdhCounterInfoW>();
+            let info = info_storage.as_ptr().cast::<PdhCounterInfoW>();
             let localized_path = unsafe { wide_string((*info).full_path) };
             unsafe {
                 PdhRemoveCounter(wildcard_counter);
@@ -372,14 +360,9 @@ mod gpu_pdh {
                     continue;
                 }
 
-                let path_wide: Vec<u16> = path
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect();
+                let path_wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
                 let mut counter = ptr::null_mut();
-                let status = unsafe {
-                    PdhAddCounterW(query, path_wide.as_ptr(), 0, &mut counter)
-                };
+                let status = unsafe { PdhAddCounterW(query, path_wide.as_ptr(), 0, &mut counter) };
                 if status == 0 {
                     monitor.counters.push(counter);
                 }
