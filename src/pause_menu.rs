@@ -231,7 +231,7 @@ impl PauseMenu {
         let amount = match self.quantity_input.parse::<usize>() {
             Ok(amount) if amount > 0 => amount,
             _ => {
-                self.message = "DIGITE UM VALOR MAIOR QUE ZERO".to_owned();
+                self.message = "VALOR INVALIDO OU ZERO".to_owned();
                 return PauseMenuAction::None;
             }
         };
