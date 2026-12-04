@@ -16,13 +16,13 @@ use glam::Vec2;
 use rayon::prelude::*;
 use serde::Serialize;
 
-pub const NAV_CELL_WORLD_SIZE: f32 = 128.0;
+pub const NAV_CELL_WORLD_SIZE: f32 = 32.0;
 const NAV_CELL_SIZE: f32 = NAV_CELL_WORLD_SIZE;
 const FLOW_FIELD_RADIUS: i32 = 48;
 const FLOW_FIELD_WIDTH: usize = (FLOW_FIELD_RADIUS as usize) * 2 + 1;
 const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
 // Reuse one destination field while the player moves inside a 2x2 nav-cell sector.
-const FLOW_TARGET_SECTOR_SIZE: i32 = 2;
+const FLOW_TARGET_SECTOR_SIZE: i32 = 8;
 const FLOW_FIELD_CACHE_CAPACITY: usize = 4;
 pub const PORTAL_FLOW_FIELD_CACHE_CAPACITY: usize = 64;
 const DIRECT_TARGET_STEERING_RADIUS: f32 = NAV_CELL_SIZE * 1.5;
@@ -156,7 +156,7 @@ impl NavigationGrid {
     }
 }
 
-const NAV_SECTOR_SIZE: i32 = 8;
+const NAV_SECTOR_SIZE: i32 = 32;
 const SECTOR_ROUTE_CACHE_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -617,6 +617,8 @@ pub struct ZombieCrowd {
     velocities: Vec<Vec2>,
     next_velocities: Vec<Vec2>,
     collision_due: Vec<u8>,
+    alive: Vec<u8>,
+    alive_count: usize,
     hordes: Vec<Horde>,
     spatial_buckets: HashMap<NavCell, Vec<usize>>,
     navigation: NavigationGrid,
@@ -632,16 +634,18 @@ pub struct ZombieCrowd {
 }
 
 impl ZombieCrowd {
+    /// Number of living zombies. Dead slots are compacted occasionally rather
+    /// than shifting every following entity whenever a turret scores a kill.
     pub fn len(&self) -> usize {
-        self.positions.len()
+        self.alive_count
     }
 
     pub fn is_empty(&self) -> bool {
-        self.positions.is_empty()
+        self.alive_count == 0
     }
 
     pub fn horde_count(&self) -> usize {
-        self.hordes.len()
+        self.alive_count.div_ceil(HORDE_MAX_SIZE)
     }
 
     /// Marks one world-space navigation cell as blocked/unblocked by a building.
@@ -650,9 +654,9 @@ impl ZombieCrowd {
         self.navigation.set_blocked(cell_x, cell_y, blocked)
     }
 
-    /// Building placement calls this only on a click. The 128-unit nav cell
-    /// overlaps a fixed 4x4 group of 32-unit spatial buckets, avoiding an O(N)
-    /// scan even when very large crowds are active.
+    /// Building placement calls this only on a click. The construction and
+    /// navigation cell is also one 32-unit spatial bucket, so occupancy checks
+    /// inspect a tiny local list instead of scanning the whole crowd.
     pub fn is_navigation_cell_occupied(&self, cell_x: i32, cell_y: i32) -> bool {
         let buckets_per_cell = (NAV_CELL_WORLD_SIZE / SPATIAL_CELL_SIZE) as i32;
         let first_x = cell_x.saturating_mul(buckets_per_cell);
@@ -675,7 +679,10 @@ impl ZombieCrowd {
                 if let Some(indices) = self.spatial_buckets.get(&bucket) {
                     if indices
                         .iter()
-                        .any(|&index| NavCell::from_world(self.positions[index]) == target)
+                        .any(|&index| {
+                            self.alive[index] != 0
+                                && NavCell::from_world(self.positions[index]) == target
+                        })
                     {
                         return true;
                     }
@@ -707,14 +714,18 @@ impl ZombieCrowd {
         }
 
         let spacing = spacing_world.max(COLLISION_DIAMETER * 1.5);
-        let columns = (self.positions.len() as f64).sqrt().ceil() as usize;
-        let rows = self.positions.len().div_ceil(columns);
+        let columns = (self.alive_count as f64).sqrt().ceil() as usize;
+        let rows = self.alive_count.div_ceil(columns);
         let half_width = columns.saturating_sub(1) as f32 * 0.5;
         let half_height = rows.saturating_sub(1) as f32 * 0.5;
 
+        let mut living_index = 0usize;
         for index in 0..self.positions.len() {
-            let column = (index % columns) as f32;
-            let row = (index / columns) as f32;
+            if self.alive[index] == 0 {
+                continue;
+            }
+            let column = (living_index % columns) as f32;
+            let row = (living_index / columns) as f32;
             let position = center
                 + Vec2::new(
                     (column - half_width) * spacing,
@@ -724,6 +735,7 @@ impl ZombieCrowd {
             self.previous_positions[index] = position;
             self.velocities[index] = Vec2::ZERO;
             self.next_velocities[index] = Vec2::ZERO;
+            living_index += 1;
         }
 
         self.rebuild_spatial_hash();
@@ -750,6 +762,7 @@ impl ZombieCrowd {
 
         self.positions.try_reserve(requested)?;
         self.previous_positions.try_reserve(requested)?;
+        self.alive.try_reserve(requested)?;
         self.velocities.try_reserve(requested)?;
         self.next_velocities.try_reserve(requested)?;
         self.collision_due.try_reserve(requested)?;
@@ -776,6 +789,8 @@ impl ZombieCrowd {
 
             self.positions.push(position);
             self.previous_positions.push(position);
+            self.alive.push(1);
+            self.alive_count += 1;
             self.velocities.push(Vec2::ZERO);
             self.next_velocities.push(Vec2::ZERO);
             self.collision_due.push(0);
@@ -799,6 +814,8 @@ impl ZombieCrowd {
         self.velocities.clear();
         self.next_velocities.clear();
         self.collision_due.clear();
+        self.alive.clear();
+        self.alive_count = 0;
         self.hordes.clear();
         for bucket in self.spatial_buckets.values_mut() {
             bucket.clear();
@@ -876,7 +893,11 @@ impl ZombieCrowd {
         let mut source_nodes = Vec::with_capacity(zombie_count);
         let mut route_waypoints: HashMap<SectorNode, Option<Vec2>> = HashMap::new();
 
-        for position in &self.positions {
+        for (index, position) in self.positions.iter().enumerate() {
+            if self.alive[index] == 0 {
+                source_nodes.push(None);
+                continue;
+            }
             let source_cell = NavCell::from_world(*position);
             if FlowField::index_in(main_field_origin, source_cell).is_some() {
                 source_nodes.push(None);
@@ -949,6 +970,7 @@ impl ZombieCrowd {
         let parallel = zombie_count >= PARALLEL_MIN_ZOMBIES;
         let positions = &self.positions;
         let velocities = &self.velocities;
+        let alive = &self.alive;
         let spatial_buckets = &self.spatial_buckets;
         let flow_field = self
             .flow_fields
@@ -972,6 +994,11 @@ impl ZombieCrowd {
                         .enumerate()
                     {
                         let index = start + offset;
+                        if alive[index] == 0 {
+                            *next_velocity = Vec2::ZERO;
+                            *due = 0;
+                            continue;
+                        }
                         let position = positions[index];
                         let to_target = target - position;
                         let distance_squared = to_target.length_squared();
@@ -1028,6 +1055,11 @@ impl ZombieCrowd {
                 });
         } else {
             for index in 0..zombie_count {
+                if self.alive[index] == 0 {
+                    self.next_velocities[index] = Vec2::ZERO;
+                    self.collision_due[index] = 0;
+                    continue;
+                }
                 let position = self.positions[index];
                 let to_target = target - position;
                 let distance_squared = to_target.length_squared();
@@ -1101,6 +1133,10 @@ impl ZombieCrowd {
                         (((positions_chunk, previous_chunk), velocities_chunk), next_chunk),
                     )| {
                         for offset in 0..positions_chunk.len() {
+                            let index = chunk_index * chunk_size + offset;
+                            if alive[index] == 0 {
+                                continue;
+                            }
                             let current = positions_chunk[offset];
                             let candidate = current + next_chunk[offset] * delta_seconds;
                             previous_chunk[offset] = current;
@@ -1118,6 +1154,9 @@ impl ZombieCrowd {
                 );
         } else {
             for index in 0..zombie_count {
+                if self.alive[index] == 0 {
+                    continue;
+                }
                 let current = self.positions[index];
                 let candidate = current + self.next_velocities[index] * delta_seconds;
                 self.previous_positions[index] = current;
@@ -1154,7 +1193,7 @@ impl ZombieCrowd {
                     let start = chunk_index * chunk_size;
                     for (offset, correction) in corrections.iter_mut().enumerate() {
                         let index = start + offset;
-                        *correction = if collision_due[index] != 0 {
+                        *correction = if alive[index] != 0 && collision_due[index] != 0 {
                             Self::collision_correction_from(
                                 positions,
                                 spatial_buckets,
@@ -1169,7 +1208,11 @@ impl ZombieCrowd {
             self.positions[..zombie_count]
                 .par_iter_mut()
                 .zip(self.next_velocities[..zombie_count].par_iter())
-                .for_each(|(position, correction)| {
+                .zip(self.alive[..zombie_count].par_iter())
+                .for_each(|((position, correction), &is_alive)| {
+                    if is_alive == 0 {
+                        return;
+                    }
                     let candidate = *position + *correction;
                     if navigation.is_walkable(NavCell::from_world(candidate)) {
                         *position = candidate;
@@ -1177,7 +1220,7 @@ impl ZombieCrowd {
                 });
         } else {
             for index in 0..zombie_count {
-                self.next_velocities[index] = if self.collision_due[index] != 0 {
+                self.next_velocities[index] = if self.alive[index] != 0 && self.collision_due[index] != 0 {
                     Self::collision_correction_from(
                         &self.positions,
                         &self.spatial_buckets,
@@ -1189,6 +1232,9 @@ impl ZombieCrowd {
                 };
             }
             for index in 0..zombie_count {
+                if self.alive[index] == 0 {
+                    continue;
+                }
                 let candidate = self.positions[index] + self.next_velocities[index];
                 if self.navigation.is_walkable(NavCell::from_world(candidate)) {
                     self.positions[index] = candidate;
@@ -1197,8 +1243,8 @@ impl ZombieCrowd {
         }
 
         diagnostics.collision_ms = collision_started.elapsed().as_secs_f64() * 1_000.0;
-        diagnostics.zombie_count = self.positions.len();
-        diagnostics.horde_count = self.hordes.len();
+        diagnostics.zombie_count = self.alive_count;
+        diagnostics.horde_count = self.alive_count.div_ceil(HORDE_MAX_SIZE);
         diagnostics.spatial_bucket_count = self.spatial_buckets.len();
         diagnostics.sector_cache_entries = self.sector_navigator.sectors.len();
         diagnostics.sector_route_cache_entries = self.sector_route_cache.len();
@@ -1249,6 +1295,9 @@ impl ZombieCrowd {
                 };
 
                 for &index in bucket {
+                    if self.alive[index] == 0 {
+                        continue;
+                    }
                     let position = self.positions[index];
                     if position.x < min_world.x
                         || position.x > max_world.x
@@ -1323,7 +1372,14 @@ impl ZombieCrowd {
             let mut entries: Vec<(NavCell, usize)> = self
                 .positions
                 .par_iter()
+                .zip(self.alive.par_iter())
                 .enumerate()
+                .filter_map(|(index, (position, &is_alive))| {
+                    if is_alive == 0 {
+                        return None;
+                    } 
+                    Some((index, position))
+                })
                 .map(|(index, position)| {
                     (
                         NavCell {
@@ -1340,6 +1396,9 @@ impl ZombieCrowd {
             }
         } else {
             for (index, position) in self.positions.iter().enumerate() {
+                if self.alive[index] == 0 {
+                    continue;
+                }
                 let cell = NavCell {
                     x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
                     y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
