@@ -381,6 +381,7 @@ impl ApplicationHandler for App {
                     let pressed = event.state == ElementState::Pressed;
 
                     if key == KeyCode::Escape && pressed && !event.repeat {
+                        self.stop_manual_mining();
                         self.build_menu.cancel();
                         self.pause_menu.toggle();
                         self.input.reset();
@@ -648,4 +649,69 @@ fn main() {
     }
 
     log::info!("Application exited.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use baluarte_2d::Tile;
+
+    #[test]
+    fn holding_left_mouse_mines_ground_once_per_second_until_released() {
+        let mut app = App::default();
+        let viewport = Vec2::new(1280.0, 720.0);
+        app.terrain.set_tile(TileCoord::new(0, 0), Tile::Grass);
+        app.build_menu.set_cursor_position(viewport * 0.5);
+        app.mouse_left_held = true;
+        app.manual_mining_active = true;
+
+        app.update_manual_mining(0.75, viewport);
+        assert_eq!(app.resources.stone, 0);
+        app.update_manual_mining(0.25, viewport);
+        assert_eq!(app.resources.stone, 1);
+        app.update_manual_mining(1.0, viewport);
+        assert_eq!(app.resources.stone, 2);
+
+        app.stop_manual_mining();
+        app.update_manual_mining(2.0, viewport);
+        assert_eq!(app.resources.stone, 2);
+    }
+
+    #[test]
+    fn held_left_mouse_mines_the_resource_under_the_cursor() {
+        let mut app = App::default();
+        let viewport = Vec2::new(1280.0, 720.0);
+        app.terrain.set_tile(TileCoord::new(2, 0), Tile::Iron);
+        app.build_menu
+            .set_cursor_position(Vec2::new(720.0, 360.0));
+        app.mouse_left_held = true;
+        app.manual_mining_active = true;
+
+        app.update_manual_mining(1.0, viewport);
+
+        assert_eq!(app.resources.iron, 1);
+        assert_eq!(app.resources.stone, 0);
+    }
+
+    #[test]
+    fn changing_mined_tile_restarts_the_one_second_timer() {
+        let mut app = App::default();
+        let viewport = Vec2::new(1280.0, 720.0);
+        app.terrain.set_tile(TileCoord::new(0, 0), Tile::Grass);
+        app.terrain.set_tile(TileCoord::new(1, 0), Tile::Coal);
+        app.build_menu.set_cursor_position(viewport * 0.5);
+        app.mouse_left_held = true;
+        app.manual_mining_active = true;
+
+        app.update_manual_mining(0.5, viewport);
+        app.build_menu
+            .set_cursor_position(Vec2::new(672.0, 360.0));
+        app.update_manual_mining(0.5, viewport);
+        assert_eq!(app.resources.stone, 0);
+        assert_eq!(app.resources.coal, 0);
+
+        app.update_manual_mining(0.5, viewport);
+        assert_eq!(app.resources.coal, 1);
+        assert_eq!(app.resources.stone, 0);
+    }
 }
