@@ -378,6 +378,10 @@ impl ZombieCrowd {
             }
         }
 
+        // Keep the spatial index synchronized immediately after spawning so
+        // visible-only extraction also works before the next simulation tick.
+        self.rebuild_spatial_hash();
+
         Ok(amount)
     }
 
@@ -464,13 +468,42 @@ impl ZombieCrowd {
         }
     }
 
-    /// Fills a caller-owned render buffer; capacity is reused across frames.
-    pub fn fill_render_positions(&self, alpha: f32, output: &mut Vec<Vec2>) {
+    /// Fills a caller-owned render buffer with only zombies inside the camera bounds.
+    ///
+    /// The spatial hash is shared with local movement/collision queries, avoiding
+    /// a full-population interpolation pass when most zombies are off-screen.
+    pub fn fill_render_positions_in_bounds(
+        &self,
+        alpha: f32,
+        min_world: Vec2,
+        max_world: Vec2,
+        output: &mut Vec<Vec2>,
+    ) {
         output.clear();
-        output.reserve(self.len());
         let alpha = alpha.clamp(0.0, 1.0);
-        for index in 0..self.len() {
-            output.push(self.previous_positions[index].lerp(self.positions[index], alpha));
+        let min_cell = Self::spatial_cell(min_world);
+        let max_cell = Self::spatial_cell(max_world);
+
+        for cell_y in min_cell.y..=max_cell.y {
+            for cell_x in min_cell.x..=max_cell.x {
+                let cell = NavCell { x: cell_x, y: cell_y };
+                let Some(bucket) = self.spatial_buckets.get(&cell) else {
+                    continue;
+                };
+
+                for &index in bucket {
+                    let position = self.positions[index];
+                    if position.x < min_world.x
+                        || position.x > max_world.x
+                        || position.y < min_world.y
+                        || position.y > max_world.y
+                    {
+                        continue;
+                    }
+
+                    output.push(self.previous_positions[index].lerp(position, alpha));
+                }
+            }
         }
     }
 
@@ -704,6 +737,28 @@ mod tests {
         crowd.previous_positions[1] = Vec2::ZERO;
         crowd.update(0.05, Vec2::new(500.0, 0.0));
         assert!(crowd.positions[0].distance(crowd.positions[1]) > 0.1);
+    }
+
+    #[test]
+    fn visible_render_extraction_skips_offscreen_zombies() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 3).unwrap();
+        crowd.positions[0] = Vec2::new(10.0, 10.0);
+        crowd.positions[1] = Vec2::new(500.0, 500.0);
+        crowd.positions[2] = Vec2::new(-500.0, -500.0);
+        crowd.previous_positions.clone_from(&crowd.positions);
+        crowd.rebuild_spatial_hash();
+
+        let mut visible = Vec::new();
+        crowd.fill_render_positions_in_bounds(
+            1.0,
+            Vec2::ZERO,
+            Vec2::splat(100.0),
+            &mut visible,
+        );
+
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0], Vec2::new(10.0, 10.0));
     }
 
     #[test]
