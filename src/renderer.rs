@@ -8,7 +8,9 @@ use glam::Vec2;
 use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
-    build_menu::{BuildMenu, BuildMenuLayout, BuildingKind, GridCell},
+    build_menu::{
+        BuildMenu, BuildMenuLayout, BuildingKind, GridCell, TURRET_PROJECTILE_SIZE,
+    },
     game::{Camera, Player},
     metrics::PerformanceSnapshot,
     pause_menu::{PauseMenu, UiRect},
@@ -405,6 +407,38 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 zombie_positions,
                 viewport,
             );
+
+            // Projectiles are tiny world-space quads. Cull them against the
+            // camera bounds before adding geometry to the shared vertex batch.
+            let half_view = camera.half_view_size(viewport);
+            let min_world = camera.position() - half_view;
+            let max_world = camera.position() + half_view;
+            for projectile in build_menu.projectiles() {
+                let position = projectile.position;
+                if position.x < min_world.x - TURRET_PROJECTILE_SIZE
+                    || position.x > max_world.x + TURRET_PROJECTILE_SIZE
+                    || position.y < min_world.y - TURRET_PROJECTILE_SIZE
+                    || position.y > max_world.y + TURRET_PROJECTILE_SIZE
+                {
+                    continue;
+                }
+                append_world_rect(
+                    &mut self.vertices,
+                    camera,
+                    viewport,
+                    position,
+                    Vec2::splat(TURRET_PROJECTILE_SIZE + 2.0),
+                    [0.20, 0.075, 0.015, 1.0],
+                );
+                append_world_rect(
+                    &mut self.vertices,
+                    camera,
+                    viewport,
+                    position,
+                    Vec2::splat(TURRET_PROJECTILE_SIZE),
+                    [1.0, 0.68, 0.12, 1.0],
+                );
+            }
             append_player_marker(&mut self.vertices, camera, player, viewport);
             if build_menu.is_placing_structure() {
                 append_build_hint(&mut self.vertices, viewport);
