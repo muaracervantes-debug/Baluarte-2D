@@ -465,21 +465,16 @@ impl ZombieCrowd {
                     desired = to_target.normalize_or_zero();
                 }
 
-                if interval <= MEDIUM_UPDATE_INTERVAL {
-                    let separation = self.separation_direction(index, position);
-                    if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
-                        // Keep arrived zombies distributed around the player.
-                        desired = separation;
-                    } else {
-                        desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
-                    }
-                    self.collision_due[index] = 1;
+                // Every tier retains local avoidance/collision, but distant
+                // zombies perform these expensive queries less frequently.
+                let separation = self.separation_direction(index, position);
+                if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
+                    // Keep arrived zombies distributed around the player.
+                    desired = separation;
                 } else {
-                    // Far zombies follow the shared flow field without costly
-                    // local-neighbor queries. Full collision resumes as they
-                    // enter the medium/near simulation bands.
-                    self.collision_due[index] = 0;
+                    desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
                 }
+                self.collision_due[index] = 1;
 
                 self.next_velocities[index] = desired * ZOMBIE_SPEED;
             }
