@@ -47,14 +47,14 @@ impl BuildMenuLayout {
             panel: UiRect {
                 left: 16.0 * scale,
                 top: 128.0 * scale,
-                width: 176.0 * scale,
-                height: 154.0 * scale,
+                width: 144.0 * scale,
+                height: 164.0 * scale,
             },
             wall_button: UiRect {
-                left: 28.0 * scale,
-                top: 170.0 * scale,
-                width: 152.0 * scale,
-                height: 82.0 * scale,
+                left: 50.0 * scale,
+                top: 174.0 * scale,
+                width: 76.0 * scale,
+                height: 76.0 * scale,
             },
             scale,
         }
