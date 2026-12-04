@@ -669,7 +669,7 @@ fn append_placed_structures(
             BuildingKind::Alarm => append_alarm_visual(vertices, camera, viewport, center),
             BuildingKind::Mineradora => {
                 append_mineradora_visual(vertices, camera, viewport, center)
-            },
+            }
         }
     }
 }
@@ -820,7 +820,6 @@ fn append_mineradora_visual(
         MINERADORA_BASE_COLOR,
     );
 }
-
 
 const ALARM_BASE_COLOR: [f32; 4] = [0.18, 0.18, 0.20, 1.0];
 const ALARM_BODY_COLOR: [f32; 4] = [0.78, 0.13, 0.16, 1.0];
@@ -1454,11 +1453,7 @@ fn append_performance_hud(
     }
 }
 
-fn append_resource_hud(
-    vertices: &mut Vec<Vertex>,
-    viewport: Vec2,
-    resources: &ResourceInventory,
-) {
+fn append_resource_hud(vertices: &mut Vec<Vertex>, viewport: Vec2, resources: &ResourceInventory) {
     let scale = (viewport.x / 1280.0)
         .min(viewport.y / 720.0)
         .clamp(0.65, 1.25);
@@ -1485,9 +1480,21 @@ fn append_resource_hud(
 
     let entries = [
         ("MADEIRA", resources.wood, [0.68, 0.42, 0.20, 1.0], 0.0, 0.0),
-        ("PEDRA", resources.stone, [0.58, 0.62, 0.64, 1.0], 160.0, 0.0),
+        (
+            "PEDRA",
+            resources.stone,
+            [0.58, 0.62, 0.64, 1.0],
+            160.0,
+            0.0,
+        ),
         ("FERRO", resources.iron, [0.76, 0.78, 0.78, 1.0], 0.0, 30.0),
-        ("CARVAO", resources.coal, [0.20, 0.22, 0.23, 1.0], 160.0, 30.0),
+        (
+            "CARVAO",
+            resources.coal,
+            [0.20, 0.22, 0.23, 1.0],
+            160.0,
+            30.0,
+        ),
     ];
     for (label, amount, color, offset_x, offset_y) in entries {
         let x = panel.left + (12.0 + offset_x) * scale;
@@ -1513,7 +1520,6 @@ fn append_resource_hud(
         );
     }
 }
-
 
 fn append_centered_text(
     vertices: &mut Vec<Vertex>,

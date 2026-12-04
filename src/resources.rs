@@ -14,11 +14,14 @@ mod tests {
 
     #[test]
     fn new_inventory_starts_empty() {
-        assert_eq!(ResourceInventory::default(), ResourceInventory {
-            wood: 0,
-            stone: 0,
-            iron: 0,
-            coal: 0,
-        });
+        assert_eq!(
+            ResourceInventory::default(),
+            ResourceInventory {
+                wood: 0,
+                stone: 0,
+                iron: 0,
+                coal: 0,
+            }
+        );
     }
 }
