@@ -76,7 +76,10 @@ mod tests {
 
     #[test]
     fn mining_ground_gives_stone_and_ores_give_their_own_resource() {
-        assert_eq!(ResourceInventory::mined_from(Tile::Grass), ResourceInventory::EMPTY);
+        assert_eq!(
+            ResourceInventory::mined_from(Tile::Grass),
+            ResourceInventory::EMPTY
+        );
         assert_eq!(ResourceInventory::mined_from(Tile::Dirt).stone, 1);
         assert_eq!(ResourceInventory::mined_from(Tile::Stone).stone, 1);
         assert_eq!(ResourceInventory::mined_from(Tile::Iron).iron, 1);

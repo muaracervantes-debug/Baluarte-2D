@@ -434,10 +434,26 @@ mod tests {
         }
 
         let ratio = |count: usize| count as f64 / total as f64;
-        assert!((0.009..0.011).contains(&ratio(coal)), "coal: {:.4}", ratio(coal));
-        assert!((0.009..0.011).contains(&ratio(iron)), "iron: {:.4}", ratio(iron));
-        assert!((0.029..0.031).contains(&ratio(stone)), "stone: {:.4}", ratio(stone));
-        assert!((0.049..0.051).contains(&ratio(dirt)), "dirt: {:.4}", ratio(dirt));
+        assert!(
+            (0.009..0.011).contains(&ratio(coal)),
+            "coal: {:.4}",
+            ratio(coal)
+        );
+        assert!(
+            (0.009..0.011).contains(&ratio(iron)),
+            "iron: {:.4}",
+            ratio(iron)
+        );
+        assert!(
+            (0.029..0.031).contains(&ratio(stone)),
+            "stone: {:.4}",
+            ratio(stone)
+        );
+        assert!(
+            (0.049..0.051).contains(&ratio(dirt)),
+            "dirt: {:.4}",
+            ratio(dirt)
+        );
         assert_eq!(coal + iron + stone + dirt + grass, total);
         assert_eq!(
             first.chunk_count(),
