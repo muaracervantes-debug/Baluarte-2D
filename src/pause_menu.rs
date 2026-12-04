@@ -5,7 +5,7 @@ use winit::keyboard::KeyCode;
 
 use crate::zombies::MAX_ZOMBIES;
 
-const MAX_INPUT_DIGITS: usize = 5;
+const MAX_INPUT_DIGITS: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseMenuAction {
@@ -98,6 +98,7 @@ pub struct PauseMenu {
     paused: bool,
     quantity_input: String,
     input_focused: bool,
+    input_overflowed: bool,
     cursor_position: Vec2,
     message: String,
 }
@@ -131,6 +132,7 @@ impl PauseMenu {
         self.paused = !self.paused;
         self.quantity_input.clear();
         self.input_focused = self.paused;
+        self.input_overflowed = false;
         self.message.clear();
     }
 
@@ -151,6 +153,7 @@ impl PauseMenu {
             KeyCode::Backspace => {
                 if self.input_focused {
                     self.quantity_input.pop();
+                    self.input_overflowed = false;
                     self.message.clear();
                 }
                 return PauseMenuAction::None;
@@ -158,6 +161,7 @@ impl PauseMenu {
             KeyCode::Delete => {
                 if self.input_focused {
                     self.quantity_input.clear();
+                    self.input_overflowed = false;
                     self.message.clear();
                 }
                 return PauseMenuAction::None;
@@ -165,13 +169,18 @@ impl PauseMenu {
             _ => {}
         }
 
-        if !self.input_focused || self.quantity_input.len() >= MAX_INPUT_DIGITS {
+        if !self.input_focused {
             return PauseMenuAction::None;
         }
 
         if let Some(digit) = key_to_digit(key) {
-            self.quantity_input.push(digit);
-            self.message.clear();
+            if self.quantity_input.len() >= MAX_INPUT_DIGITS {
+                self.input_overflowed = true;
+                self.message = "VALOR EXCEDE O TAMANHO PERMITIDO".to_owned();
+            } else if !self.input_overflowed {
+                self.quantity_input.push(digit);
+                self.message.clear();
+            }
         }
 
         PauseMenuAction::None
@@ -211,6 +220,11 @@ impl PauseMenu {
     }
 
     fn request_spawn(&mut self, current_zombie_count: usize) -> PauseMenuAction {
+        if self.input_overflowed {
+            self.message = "VALOR EXCEDE O TAMANHO PERMITIDO".to_owned();
+            return PauseMenuAction::None;
+        }
+
         let amount = match self.quantity_input.parse::<usize>() {
             Ok(amount) if amount > 0 => amount,
             _ => {
@@ -227,6 +241,7 @@ impl PauseMenu {
 
         self.quantity_input.clear();
         self.input_focused = true;
+        self.input_overflowed = false;
         self.message.clear();
         PauseMenuAction::Spawn(amount)
     }
@@ -301,6 +316,30 @@ mod tests {
             PauseMenuAction::None
         );
         assert!(menu.message().starts_with("LIMITE DISPONIVEL"));
+    }
+
+    #[test]
+    fn input_overflow_is_reported_and_cannot_spawn_a_truncated_quantity() {
+        let mut menu = PauseMenu::default();
+        menu.toggle();
+
+        for _ in 0..=MAX_INPUT_DIGITS {
+            menu.handle_key(KeyCode::Digit1, true, 0);
+        }
+
+        assert!(menu.message().starts_with("VALOR EXCEDE"));
+        assert_eq!(
+            menu.handle_key(KeyCode::Enter, true, 0),
+            PauseMenuAction::None
+        );
+        assert_eq!(menu.quantity_input().len(), MAX_INPUT_DIGITS);
+
+        menu.handle_key(KeyCode::Backspace, true, 0);
+        assert_eq!(menu.message(), "");
+        assert_eq!(
+            menu.handle_key(KeyCode::Enter, true, 0),
+            PauseMenuAction::Spawn(1_111_111_111)
+        );
     }
 
     #[test]
