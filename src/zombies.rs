@@ -471,8 +471,7 @@ impl ZombieCrowd {
                         // Keep arrived zombies distributed around the player.
                         desired = separation;
                     } else {
-                        desired =
-                            (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
+                        desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
                     }
                     self.collision_due[index] = 1;
                 } else {
