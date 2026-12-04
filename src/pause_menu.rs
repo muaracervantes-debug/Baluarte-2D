@@ -152,8 +152,11 @@ impl PauseMenu {
             }
             KeyCode::Backspace => {
                 if self.input_focused {
-                    self.quantity_input.pop();
-                    self.input_overflowed = false;
+                    if self.input_overflowed {
+                        self.input_overflowed = false;
+                    } else {
+                        self.quantity_input.pop();
+                    }
                     self.message.clear();
                 }
                 return PauseMenuAction::None;
