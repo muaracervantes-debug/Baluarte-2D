@@ -1982,6 +1982,55 @@ mod tests {
     }
 
     #[test]
+    fn navigation_line_of_sight_does_not_cross_a_wall() {
+        let mut navigation = NavigationGrid::default();
+        navigation.set_blocked(0, 0, true);
+
+        assert!(!navigation.has_clear_line(
+            NavCell { x: -1, y: 0 },
+            NavCell { x: 1, y: 0 },
+        ));
+        assert!(navigation.has_clear_line(
+            NavCell { x: -1, y: 1 },
+            NavCell { x: 1, y: 1 },
+        ));
+    }
+
+    #[test]
+    fn wall_blocks_zombie_movement_and_occupied_cells_are_detected() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+
+        let occupied = NavCell::from_world(crowd.positions[0]);
+        assert!(crowd.is_navigation_cell_occupied(occupied.x, occupied.y));
+
+        // A wall at (0, 0) blocks the shortest line to the target. The zombie
+        // must follow the obstacle-aware field and never integrate into it.
+        crowd.positions[0] = Vec2::new(-129.0, 64.0);
+        crowd.previous_positions[0] = crowd.positions[0];
+        crowd.velocities[0] = Vec2::new(ZOMBIE_SPEED, 0.0);
+        crowd.rebuild_spatial_hash();
+        assert!(crowd.set_navigation_cell_blocked(0, 0, true));
+
+        crowd.update(0.05, Vec2::new(300.0, 64.0));
+
+        assert_ne!(
+            NavCell::from_world(crowd.positions[0]),
+            NavCell { x: 0, y: 0 },
+            "zombie movement must not enter a blocked wall cell"
+        );
+    }
+
+    #[test]
+    fn clear_keeps_the_crowd_ready_for_reuse() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_wave(Vec2::ZERO).unwrap();
+        crowd.clear();
+
+        assert!(crowd.is_empty());
+        assert_eq!(crowd.horde_count(), 0);
+    }
+}    #[test]
     fn clear_keeps_the_crowd_ready_for_reuse() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_wave(Vec2::ZERO).unwrap();
