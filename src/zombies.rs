@@ -494,8 +494,8 @@ impl ZombieCrowd {
             .front()
             .expect("flow field cache was initialized");
         let update_steering = |start: usize,
-                                   next_velocities: &mut [Vec2],
-                                   collision_due: &mut [u8]| {
+                               next_velocities: &mut [Vec2],
+                               collision_due: &mut [u8]| {
             for (offset, (next_velocity, due)) in next_velocities
                 .iter_mut()
                 .zip(collision_due.iter_mut())
@@ -519,12 +519,8 @@ impl ZombieCrowd {
                     desired = to_target.normalize_or_zero();
                 }
 
-                let separation = Self::separation_direction_from(
-                    positions,
-                    spatial_buckets,
-                    index,
-                    position,
-                );
+                let separation =
+                    Self::separation_direction_from(positions, spatial_buckets, index, position);
                 if distance_squared <= PLAYER_ARRIVAL_RADIUS.powi(2) {
                     desired = separation;
                 } else {
