@@ -690,8 +690,17 @@ impl ZombieCrowd {
         self.invalidate_navigation_caches();
         // Only zombies outside the detailed field need hierarchical routing.
         // Zombies sharing a connected sector component reuse the same next portal.
-        let main_field_origin = self.flow_fields.front().expect("flow field cache was initialized").origin;
-        let goal_cell = self.flow_fields.front().expect("flow field cache was initialized").goal_cell.unwrap_or(flow_anchor);
+        let main_field_origin = self
+            .flow_fields
+            .front()
+            .expect("flow field cache was initialized")
+            .origin;
+        let goal_cell = self
+            .flow_fields
+            .front()
+            .expect("flow field cache was initialized")
+            .goal_cell
+            .unwrap_or(flow_anchor);
         let goal_node = self
             .sector_navigator
             .node_for_cell(goal_cell, &self.navigation);
@@ -751,7 +760,10 @@ impl ZombieCrowd {
         let positions = &self.positions;
         let velocities = &self.velocities;
         let spatial_buckets = &self.spatial_buckets;
-        let flow_field = self.flow_fields.front().expect("flow field cache was initialized");
+        let flow_field = self
+            .flow_fields
+            .front()
+            .expect("flow field cache was initialized");
         let portal_flow_fields = &self.portal_flow_fields;
 
         if parallel {
@@ -1024,17 +1036,23 @@ impl ZombieCrowd {
     }
 
     fn ensure_portal_flow_field(&mut self, portal_cell: NavCell) {
-        if let Some(index) = self.portal_flow_fields.iter().position(|field| {
-            !field.is_stale(portal_cell, &self.navigation)
-        }) {
+        if let Some(index) = self
+            .portal_flow_fields
+            .iter()
+            .position(|field| !field.is_stale(portal_cell, &self.navigation))
+        {
             if index != 0 {
-                let cached = self.portal_flow_fields.remove(index).expect("cache index exists");
+                let cached = self
+                    .portal_flow_fields
+                    .remove(index)
+                    .expect("cache index exists");
                 self.portal_flow_fields.push_front(cached);
             }
             return;
         }
 
-        self.portal_flow_fields.push_front(FlowField::build(portal_cell, &self.navigation));
+        self.portal_flow_fields
+            .push_front(FlowField::build(portal_cell, &self.navigation));
         while self.portal_flow_fields.len() > PORTAL_FLOW_FIELD_CACHE_CAPACITY {
             self.portal_flow_fields.pop_back();
         }
@@ -1489,7 +1507,11 @@ mod tests {
         crowd.ensure_portal_flow_field(portal);
         assert_eq!(crowd.portal_flow_fields.len(), 1);
         assert_eq!(
-            crowd.portal_flow_fields.front().unwrap().navigation_revision,
+            crowd
+                .portal_flow_fields
+                .front()
+                .unwrap()
+                .navigation_revision,
             crowd.navigation.revision
         );
     }
