@@ -429,8 +429,14 @@ mod tests {
 
         let coal_ratio = coal as f64 / total as f64;
         let iron_ratio = iron as f64 / total as f64;
-        assert!((0.009..0.011).contains(&coal_ratio), "coal ratio: {coal_ratio:.4}");
-        assert!((0.009..0.011).contains(&iron_ratio), "iron ratio: {iron_ratio:.4}");
+        assert!(
+            (0.009..0.011).contains(&coal_ratio),
+            "coal ratio: {coal_ratio:.4}"
+        );
+        assert!(
+            (0.009..0.011).contains(&iron_ratio),
+            "iron ratio: {iron_ratio:.4}"
+        );
         assert_eq!(grass + coal + iron, total);
         assert_eq!(
             first.chunk_count(),
