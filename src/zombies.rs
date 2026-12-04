@@ -2203,13 +2203,13 @@ mod tests {
         crowd.previous_positions[0] = crowd.positions[0];
         crowd.velocities[0] = Vec2::new(ZOMBIE_SPEED, 0.0);
         crowd.rebuild_spatial_hash();
-        assert!(crowd.set_navigation_cell_blocked(0, 0, true));
+        assert!(crowd.set_navigation_cell_blocked(0, 2, true));
 
         crowd.update(0.05, Vec2::new(300.0, 64.0));
 
         assert_ne!(
             NavCell::from_world(crowd.positions[0]),
-            NavCell { x: 0, y: 0 },
+            NavCell { x: 0, y: 2 },
             "zombie movement must not enter a blocked wall cell"
         );
     }
