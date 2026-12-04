@@ -794,8 +794,8 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
     );
 
     let icon_size = 42.0 * scale;
-    let icon_left = layout.wall_button.left + 12.0 * scale;
-    let icon_top = layout.wall_button.top + 12.0 * scale;
+    let icon_left = layout.wall_button.left + (layout.wall_button.width - icon_size) * 0.5;
+    let icon_top = layout.wall_button.top + (layout.wall_button.height - icon_size) * 0.5;
     append_screen_rect(
         vertices,
         viewport,
@@ -832,10 +832,10 @@ fn append_build_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, menu: &BuildMen
     append_centered_text(
         vertices,
         viewport,
-        layout.wall_button.left + 104.0 * scale,
-        layout.wall_button.top + 34.0 * scale,
+        layout.wall_button.center_x(),
+        layout.wall_button.top + layout.wall_button.height + 7.0 * scale,
         "MURO",
-        2.0 * scale,
+        1.6 * scale,
         BUILD_MENU_TEXT_COLOR,
     );
 }
