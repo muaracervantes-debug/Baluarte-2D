@@ -60,7 +60,6 @@ pub enum Tile {
     #[default]
     Empty = 0,
     Grass = 1,
-    Dirt = 2,
     Stone = 3,
     Water = 4,
     Coal = 5,
@@ -151,13 +150,12 @@ fn terrain_hash(x: i32, y: i32, seed: u64) -> u64 {
 }
 
 /// Procedural ground distribution, evaluated independently for every 1x1 tile:
-/// 1% coal, 1% iron, 3% exposed stone, 5% dirt and 90% grass.
+/// 0.1% coal, 0.1% iron, 0.5% exposed stone and 99.3% grass.
 pub fn procedural_tile(world: TileCoord, seed: u64) -> Tile {
-    match terrain_hash(world.x, world.y, seed) % 100 {
-        0 => Tile::Coal,
-        1 => Tile::Iron,
-        2..=4 => Tile::Stone,
-        5..=9 => Tile::Dirt,
+    match terrain_hash(world.x, world.y, seed) % 10_000 {
+        0..10 => Tile::Coal,
+        10..20 => Tile::Iron,
+        20..70 => Tile::Stone,
         _ => Tile::Grass,
     }
 }
@@ -376,7 +374,7 @@ mod tests {
         terrain.ensure_chunk(ChunkCoord::new(0, 0)).mark_clean();
         terrain.ensure_chunk(ChunkCoord::new(1, 0)).mark_clean();
 
-        terrain.set_tile(TileCoord::new(31, 10), Tile::Dirt);
+        terrain.set_tile(TileCoord::new(31, 10), Tile::Stone);
 
         assert!(terrain.get_chunk(ChunkCoord::new(0, 0)).unwrap().is_dirty());
         assert!(terrain.get_chunk(ChunkCoord::new(1, 0)).unwrap().is_dirty());
@@ -406,13 +404,12 @@ mod tests {
     }
 
     #[test]
-    fn procedural_terrain_is_deterministic_with_stone_and_dirt_tiles() {
+    fn procedural_terrain_is_deterministic_with_rare_stone_and_ore_tiles() {
         let first = Terrain::with_seed(12345);
         let second = Terrain::with_seed(12345);
         let mut coal = 0usize;
         let mut iron = 0usize;
         let mut stone = 0usize;
-        let mut dirt = 0usize;
         let mut grass = 0usize;
         const SAMPLE_SIDE: usize = 1_000;
         let total = SAMPLE_SIDE * SAMPLE_SIDE;
@@ -426,7 +423,6 @@ mod tests {
                     Tile::Coal => coal += 1,
                     Tile::Iron => iron += 1,
                     Tile::Stone => stone += 1,
-                    Tile::Dirt => dirt += 1,
                     Tile::Grass => grass += 1,
                     _ => panic!("unexpected procedural tile"),
                 }
@@ -435,26 +431,26 @@ mod tests {
 
         let ratio = |count: usize| count as f64 / total as f64;
         assert!(
-            (0.009..0.011).contains(&ratio(coal)),
-            "coal: {:.4}",
+            (0.0008..0.0012).contains(&ratio(coal)),
+            "coal: {:.5}",
             ratio(coal)
         );
         assert!(
-            (0.009..0.011).contains(&ratio(iron)),
-            "iron: {:.4}",
+            (0.0008..0.0012).contains(&ratio(iron)),
+            "iron: {:.5}",
             ratio(iron)
         );
         assert!(
-            (0.029..0.031).contains(&ratio(stone)),
-            "stone: {:.4}",
+            (0.0045..0.0055).contains(&ratio(stone)),
+            "stone: {:.5}",
             ratio(stone)
         );
         assert!(
-            (0.049..0.051).contains(&ratio(dirt)),
-            "dirt: {:.4}",
-            ratio(dirt)
+            (0.992..0.994).contains(&ratio(grass)),
+            "grass: {:.5}",
+            ratio(grass)
         );
-        assert_eq!(coal + iron + stone + dirt + grass, total);
+        assert_eq!(coal + iron + stone + grass, total);
         assert_eq!(
             first.chunk_count(),
             0,
