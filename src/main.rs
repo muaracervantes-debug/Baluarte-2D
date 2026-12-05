@@ -778,7 +778,7 @@ impl ApplicationHandler for App {
                     frame_sample.buffer_upload_ms = render_metrics.buffer_upload_ms;
                     frame_sample.command_encode_submit_ms = render_metrics.command_encode_submit_ms;
                     frame_sample.present_call_ms = render_metrics.present_call_ms;
-                    frame_sample.surface_status = render_metrics.surface_status;
+                    frame_sample.surface_status = render_metrics.surface_status.unwrap_or("not_rendered").to_owned();
                     frame_sample.gpu_timestamp_submission_skipped =
                         render_metrics.gpu_timestamp_submission_skipped;
     
