@@ -313,9 +313,8 @@ impl RenderBenchmark {
             let remaining = BENCHMARK_WARMUP_SECONDS * 1_000.0 - session.total_elapsed_ms;
             Some(format!("BENCH AQUECIMENTO {:.1}s", remaining / 1_000.0))
         } else {
-            let remaining = (BENCHMARK_MEASURE_SECONDS * 1_000.0
-                - session.measured_elapsed_ms)
-                .max(0.0);
+            let remaining =
+                (BENCHMARK_MEASURE_SECONDS * 1_000.0 - session.measured_elapsed_ms).max(0.0);
             Some(format!("BENCH GRAVANDO {:.0}s", remaining / 1_000.0))
         }
     }
@@ -421,7 +420,11 @@ fn unix_time_ms() -> u128 {
 }
 
 fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
-    let summary = summarize(&session.frames, &session.gpu_samples, session.measured_elapsed_ms);
+    let summary = summarize(
+        &session.frames,
+        &session.gpu_samples,
+        session.measured_elapsed_ms,
+    );
     let resources = summarize_resources(&session.resources);
     let report = BenchmarkReport {
         schema_version: 1,
@@ -474,8 +477,12 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
     ));
     let json = serde_json::to_vec_pretty(&report)
         .map_err(|error| format!("Não foi possível gerar o JSON do benchmark: {error}"))?;
-    fs::write(&output_path, json)
-        .map_err(|error| format!("Não foi possível salvar '{}': {error}", output_path.display()))?;
+    fs::write(&output_path, json).map_err(|error| {
+        format!(
+            "Não foi possível salvar '{}': {error}",
+            output_path.display()
+        )
+    })?;
     Ok(output_path)
 }
 
@@ -484,40 +491,73 @@ fn summarize(
     gpu_samples: &[GpuSample],
     measured_elapsed_ms: f64,
 ) -> BenchmarkSummary {
-    let collect = |select: fn(&FrameSample) -> f64| {
-        TimingStatistics::from_values(frames.iter().map(select))
-    };
+    let collect =
+        |select: fn(&FrameSample) -> f64| TimingStatistics::from_values(frames.iter().map(select));
     let mut timings = BTreeMap::new();
     let stages: [(&str, fn(&FrameSample) -> f64); 30] = [
         ("frame_delta_ms", |f: &FrameSample| f.frame_delta_ms),
         ("frame_cpu_ms", |f: &FrameSample| f.frame_cpu_ms),
         ("player_camera_ms", |f: &FrameSample| f.player_camera_ms),
-        ("day_night_and_spawn_director_ms", |f: &FrameSample| f.day_night_and_spawn_director_ms),
+        ("day_night_and_spawn_director_ms", |f: &FrameSample| {
+            f.day_night_and_spawn_director_ms
+        }),
         ("manual_mining_ms", |f: &FrameSample| f.manual_mining_ms),
-        ("structure_target_setup_ms", |f: &FrameSample| f.structure_target_setup_ms),
-        ("simulation_total_ms", |f: &FrameSample| f.simulation_total_ms),
+        ("structure_target_setup_ms", |f: &FrameSample| {
+            f.structure_target_setup_ms
+        }),
+        ("simulation_total_ms", |f: &FrameSample| {
+            f.simulation_total_ms
+        }),
         ("zombie_update_ms", |f: &FrameSample| f.zombie_update_ms),
-        ("zombie_flow_field_ms", |f: &FrameSample| f.zombie_flow_field_ms),
-        ("zombie_hierarchical_routing_ms", |f: &FrameSample| f.zombie_hierarchical_routing_ms),
-        ("zombie_portal_flow_fields_ms", |f: &FrameSample| f.zombie_portal_flow_fields_ms),
-        ("zombie_spatial_hash_ms", |f: &FrameSample| f.zombie_spatial_hash_ms),
+        ("zombie_flow_field_ms", |f: &FrameSample| {
+            f.zombie_flow_field_ms
+        }),
+        ("zombie_hierarchical_routing_ms", |f: &FrameSample| {
+            f.zombie_hierarchical_routing_ms
+        }),
+        ("zombie_portal_flow_fields_ms", |f: &FrameSample| {
+            f.zombie_portal_flow_fields_ms
+        }),
+        ("zombie_spatial_hash_ms", |f: &FrameSample| {
+            f.zombie_spatial_hash_ms
+        }),
         ("zombie_steering_ms", |f: &FrameSample| f.zombie_steering_ms),
-        ("zombie_integration_ms", |f: &FrameSample| f.zombie_integration_ms),
-        ("zombie_collision_ms", |f: &FrameSample| f.zombie_collision_ms),
-        ("mineradora_update_ms", |f: &FrameSample| f.mineradora_update_ms),
-        ("structure_attack_update_ms", |f: &FrameSample| f.structure_attack_update_ms),
+        ("zombie_integration_ms", |f: &FrameSample| {
+            f.zombie_integration_ms
+        }),
+        ("zombie_collision_ms", |f: &FrameSample| {
+            f.zombie_collision_ms
+        }),
+        ("mineradora_update_ms", |f: &FrameSample| {
+            f.mineradora_update_ms
+        }),
+        ("structure_attack_update_ms", |f: &FrameSample| {
+            f.structure_attack_update_ms
+        }),
         ("turret_update_ms", |f: &FrameSample| f.turret_update_ms),
-        ("render_list_build_ms", |f: &FrameSample| f.render_list_build_ms),
+        ("render_list_build_ms", |f: &FrameSample| {
+            f.render_list_build_ms
+        }),
         ("title_update_ms", |f: &FrameSample| f.title_update_ms),
-        ("render_cpu_total_ms", |f: &FrameSample| f.render_cpu_total_ms),
+        ("render_cpu_total_ms", |f: &FrameSample| {
+            f.render_cpu_total_ms
+        }),
         ("surface_acquire_ms", |f: &FrameSample| f.surface_acquire_ms),
         ("terrain_build_ms", |f: &FrameSample| f.terrain_build_ms),
-        ("structures_build_ms", |f: &FrameSample| f.structures_build_ms),
-        ("zombie_instance_build_ms", |f: &FrameSample| f.zombie_instance_build_ms),
-        ("projectile_player_build_ms", |f: &FrameSample| f.projectile_player_build_ms),
+        ("structures_build_ms", |f: &FrameSample| {
+            f.structures_build_ms
+        }),
+        ("zombie_instance_build_ms", |f: &FrameSample| {
+            f.zombie_instance_build_ms
+        }),
+        ("projectile_player_build_ms", |f: &FrameSample| {
+            f.projectile_player_build_ms
+        }),
         ("ui_build_ms", |f: &FrameSample| f.ui_build_ms),
         ("buffer_upload_ms", |f: &FrameSample| f.buffer_upload_ms),
-        ("command_encode_submit_ms", |f: &FrameSample| f.command_encode_submit_ms),
+        ("command_encode_submit_ms", |f: &FrameSample| {
+            f.command_encode_submit_ms
+        }),
         ("present_call_ms", |f: &FrameSample| f.present_call_ms),
     ];
     for (name, select) in stages {
@@ -528,7 +568,10 @@ fn summarize(
         TimingStatistics::from_values(gpu_samples.iter().map(|sample| sample.render_pass_ms)),
     );
 
-    let frame_intervals = frames.iter().map(|frame| frame.frame_delta_ms).collect::<Vec<_>>();
+    let frame_intervals = frames
+        .iter()
+        .map(|frame| frame.frame_delta_ms)
+        .collect::<Vec<_>>();
     let frame_stats = TimingStatistics::from_values(frame_intervals.iter().copied());
     let recorded_frames = frames.len();
     let mean = |select: fn(&FrameSample) -> f64| {
@@ -538,9 +581,8 @@ fn summarize(
             frames.iter().map(select).sum::<f64>() / recorded_frames as f64
         }
     };
-    let average_upload = mean(|frame| {
-        (frame.uploaded_vertex_bytes + frame.uploaded_zombie_instance_bytes) as f64
-    });
+    let average_upload =
+        mean(|frame| (frame.uploaded_vertex_bytes + frame.uploaded_zombie_instance_bytes) as f64);
     let max_upload = frames
         .iter()
         .map(|frame| frame.uploaded_vertex_bytes + frame.uploaded_zombie_instance_bytes)
@@ -559,21 +601,45 @@ fn summarize(
         } else {
             0.0
         },
-        frame_intervals_over_16_67ms: frame_intervals.iter().filter(|value| **value > 16.67).count(),
-        frame_intervals_over_33_33ms: frame_intervals.iter().filter(|value| **value > 33.33).count(),
-        frame_intervals_over_50ms: frame_intervals.iter().filter(|value| **value > 50.0).count(),
-        frame_intervals_over_100ms: frame_intervals.iter().filter(|value| **value > 100.0).count(),
+        frame_intervals_over_16_67ms: frame_intervals
+            .iter()
+            .filter(|value| **value > 16.67)
+            .count(),
+        frame_intervals_over_33_33ms: frame_intervals
+            .iter()
+            .filter(|value| **value > 33.33)
+            .count(),
+        frame_intervals_over_50ms: frame_intervals
+            .iter()
+            .filter(|value| **value > 50.0)
+            .count(),
+        frame_intervals_over_100ms: frame_intervals
+            .iter()
+            .filter(|value| **value > 100.0)
+            .count(),
         gpu_timestamp_samples: gpu_samples.len(),
         gpu_timestamp_frames_skipped: frames
             .iter()
             .filter(|frame| frame.gpu_timestamp_submission_skipped)
             .count(),
         average_visible_zombies: mean(|frame| frame.zombies_drawn as f64),
-        peak_visible_zombies: frames.iter().map(|frame| frame.zombies_drawn).max().unwrap_or(0),
+        peak_visible_zombies: frames
+            .iter()
+            .map(|frame| frame.zombies_drawn)
+            .max()
+            .unwrap_or(0),
         average_population: mean(|frame| frame.zombie_population as f64),
-        maximum_population: frames.iter().map(|frame| frame.zombie_population).max().unwrap_or(0),
+        maximum_population: frames
+            .iter()
+            .map(|frame| frame.zombie_population)
+            .max()
+            .unwrap_or(0),
         average_vertices_per_frame: mean(|frame| frame.total_vertices as f64),
-        peak_vertices_per_frame: frames.iter().map(|frame| frame.total_vertices).max().unwrap_or(0),
+        peak_vertices_per_frame: frames
+            .iter()
+            .map(|frame| frame.total_vertices)
+            .max()
+            .unwrap_or(0),
         average_upload_bytes_per_frame: average_upload,
         peak_upload_bytes_per_frame: max_upload,
         timings,
@@ -594,10 +660,24 @@ fn summarize_resources(samples: &[ResourceSample]) -> ResourceSummary {
         system_cpu_percent: stats(samples.iter().map(|s| s.system_cpu_percent).collect()),
         process_cpu_percent: optional(|s| s.process_cpu_percent),
         gpu_3d_percent: optional(|s| s.gpu_3d_percent),
-        system_ram_used_bytes: stats(samples.iter().map(|s| s.system_ram_used_bytes as f64).collect()),
-        system_ram_available_bytes: stats(samples.iter().map(|s| s.system_ram_available_bytes as f64).collect()),
+        system_ram_used_bytes: stats(
+            samples
+                .iter()
+                .map(|s| s.system_ram_used_bytes as f64)
+                .collect(),
+        ),
+        system_ram_available_bytes: stats(
+            samples
+                .iter()
+                .map(|s| s.system_ram_available_bytes as f64)
+                .collect(),
+        ),
         process_ram_bytes: stats(process_ram.iter().map(|value| *value as f64).collect()),
-        peak_system_ram_used_bytes: samples.iter().map(|s| s.system_ram_used_bytes).max().unwrap_or(0),
+        peak_system_ram_used_bytes: samples
+            .iter()
+            .map(|s| s.system_ram_used_bytes)
+            .max()
+            .unwrap_or(0),
         peak_process_ram_bytes: process_ram.iter().copied().max(),
     }
 }

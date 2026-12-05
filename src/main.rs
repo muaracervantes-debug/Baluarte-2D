@@ -582,10 +582,7 @@ impl ApplicationHandler for App {
 
                 let frame_delta = elapsed_seconds.min(0.05) as f32;
                 let viewport_size = window.inner_size();
-                let viewport = Vec2::new(
-                    viewport_size.width as f32,
-                    viewport_size.height as f32,
-                );
+                let viewport = Vec2::new(viewport_size.width as f32, viewport_size.height as f32);
                 let mut frame_sample = FrameSample {
                     frame_delta_ms: elapsed_seconds * 1_000.0,
                     fps_estimate: if elapsed_seconds > 0.0 {
@@ -647,8 +644,7 @@ impl ApplicationHandler for App {
                             zombie_diagnostics.route_planning_ms;
                         frame_sample.zombie_portal_flow_fields_ms +=
                             zombie_diagnostics.portal_flow_build_ms;
-                        frame_sample.zombie_spatial_hash_ms +=
-                            zombie_diagnostics.spatial_hash_ms;
+                        frame_sample.zombie_spatial_hash_ms += zombie_diagnostics.spatial_hash_ms;
                         frame_sample.zombie_steering_ms += zombie_diagnostics.steering_ms;
                         frame_sample.zombie_integration_ms += zombie_diagnostics.integration_ms;
                         frame_sample.zombie_collision_ms += zombie_diagnostics.collision_ms;
@@ -729,8 +725,7 @@ impl ApplicationHandler for App {
                         zombie_count,
                         benchmark_suffix
                     ));
-                    frame_sample.title_update_ms =
-                        title_started.elapsed().as_secs_f64() * 1_000.0;
+                    frame_sample.title_update_ms = title_started.elapsed().as_secs_f64() * 1_000.0;
                     self.last_title_minute = Some(current_minute);
                     self.last_title_zombie_count = Some(zombie_count);
                     self.last_title_benchmark_status = benchmark_status;
@@ -759,14 +754,11 @@ impl ApplicationHandler for App {
                 frame_sample.surface_acquire_ms = render_metrics.surface_acquire_ms;
                 frame_sample.terrain_build_ms = render_metrics.terrain_build_ms;
                 frame_sample.structures_build_ms = render_metrics.structures_build_ms;
-                frame_sample.zombie_instance_build_ms =
-                    render_metrics.zombie_instance_build_ms;
-                frame_sample.projectile_player_build_ms =
-                    render_metrics.projectile_player_build_ms;
+                frame_sample.zombie_instance_build_ms = render_metrics.zombie_instance_build_ms;
+                frame_sample.projectile_player_build_ms = render_metrics.projectile_player_build_ms;
                 frame_sample.ui_build_ms = render_metrics.ui_build_ms;
                 frame_sample.buffer_upload_ms = render_metrics.buffer_upload_ms;
-                frame_sample.command_encode_submit_ms =
-                    render_metrics.command_encode_submit_ms;
+                frame_sample.command_encode_submit_ms = render_metrics.command_encode_submit_ms;
                 frame_sample.present_call_ms = render_metrics.present_call_ms;
                 frame_sample.surface_status = render_metrics.surface_status;
                 frame_sample.gpu_timestamp_submission_skipped =
