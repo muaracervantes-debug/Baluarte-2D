@@ -384,7 +384,7 @@ fn write_suite_manifest(
     error: Option<String>,
 ) -> Result<PathBuf, String> {
     let manifest = BenchmarkSuiteManifest {
-        schema_version: 2,
+        schema_version: 3,
         project: "Baluarte 2D",
         suite_id: session.suite_id,
         trigger: session.trigger,
@@ -398,7 +398,7 @@ fn write_suite_manifest(
             .iter()
             .filter(|scenario| scenario.status == "completed")
             .count(),
-        report_layout: "Cada item de scenarios contém o relatório completo do cenário em benchmark_report: contexto, resumo, amostras de recursos, tempos de GPU e métricas de cada frame.",
+        report_layout: "Cada cenário contém contexto, estatísticas agregadas de FPS, CPU, GPU, RAM, simulação, renderização e contagens visuais, além dos 20 frames mais lentos.",
         warmup_seconds_per_scenario: session.warmup_seconds,
         measurement_seconds_per_scenario: session.measurement_seconds,
         populations: session.populations.clone(),
@@ -603,47 +603,8 @@ pub struct FrameSample {
     pub camera_zoom: f32,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ResourceSample {
-    pub elapsed_ms: f64,
-    pub system_cpu_percent: f64,
-    pub process_cpu_percent: Option<f64>,
-    pub gpu_3d_percent: Option<f64>,
-    pub system_ram_used_bytes: u64,
-    pub system_ram_available_bytes: u64,
-    pub process_ram_bytes: Option<u64>,
-    pub process_virtual_memory_bytes: Option<u64>,
-    pub logical_cpu_core_usage_percent: Vec<f64>,
-}
-
-impl ResourceSample {
-    fn capture(elapsed_ms: f64, telemetry: &SystemTelemetry) -> Self {
-        Self {
-            elapsed_ms,
-            system_cpu_percent: telemetry.system_cpu_percent as f64,
-            process_cpu_percent: telemetry.process_cpu_percent.map(f64::from),
-            gpu_3d_percent: telemetry.gpu_3d_percent.map(f64::from),
-            system_ram_used_bytes: telemetry.system_ram_used_bytes,
-            system_ram_available_bytes: telemetry.available_ram_bytes,
-            process_ram_bytes: telemetry.process_ram_bytes,
-            process_virtual_memory_bytes: telemetry.process_virtual_memory_bytes,
-            logical_cpu_core_usage_percent: telemetry
-                .logical_cpu_core_usage_percent
-                .iter()
-                .map(|value| *value as f64)
-                .collect(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Serialize)]
-pub struct GpuSample {
-    pub source_frame_index: u64,
-    pub completed_at_elapsed_ms: f64,
-    pub render_pass_ms: f64,
-}
-
 #[derive(Debug, Clone, Default, Serialize)]
+pub struct TimingStatistics {#[derive(Debug, Clone, Default, Serialize)]
 pub struct TimingStatistics {
     pub samples: usize,
     pub min: f64,
@@ -721,6 +682,8 @@ pub struct BenchmarkSummary {
     pub peak_upload_bytes_per_frame: usize,
     /// Per-stage wall-clock timing distributions in milliseconds, unless the key says otherwise.
     pub timings: BTreeMap<String, TimingStatistics>,
+    /// Per-frame distributions for population, entity, geometry and draw-count metrics.
+    pub counts: BTreeMap<String, TimingStatistics>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -752,9 +715,8 @@ pub struct BenchmarkReport {
     context: BenchmarkContext,
     summary: BenchmarkSummary,
     resources: ResourceSummary,
-    resource_samples: Vec<ResourceSample>,
-    gpu_samples: Vec<GpuSample>,
-    frame_samples: Vec<FrameSample>,
+    /// At most the 20 slowest measured frames, retained for stutter diagnosis.
+    slow_frames: Vec<FrameSample>,
     measurement_notes: Vec<&'static str>,
 }
 
@@ -787,9 +749,7 @@ struct BenchmarkSession {
     total_elapsed_ms: f64,
     measured_elapsed_ms: f64,
     next_resource_sample_ms: f64,
-    frames: Vec<FrameSample>,
-    resources: Vec<ResourceSample>,
-    gpu_samples: Vec<GpuSample>,
+    accumulator: BenchmarkAccumulator,
     completed_automatically: bool,
 }
 
@@ -890,16 +850,14 @@ impl RenderBenchmark {
             total_elapsed_ms: 0.0,
             measured_elapsed_ms: 0.0,
             next_resource_sample_ms: 0.0,
-            frames: Vec::with_capacity(16_000),
-            resources: Vec::with_capacity(64),
-            gpu_samples: Vec::with_capacity(2_000),
+            accumulator: BenchmarkAccumulator::default(),
             completed_automatically: false,
         });
         Ok(())
     }
 
-    /// Records one rendered frame. The first three seconds are warm-up and are excluded.
-    /// Returns a path when the timed capture finishes and its JSON report is written.
+    /// Records one rendered frame. Warm-up frames are excluded from all statistics.
+    /// Only aggregate statistics and the 20 slowest measured frames are retained.
     pub fn record_frame(
         &mut self,
         mut frame: FrameSample,
@@ -919,26 +877,19 @@ impl RenderBenchmark {
 
         let measured_delta_ms = elapsed_after - elapsed_before.max(warmup_ms);
         session.measured_elapsed_ms += measured_delta_ms.max(0.0);
-        frame.frame_index = session.frames.len() as u64;
+        frame.frame_index = session.accumulator.summary.recorded_frames as u64;
         frame.elapsed_ms = session.measured_elapsed_ms;
-        session.frames.push(frame);
+        session.accumulator.record_frame(&frame);
 
         if session.measured_elapsed_ms >= session.next_resource_sample_ms {
-            session.resources.push(ResourceSample::capture(
-                session.measured_elapsed_ms,
-                telemetry,
-            ));
+            session.accumulator.record_resources(telemetry);
             while session.next_resource_sample_ms <= session.measured_elapsed_ms {
                 session.next_resource_sample_ms += 500.0;
             }
         }
 
         if let Some(sample) = gpu_sample {
-            session.gpu_samples.push(GpuSample {
-                source_frame_index: sample.source_frame_index,
-                completed_at_elapsed_ms: session.measured_elapsed_ms,
-                render_pass_ms: sample.render_pass_ms,
-            });
+            session.accumulator.record_gpu_timing(sample.render_pass_ms);
         }
 
         if session.measured_elapsed_ms >= session.measurement_seconds * 1_000.0 {
@@ -970,14 +921,10 @@ fn unix_time_ms() -> u128 {
 }
 
 fn build_report(session: BenchmarkSession) -> BenchmarkReport {
-    let summary = summarize(
-        &session.frames,
-        &session.gpu_samples,
-        session.measured_elapsed_ms,
-    );
-    let resources = summarize_resources(&session.resources);
+    let (summary, resources, slow_frames) =
+        session.accumulator.finish(session.measured_elapsed_ms);
     BenchmarkReport {
-        schema_version: 1,
+        schema_version: 2,
         generated_at_unix_ms: unix_time_ms(),
         started_at_unix_ms: session.started_at_unix_ms,
         project: "Baluarte 2D".to_owned(),
@@ -1000,24 +947,25 @@ fn build_report(session: BenchmarkSession) -> BenchmarkReport {
         context: session.context,
         summary,
         resources,
-        resource_samples: session.resources,
-        gpu_samples: session.gpu_samples,
-        frame_samples: session.frames,
+        slow_frames,
         measurement_notes: vec![
-            "Full and fast modes collect the same per-frame, CPU, GPU, memory, hardware, scene and visual-composition metrics. Fast mode shortens only warm-up and elapsed capture duration; it does not disable metric categories or reduce per-frame instrumentation.",
-            "Fast mode produces fewer total samples because it runs for less time. Use full mode for more stable percentile and resource statistics; use fast mode for quick diagnosis and iteration.",
-            "frame_delta_ms measures the interval between redraw events and includes event-loop/presentation pacing.",
+            "Full and fast modes collect the same frame, simulation, rendering, CPU, GPU, RAM, hardware, scene and visual-composition metrics. Fast mode shortens only warm-up and measurement duration.",
+            "Per-frame timing distributions and hardware-resource distributions are accumulated online; complete raw sample arrays are not stored in the JSON.",
+            "Sample count, mean, minimum and maximum are exact. Median, P95 and P99 use bounded-memory P² online quantile estimators and are estimates.",
+            "The report retains only the 20 slowest measured frames, including their full frame diagnostics, to help investigate stutters.",
+            "CPU utilization, GPU 3D utilization, system RAM used/available, process RAM, virtual memory and per-logical-core CPU usage are sampled every 500 ms and summarized separately.",
+            "GPU render-pass timing is summarized separately from GPU 3D utilization; one measures render-pass duration and the other is an adapter utilization counter.",
+            "frame_delta_ms measures the interval between consecutive redraw events and includes event-loop/presentation pacing.",
             "frame_cpu_ms measures CPU wall time from RedrawRequested through the renderer call; it excludes the wait before the event.",
             "surface_acquire_ms measures CPU time spent acquiring the swapchain texture; it can expose presentation back-pressure.",
             "present_call_ms is CPU time spent in pre_present_notify/present, not a GPU completion or scan-out measurement.",
             "GPU render-pass timestamps are asynchronous and measure the render pass only; they do not include swapchain waiting or display scan-out.",
             "GPU timestamp support depends on the selected adapter. Missing values mean unsupported or a readback was not available.",
             "Process CPU may exceed 100 percent when multiple CPU cores are used. System CPU is a machine-wide percentage; per-logical-core utilization is also sampled.",
-            "The GPU 3D utilization value is the Windows GPU Engine performance-counter aggregate and can be unavailable on other systems.",
-            "The in-game day/night clock and natural night-wave director are suspended from benchmark start through the final captured frame, so F6 and F7 cannot cross a day/night transition or spawn a natural horde during measurement.",
-            "Existing zombies continue to simulate normally during capture. The starting zombie population is recorded in context and per-frame population samples expose any changes.",
-            "Manual debug zombie spawn (Z), clear (X), and pause-menu population changes are blocked while a benchmark is active to prevent accidental population changes.",
-            "The three-second warm-up is excluded from frame and resource samples. Paused frames are retained and explicitly marked.",
+            "GPU 3D utilization is the Windows GPU Engine performance-counter aggregate and can be unavailable on other systems.",
+            "The in-game day/night clock and natural night-wave director are suspended during benchmark capture, preventing day/night transitions and natural horde spawns.",
+            "Existing zombies continue to simulate normally during capture. Manual population changes and debug spawning are blocked during a benchmark.",
+            "Warm-up is excluded from frame and resource statistics. Paused measured frames are marked in slow-frame diagnostics if they are among the 20 slowest.",
             "Per-frame visual composition counts describe rendered terrain tile types, visible structure types, visible projectiles, player marker, pause/build menus and HUD overlays; these are renderer-side counts, not screenshots or pixel-level image analysis.",
             "Visible terrain counts come from the same camera bounds and tile loop used to create terrain geometry; structures and projectiles are counted only when their visuals are appended.",
             "No gameplay, camera, population, resolution, or simulation settings are changed by benchmark capture.",
@@ -1058,271 +1006,436 @@ pub fn write_standalone_report(report: BenchmarkReport) -> Result<PathBuf, Strin
     Ok(output_path)
 }
 
-fn summarize(
-    frames: &[FrameSample],
-    gpu_samples: &[GpuSample],
-    measured_elapsed_ms: f64,
-) -> BenchmarkSummary {
-    let collect =
-        |select: fn(&FrameSample) -> f64| TimingStatistics::from_values(frames.iter().map(select));
-    let mut timings = BTreeMap::new();
-    let stages: [(&str, fn(&FrameSample) -> f64); 30] = [
-        ("frame_delta_ms", |f: &FrameSample| f.frame_delta_ms),
-        ("frame_cpu_ms", |f: &FrameSample| f.frame_cpu_ms),
-        ("player_camera_ms", |f: &FrameSample| f.player_camera_ms),
-        ("day_night_and_spawn_director_ms", |f: &FrameSample| {
-            f.day_night_and_spawn_director_ms
-        }),
-        ("manual_mining_ms", |f: &FrameSample| f.manual_mining_ms),
-        ("structure_target_setup_ms", |f: &FrameSample| {
-            f.structure_target_setup_ms
-        }),
-        ("simulation_total_ms", |f: &FrameSample| {
-            f.simulation_total_ms
-        }),
-        ("zombie_update_ms", |f: &FrameSample| f.zombie_update_ms),
-        ("zombie_flow_field_ms", |f: &FrameSample| {
-            f.zombie_flow_field_ms
-        }),
-        ("zombie_hierarchical_routing_ms", |f: &FrameSample| {
-            f.zombie_hierarchical_routing_ms
-        }),
-        ("zombie_portal_flow_fields_ms", |f: &FrameSample| {
-            f.zombie_portal_flow_fields_ms
-        }),
-        ("zombie_spatial_hash_ms", |f: &FrameSample| {
-            f.zombie_spatial_hash_ms
-        }),
-        ("zombie_steering_ms", |f: &FrameSample| f.zombie_steering_ms),
-        ("zombie_integration_ms", |f: &FrameSample| {
-            f.zombie_integration_ms
-        }),
-        ("zombie_collision_ms", |f: &FrameSample| {
-            f.zombie_collision_ms
-        }),
-        ("mineradora_update_ms", |f: &FrameSample| {
-            f.mineradora_update_ms
-        }),
-        ("structure_attack_update_ms", |f: &FrameSample| {
-            f.structure_attack_update_ms
-        }),
-        ("turret_update_ms", |f: &FrameSample| f.turret_update_ms),
-        ("render_list_build_ms", |f: &FrameSample| {
-            f.render_list_build_ms
-        }),
-        ("title_update_ms", |f: &FrameSample| f.title_update_ms),
-        ("render_cpu_total_ms", |f: &FrameSample| {
-            f.render_cpu_total_ms
-        }),
-        ("surface_acquire_ms", |f: &FrameSample| f.surface_acquire_ms),
-        ("terrain_build_ms", |f: &FrameSample| f.terrain_build_ms),
-        ("structures_build_ms", |f: &FrameSample| {
-            f.structures_build_ms
-        }),
-        ("zombie_instance_build_ms", |f: &FrameSample| {
-            f.zombie_instance_build_ms
-        }),
-        ("projectile_player_build_ms", |f: &FrameSample| {
-            f.projectile_player_build_ms
-        }),
-        ("ui_build_ms", |f: &FrameSample| f.ui_build_ms),
-        ("buffer_upload_ms", |f: &FrameSample| f.buffer_upload_ms),
-        ("command_encode_submit_ms", |f: &FrameSample| {
-            f.command_encode_submit_ms
-        }),
-        ("present_call_ms", |f: &FrameSample| f.present_call_ms),
-    ];
-    for (name, select) in stages {
-        timings.insert(name.to_owned(), collect(select));
-    }
-    timings.insert(
-        "gpu_render_pass_ms".to_owned(),
-        TimingStatistics::from_values(gpu_samples.iter().map(|sample| sample.render_pass_ms)),
-    );
+struct P2Quantile {
+    probability: f64,
+    initial: Vec<f64>,
+    heights: [f64; 5],
+    positions: [f64; 5],
+    desired_positions: [f64; 5],
+    increments: [f64; 5],
+    initialized: bool,
+}
 
-    let frame_intervals = frames
-        .iter()
-        .map(|frame| frame.frame_delta_ms)
-        .collect::<Vec<_>>();
-    let frame_stats = TimingStatistics::from_values(frame_intervals.iter().copied());
-    let recorded_frames = frames.len();
-    let mean = |select: fn(&FrameSample) -> f64| {
-        if recorded_frames == 0 {
-            0.0
-        } else {
-            frames.iter().map(select).sum::<f64>() / recorded_frames as f64
+impl P2Quantile {
+    fn new(probability: f64) -> Self {
+        Self {
+            probability,
+            initial: Vec::with_capacity(5),
+            heights: [0.0; 5],
+            positions: [0.0; 5],
+            desired_positions: [0.0; 5],
+            increments: [0.0; 5],
+            initialized: false,
         }
-    };
-    let average_upload =
-        mean(|frame| (frame.uploaded_vertex_bytes + frame.uploaded_zombie_instance_bytes) as f64);
-    let max_upload = frames
-        .iter()
-        .map(|frame| frame.uploaded_vertex_bytes + frame.uploaded_zombie_instance_bytes)
-        .max()
-        .unwrap_or(0);
-    BenchmarkSummary {
-        recorded_frames,
-        measured_duration_ms: measured_elapsed_ms,
-        average_fps: if measured_elapsed_ms > 0.0 {
-            recorded_frames as f64 / (measured_elapsed_ms / 1_000.0)
+    }
+
+    fn push(&mut self, value: f64) {
+        if !self.initialized {
+            self.initial.push(value);
+            if self.initial.len() == 5 {
+                self.initial.sort_by(f64::total_cmp);
+                self.heights.copy_from_slice(&self.initial);
+                self.positions = [1.0, 2.0, 3.0, 4.0, 5.0];
+                let p = self.probability;
+                self.desired_positions = [
+                    1.0,
+                    1.0 + 2.0 * p,
+                    1.0 + 4.0 * p,
+                    3.0 + 2.0 * p,
+                    5.0,
+                ];
+                self.increments = [0.0, p / 2.0, p, (1.0 + p) / 2.0, 1.0];
+                self.initial.clear();
+                self.initialized = true;
+            }
+            return;
+        }
+
+        let cell = if value < self.heights[0] {
+            self.heights[0] = value;
+            0
+        } else if value >= self.heights[4] {
+            self.heights[4] = value;
+            3
         } else {
-            0.0
-        },
-        one_percent_low_fps: if frame_stats.p99 > 0.0 {
-            1_000.0 / frame_stats.p99
+            (0..4)
+                .find(|index| value < self.heights[index + 1])
+                .unwrap_or(3)
+        };
+
+        for index in (cell + 1)..5 {
+            self.positions[index] += 1.0;
+        }
+        for index in 0..5 {
+            self.desired_positions[index] += self.increments[index];
+        }
+
+        for index in 1..4 {
+            let displacement = self.desired_positions[index] - self.positions[index];
+            let can_move_up = displacement >= 1.0
+                && self.positions[index + 1] - self.positions[index] > 1.0;
+            let can_move_down = displacement <= -1.0
+                && self.positions[index - 1] - self.positions[index] < -1.0;
+            if !can_move_up && !can_move_down {
+                continue;
+            }
+
+            let direction = displacement.signum();
+            let previous = index - 1;
+            let next = index + 1;
+            let parabolic = self.heights[index]
+                + direction / (self.positions[next] - self.positions[previous])
+                    * ((self.positions[index] - self.positions[previous] + direction)
+                        * (self.heights[next] - self.heights[index])
+                        / (self.positions[next] - self.positions[index])
+                        + (self.positions[next] - self.positions[index] - direction)
+                            * (self.heights[index] - self.heights[previous])
+                            / (self.positions[index] - self.positions[previous]));
+
+            if self.heights[previous] < parabolic && parabolic < self.heights[next] {
+                self.heights[index] = parabolic;
+            } else {
+                let neighbor = if direction > 0.0 { next } else { previous };
+                self.heights[index] += direction
+                    * (self.heights[neighbor] - self.heights[index])
+                    / (self.positions[neighbor] - self.positions[index]);
+            }
+            self.positions[index] += direction;
+        }
+    }
+
+    fn estimate(&self) -> f64 {
+        if self.initialized {
+            self.heights[2]
         } else {
-            0.0
-        },
-        frame_intervals_over_16_67ms: frame_intervals
-            .iter()
-            .filter(|value| **value > 16.67)
-            .count(),
-        frame_intervals_over_33_33ms: frame_intervals
-            .iter()
-            .filter(|value| **value > 33.33)
-            .count(),
-        frame_intervals_over_50ms: frame_intervals
-            .iter()
-            .filter(|value| **value > 50.0)
-            .count(),
-        frame_intervals_over_100ms: frame_intervals
-            .iter()
-            .filter(|value| **value > 100.0)
-            .count(),
-        gpu_timestamp_samples: gpu_samples.len(),
-        gpu_timestamp_frames_skipped: frames
-            .iter()
-            .filter(|frame| frame.gpu_timestamp_submission_skipped)
-            .count(),
-        average_visible_zombies: mean(|frame| frame.zombies_drawn as f64),
-        peak_visible_zombies: frames
-            .iter()
-            .map(|frame| frame.zombies_drawn)
-            .max()
-            .unwrap_or(0),
-        average_visible_terrain_tiles: mean(|frame| frame.terrain_tiles_drawn as f64),
-        peak_visible_terrain_tiles: frames
-            .iter()
-            .map(|frame| frame.terrain_tiles_drawn)
-            .max()
-            .unwrap_or(0),
-        average_visible_structures: mean(|frame| {
-            (frame.visible_walls
-                + frame.visible_turrets
-                + frame.visible_alarms
-                + frame.visible_mineradoras) as f64
-        }),
-        peak_visible_structures: frames
-            .iter()
-            .map(|frame| {
-                frame.visible_walls
-                    + frame.visible_turrets
-                    + frame.visible_alarms
-                    + frame.visible_mineradoras
-            })
-            .max()
-            .unwrap_or(0),
-        average_drawn_projectiles: mean(|frame| frame.projectiles_drawn as f64),
-        peak_drawn_projectiles: frames
-            .iter()
-            .map(|frame| frame.projectiles_drawn)
-            .max()
-            .unwrap_or(0),
-        frames_with_pause_menu: frames.iter().filter(|frame| frame.pause_menu_drawn).count(),
-        frames_with_build_menu: frames.iter().filter(|frame| frame.build_menu_drawn).count(),
-        frames_with_player: frames.iter().filter(|frame| frame.player_drawn).count(),
-        frames_with_performance_hud: frames
-            .iter()
-            .filter(|frame| frame.performance_hud_drawn)
-            .count(),
-        frames_with_resource_hud: frames
-            .iter()
-            .filter(|frame| frame.resource_hud_drawn)
-            .count(),
-        average_population: mean(|frame| frame.zombie_population as f64),
-        maximum_population: frames
-            .iter()
-            .map(|frame| frame.zombie_population)
-            .max()
-            .unwrap_or(0),
-        average_vertices_per_frame: mean(|frame| frame.total_vertices as f64),
-        peak_vertices_per_frame: frames
-            .iter()
-            .map(|frame| frame.total_vertices)
-            .max()
-            .unwrap_or(0),
-        average_upload_bytes_per_frame: average_upload,
-        peak_upload_bytes_per_frame: max_upload,
-        timings,
+            let mut sorted = self.initial.clone();
+            sorted.sort_by(f64::total_cmp);
+            if sorted.is_empty() {
+                0.0
+            } else {
+                percentile(&sorted, self.probability)
+            }
+        }
     }
 }
 
-fn summarize_resources(samples: &[ResourceSample]) -> ResourceSummary {
-    let stats = |values: Vec<f64>| TimingStatistics::from_values(values);
-    let optional = |select: fn(&ResourceSample) -> Option<f64>| {
-        stats(samples.iter().filter_map(select).collect())
-    };
-    let process_ram = samples
-        .iter()
-        .filter_map(|sample| sample.process_ram_bytes)
-        .collect::<Vec<_>>();
-    let process_virtual_memory = samples
-        .iter()
-        .filter_map(|sample| sample.process_virtual_memory_bytes)
-        .collect::<Vec<_>>();
-    let maximum_cpu_core_count = samples
-        .iter()
-        .map(|sample| sample.logical_cpu_core_usage_percent.len())
-        .max()
-        .unwrap_or(0);
-    let logical_cpu_core_usage_percent = (0..maximum_cpu_core_count)
-        .map(|core_index| {
-            stats(
-                samples
-                    .iter()
-                    .filter_map(|sample| {
-                        sample
-                            .logical_cpu_core_usage_percent
-                            .get(core_index)
-                            .copied()
-                    })
-                    .collect(),
-            )
-        })
-        .collect();
-    ResourceSummary {
-        samples: samples.len(),
-        system_cpu_percent: stats(samples.iter().map(|s| s.system_cpu_percent).collect()),
-        process_cpu_percent: optional(|s| s.process_cpu_percent),
-        gpu_3d_percent: optional(|s| s.gpu_3d_percent),
-        system_ram_used_bytes: stats(
-            samples
-                .iter()
-                .map(|s| s.system_ram_used_bytes as f64)
-                .collect(),
-        ),
-        system_ram_available_bytes: stats(
-            samples
-                .iter()
-                .map(|s| s.system_ram_available_bytes as f64)
-                .collect(),
-        ),
-        process_ram_bytes: stats(process_ram.iter().map(|value| *value as f64).collect()),
-        process_virtual_memory_bytes: stats(
-            process_virtual_memory
-                .iter()
-                .map(|value| *value as f64)
-                .collect(),
-        ),
-        logical_cpu_core_usage_percent,
-        peak_system_ram_used_bytes: samples
-            .iter()
-            .map(|s| s.system_ram_used_bytes)
-            .max()
-            .unwrap_or(0),
-        peak_process_ram_bytes: process_ram.iter().copied().max(),
-        peak_process_virtual_memory_bytes: process_virtual_memory.iter().copied().max(),
+struct StreamingStatistics {
+    samples: usize,
+    sum: f64,
+    min: f64,
+    max: f64,
+    median: P2Quantile,
+    p95: P2Quantile,
+    p99: P2Quantile,
+}
+
+impl Default for StreamingStatistics {
+    fn default() -> Self {
+        Self {
+            samples: 0,
+            sum: 0.0,
+            min: f64::INFINITY,
+            max: f64::NEG_INFINITY,
+            median: P2Quantile::new(0.50),
+            p95: P2Quantile::new(0.95),
+            p99: P2Quantile::new(0.99),
+        }
     }
+}
+
+impl StreamingStatistics {
+    fn push(&mut self, value: f64) {
+        if !value.is_finite() {
+            return;
+        }
+        self.samples += 1;
+        self.sum += value;
+        self.min = self.min.min(value);
+        self.max = self.max.max(value);
+        self.median.push(value);
+        self.p95.push(value);
+        self.p99.push(value);
+    }
+
+    fn finish(self) -> TimingStatistics {
+        if self.samples == 0 {
+            return TimingStatistics::default();
+        }
+        TimingStatistics {
+            samples: self.samples,
+            min: self.min,
+            mean: self.sum / self.samples as f64,
+            median: self.median.estimate(),
+            p95: self.p95.estimate(),
+            p99: self.p99.estimate(),
+            max: self.max,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ResourceAccumulator {
+    samples: usize,
+    system_cpu_percent: StreamingStatistics,
+    process_cpu_percent: StreamingStatistics,
+    gpu_3d_percent: StreamingStatistics,
+    system_ram_used_bytes: StreamingStatistics,
+    system_ram_available_bytes: StreamingStatistics,
+    process_ram_bytes: StreamingStatistics,
+    process_virtual_memory_bytes: StreamingStatistics,
+    logical_cpu_core_usage_percent: Vec<StreamingStatistics>,
+    peak_system_ram_used_bytes: u64,
+    peak_process_ram_bytes: Option<u64>,
+    peak_process_virtual_memory_bytes: Option<u64>,
+}
+
+impl ResourceAccumulator {
+    fn record(&mut self, telemetry: &SystemTelemetry) {
+        self.samples += 1;
+        self.system_cpu_percent.push(telemetry.system_cpu_percent as f64);
+        if let Some(value) = telemetry.process_cpu_percent {
+            self.process_cpu_percent.push(value as f64);
+        }
+        if let Some(value) = telemetry.gpu_3d_percent {
+            self.gpu_3d_percent.push(value as f64);
+        }
+        self.system_ram_used_bytes.push(telemetry.system_ram_used_bytes as f64);
+        self.system_ram_available_bytes.push(telemetry.available_ram_bytes as f64);
+        if let Some(value) = telemetry.process_ram_bytes {
+            self.process_ram_bytes.push(value as f64);
+            self.peak_process_ram_bytes = Some(self.peak_process_ram_bytes.unwrap_or(0).max(value));
+        }
+        if let Some(value) = telemetry.process_virtual_memory_bytes {
+            self.process_virtual_memory_bytes.push(value as f64);
+            self.peak_process_virtual_memory_bytes =
+                Some(self.peak_process_virtual_memory_bytes.unwrap_or(0).max(value));
+        }
+        self.peak_system_ram_used_bytes =
+            self.peak_system_ram_used_bytes.max(telemetry.system_ram_used_bytes);
+
+        while self.logical_cpu_core_usage_percent.len()
+            < telemetry.logical_cpu_core_usage_percent.len()
+        {
+            self.logical_cpu_core_usage_percent
+                .push(StreamingStatistics::default());
+        }
+        for (index, value) in telemetry.logical_cpu_core_usage_percent.iter().enumerate() {
+            self.logical_cpu_core_usage_percent[index].push(*value as f64);
+        }
+    }
+
+    fn finish(self) -> ResourceSummary {
+        ResourceSummary {
+            samples: self.samples,
+            system_cpu_percent: self.system_cpu_percent.finish(),
+            process_cpu_percent: self.process_cpu_percent.finish(),
+            gpu_3d_percent: self.gpu_3d_percent.finish(),
+            system_ram_used_bytes: self.system_ram_used_bytes.finish(),
+            system_ram_available_bytes: self.system_ram_available_bytes.finish(),
+            process_ram_bytes: self.process_ram_bytes.finish(),
+            process_virtual_memory_bytes: self.process_virtual_memory_bytes.finish(),
+            logical_cpu_core_usage_percent: self
+                .logical_cpu_core_usage_percent
+                .into_iter()
+                .map(StreamingStatistics::finish)
+                .collect(),
+            peak_system_ram_used_bytes: self.peak_system_ram_used_bytes,
+            peak_process_ram_bytes: self.peak_process_ram_bytes,
+            peak_process_virtual_memory_bytes: self.peak_process_virtual_memory_bytes,
+        }
+    }
+}
+
+#[derive(Default)]
+struct BenchmarkAccumulator {
+    summary: BenchmarkSummary,
+    timings: BTreeMap<String, StreamingStatistics>,
+    counts: BTreeMap<String, StreamingStatistics>,
+    gpu_render_pass_ms: StreamingStatistics,
+    resources: ResourceAccumulator,
+    slow_frames: Vec<FrameSample>,
+}
+
+impl BenchmarkAccumulator {
+    fn record_frame(&mut self, frame: &FrameSample) {
+        let summary = &mut self.summary;
+        summary.recorded_frames += 1;
+        let count = summary.recorded_frames as f64;
+        let update_average = |average: &mut f64, value: f64| {
+            *average += (value - *average) / count;
+        };
+
+        let uploaded_bytes =
+            frame.uploaded_vertex_bytes.saturating_add(frame.uploaded_zombie_instance_bytes);
+        let visible_structures = frame
+            .visible_walls
+            .saturating_add(frame.visible_turrets)
+            .saturating_add(frame.visible_alarms)
+            .saturating_add(frame.visible_mineradoras);
+
+        update_average(&mut summary.average_visible_zombies, frame.zombies_drawn as f64);
+        summary.peak_visible_zombies = summary.peak_visible_zombies.max(frame.zombies_drawn);
+        update_average(
+            &mut summary.average_visible_terrain_tiles,
+            frame.terrain_tiles_drawn as f64,
+        );
+        summary.peak_visible_terrain_tiles =
+            summary.peak_visible_terrain_tiles.max(frame.terrain_tiles_drawn);
+        update_average(&mut summary.average_visible_structures, visible_structures as f64);
+        summary.peak_visible_structures = summary.peak_visible_structures.max(visible_structures);
+        update_average(&mut summary.average_drawn_projectiles, frame.projectiles_drawn as f64);
+        summary.peak_drawn_projectiles = summary.peak_drawn_projectiles.max(frame.projectiles_drawn);
+        update_average(&mut summary.average_population, frame.zombie_population as f64);
+        summary.maximum_population = summary.maximum_population.max(frame.zombie_population);
+        update_average(&mut summary.average_vertices_per_frame, frame.total_vertices as f64);
+        summary.peak_vertices_per_frame = summary.peak_vertices_per_frame.max(frame.total_vertices);
+        update_average(&mut summary.average_upload_bytes_per_frame, uploaded_bytes as f64);
+        summary.peak_upload_bytes_per_frame =
+            summary.peak_upload_bytes_per_frame.max(uploaded_bytes);
+
+        summary.frame_intervals_over_16_67ms += usize::from(frame.frame_delta_ms > 16.67);
+        summary.frame_intervals_over_33_33ms += usize::from(frame.frame_delta_ms > 33.33);
+        summary.frame_intervals_over_50ms += usize::from(frame.frame_delta_ms > 50.0);
+        summary.frame_intervals_over_100ms += usize::from(frame.frame_delta_ms > 100.0);
+        summary.gpu_timestamp_frames_skipped +=
+            usize::from(frame.gpu_timestamp_submission_skipped);
+        summary.frames_with_pause_menu += usize::from(frame.pause_menu_drawn);
+        summary.frames_with_build_menu += usize::from(frame.build_menu_drawn);
+        summary.frames_with_player += usize::from(frame.player_drawn);
+        summary.frames_with_performance_hud += usize::from(frame.performance_hud_drawn);
+        summary.frames_with_resource_hud += usize::from(frame.resource_hud_drawn);
+
+        for (name, select) in frame_timing_selectors() {
+            self.timings.entry(name.to_owned()).or_default().push(select(frame));
+        }
+        for (name, value) in frame_count_selectors(frame) {
+            self.counts.entry(name.to_owned()).or_default().push(value);
+        }
+
+        if self.slow_frames.len() < 20 {
+            self.slow_frames.push(frame.clone());
+        } else if self
+            .slow_frames
+            .last()
+            .is_some_and(|slowest_retained| frame.frame_delta_ms > slowest_retained.frame_delta_ms)
+        {
+            self.slow_frames.pop();
+            self.slow_frames.push(frame.clone());
+        }
+        self.slow_frames.sort_by(|a, b| {
+            b.frame_delta_ms
+                .total_cmp(&a.frame_delta_ms)
+                .then_with(|| b.frame_cpu_ms.total_cmp(&a.frame_cpu_ms))
+        });
+    }
+
+    fn record_gpu_timing(&mut self, render_pass_ms: f64) {
+        self.gpu_render_pass_ms.push(render_pass_ms);
+        self.summary.gpu_timestamp_samples = self.gpu_render_pass_ms.samples;
+    }
+
+    fn record_resources(&mut self, telemetry: &SystemTelemetry) {
+        self.resources.record(telemetry);
+    }
+
+    fn finish(mut self, measured_elapsed_ms: f64) -> (BenchmarkSummary, ResourceSummary, Vec<FrameSample>) {
+        self.summary.measured_duration_ms = measured_elapsed_ms;
+        self.summary.average_fps = if measured_elapsed_ms > 0.0 {
+            self.summary.recorded_frames as f64 / (measured_elapsed_ms / 1_000.0)
+        } else {
+            0.0
+        };
+        self.summary.one_percent_low_fps = self
+            .timings
+            .get("frame_delta_ms")
+            .map(|stats| stats.p99.estimate())
+            .filter(|p99| *p99 > 0.0)
+            .map_or(0.0, |p99| 1_000.0 / p99);
+
+        let mut timing_summary = self
+            .timings
+            .into_iter()
+            .map(|(name, stats)| (name, stats.finish()))
+            .collect::<BTreeMap<_, _>>();
+        timing_summary.insert(
+            "gpu_render_pass_ms".to_owned(),
+            self.gpu_render_pass_ms.finish(),
+        );
+        self.summary.timings = timing_summary;
+        self.summary.counts = self
+            .counts
+            .into_iter()
+            .map(|(name, stats)| (name, stats.finish()))
+            .collect();
+        (self.summary, self.resources.finish(), self.slow_frames)
+    }
+}
+
+fn frame_timing_selectors() -> [(&'static str, fn(&FrameSample) -> f64); 31] {
+    [
+        ("frame_delta_ms", |f: &FrameSample| f.frame_delta_ms),
+        ("fps_estimate", |f: &FrameSample| f.fps_estimate),
+        ("frame_cpu_ms", |f: &FrameSample| f.frame_cpu_ms),
+        ("player_camera_ms", |f: &FrameSample| f.player_camera_ms),
+        ("day_night_and_spawn_director_ms", |f: &FrameSample| f.day_night_and_spawn_director_ms),
+        ("manual_mining_ms", |f: &FrameSample| f.manual_mining_ms),
+        ("structure_target_setup_ms", |f: &FrameSample| f.structure_target_setup_ms),
+        ("simulation_total_ms", |f: &FrameSample| f.simulation_total_ms),
+        ("zombie_update_ms", |f: &FrameSample| f.zombie_update_ms),
+        ("zombie_flow_field_ms", |f: &FrameSample| f.zombie_flow_field_ms),
+        ("zombie_hierarchical_routing_ms", |f: &FrameSample| f.zombie_hierarchical_routing_ms),
+        ("zombie_portal_flow_fields_ms", |f: &FrameSample| f.zombie_portal_flow_fields_ms),
+        ("zombie_spatial_hash_ms", |f: &FrameSample| f.zombie_spatial_hash_ms),
+        ("zombie_steering_ms", |f: &FrameSample| f.zombie_steering_ms),
+        ("zombie_integration_ms", |f: &FrameSample| f.zombie_integration_ms),
+        ("zombie_collision_ms", |f: &FrameSample| f.zombie_collision_ms),
+        ("mineradora_update_ms", |f: &FrameSample| f.mineradora_update_ms),
+        ("structure_attack_update_ms", |f: &FrameSample| f.structure_attack_update_ms),
+        ("turret_update_ms", |f: &FrameSample| f.turret_update_ms),
+        ("render_list_build_ms", |f: &FrameSample| f.render_list_build_ms),
+        ("title_update_ms", |f: &FrameSample| f.title_update_ms),
+        ("render_cpu_total_ms", |f: &FrameSample| f.render_cpu_total_ms),
+        ("surface_acquire_ms", |f: &FrameSample| f.surface_acquire_ms),
+        ("terrain_build_ms", |f: &FrameSample| f.terrain_build_ms),
+        ("structures_build_ms", |f: &FrameSample| f.structures_build_ms),
+        ("zombie_instance_build_ms", |f: &FrameSample| f.zombie_instance_build_ms),
+        ("projectile_player_build_ms", |f: &FrameSample| f.projectile_player_build_ms),
+        ("ui_build_ms", |f: &FrameSample| f.ui_build_ms),
+        ("buffer_upload_ms", |f: &FrameSample| f.buffer_upload_ms),
+        ("command_encode_submit_ms", |f: &FrameSample| f.command_encode_submit_ms),
+        ("present_call_ms", |f: &FrameSample| f.present_call_ms),
+    ]
+}
+
+fn frame_count_selectors(frame: &FrameSample) -> [(&'static str, f64); 26] {
+    [
+        ("simulation_steps", frame.simulation_steps as f64),
+        ("zombie_population", frame.zombie_population as f64),
+        ("horde_count", frame.horde_count as f64),
+        ("spatial_bucket_count", frame.spatial_bucket_count as f64),
+        ("visible_zombie_candidates", frame.visible_zombie_candidates as f64),
+        ("zombies_drawn", frame.zombies_drawn as f64),
+        ("loaded_terrain_chunks", frame.loaded_terrain_chunks as f64),
+        ("terrain_tiles_drawn", frame.terrain_tiles_drawn as f64),
+        ("terrain_grass_tiles", frame.terrain_grass_tiles as f64),
+        ("terrain_stone_tiles", frame.terrain_stone_tiles as f64),
+        ("terrain_iron_tiles", frame.terrain_iron_tiles as f64),
+        ("terrain_coal_tiles", frame.terrain_coal_tiles as f64),
+        ("terrain_water_tiles", frame.terrain_water_tiles as f64),
+        ("visible_walls", frame.visible_walls as f64),
+        ("visible_turrets", frame.visible_turrets as f64),
+        ("visible_alarms", frame.visible_alarms as f64),
+        ("visible_mineradoras", frame.visible_mineradoras as f64),
+        ("projectiles_drawn", frame.projectiles_drawn as f64),
+        ("placed_structures", frame.placed_structures as f64),
+        ("active_projectiles", frame.active_projectiles as f64),
+        ("total_vertices", frame.total_vertices as f64),
+        ("world_vertices", frame.world_vertices as f64),
+        ("ui_vertices", frame.ui_vertices as f64),
+        ("uploaded_vertex_bytes", frame.uploaded_vertex_bytes as f64),
+        ("uploaded_zombie_instance_bytes", frame.uploaded_zombie_instance_bytes as f64),
+        ("draw_calls", frame.draw_calls as f64),
+    ]
 }
 
 #[cfg(test)]
@@ -1385,7 +1498,7 @@ mod tests {
 
     fn test_suite_report(suite_id: u128, index: usize, population: usize) -> BenchmarkReport {
         BenchmarkReport {
-            schema_version: 1,
+            schema_version: 2,
             generated_at_unix_ms: index as u128,
             started_at_unix_ms: index as u128,
             project: "Baluarte 2D".to_owned(),
@@ -1457,9 +1570,7 @@ mod tests {
             },
             summary: BenchmarkSummary::default(),
             resources: ResourceSummary::default(),
-            resource_samples: Vec::new(),
-            gpu_samples: Vec::new(),
-            frame_samples: vec![FrameSample {
+            slow_frames: vec![FrameSample {
                 zombie_population: population,
                 frame_cpu_ms: index as f64,
                 ..FrameSample::default()
@@ -1506,7 +1617,7 @@ mod tests {
                 index + 1
             );
             assert_eq!(
-                current["scenarios"][index]["benchmark_report"]["frame_samples"][0]
+                current["scenarios"][index]["benchmark_report"]["slow_frames"][0]
                     ["zombie_population"],
                 population
             );
@@ -1546,6 +1657,42 @@ mod tests {
         assert_eq!(stats.median, 5.5);
         assert!((stats.p95 - 9.55).abs() < f64::EPSILON * 10.0);
         assert!((stats.p99 - 9.91).abs() < f64::EPSILON * 10.0);
+    }
+
+    #[test]
+    fn streaming_statistics_keep_exact_extrema_and_approximate_percentiles() {
+        let mut stats = StreamingStatistics::default();
+        for value in 1..=10_000 {
+            stats.push(value as f64);
+        }
+        let result = stats.finish();
+
+        assert_eq!(result.samples, 10_000);
+        assert_eq!(result.min, 1.0);
+        assert_eq!(result.max, 10_000.0);
+        assert_eq!(result.mean, 5_000.5);
+        assert!((result.median - 5_000.5).abs() < 25.0);
+        assert!((result.p95 - 9_500.05).abs() < 75.0);
+        assert!((result.p99 - 9_900.01).abs() < 100.0);
+    }
+
+    #[test]
+    fn benchmark_accumulator_retains_only_twenty_slowest_frames() {
+        let mut accumulator = BenchmarkAccumulator::default();
+        for interval in 1..=100 {
+            accumulator.record_frame(&FrameSample {
+                frame_delta_ms: interval as f64,
+                zombie_population: 100_000,
+                ..FrameSample::default()
+            });
+        }
+
+        assert_eq!(accumulator.summary.recorded_frames, 100);
+        assert_eq!(accumulator.slow_frames.len(), 20);
+        assert_eq!(accumulator.slow_frames[0].frame_delta_ms, 100.0);
+        assert_eq!(accumulator.slow_frames[19].frame_delta_ms, 81.0);
+        assert_eq!(accumulator.timings["frame_delta_ms"].samples, 100);
+        assert_eq!(accumulator.counts["zombie_population"].samples, 100);
     }
 
     #[test]
