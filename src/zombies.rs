@@ -950,10 +950,9 @@ impl ZombieCrowd {
             bucket.retain(|&other_index| other_index != index);
         }
 
-        let dead_count = self.positions.len().saturating_sub(self.alive_count);
-        if self.alive_count == 0 || dead_count >= 128.max(self.positions.len() / 8) {
-            self.compact_dead_slots();
-        }
+        // Do not relocate zombie arrays while a turret is iterating over
+        // multiple projectile hits in this simulation step. Compaction is
+        // deferred to the beginning of the next crowd update.
         killed_position
     }
 
@@ -1153,6 +1152,15 @@ impl ZombieCrowd {
 
     pub fn update(&mut self, delta_seconds: f32, target: Vec2) {
         let update_started = Instant::now();
+
+        // Kills only mark slots as dead. Move the expensive array compaction
+        // out of turret/projectile processing and perform it at a safe update
+        // boundary, including the case where the last zombie was killed.
+        let dead_count = self.positions.len().saturating_sub(self.alive_count);
+        if self.alive_count == 0 || dead_count >= 128.max(self.positions.len() / 8) {
+            self.compact_dead_slots();
+        }
+
         if self.is_empty() || delta_seconds <= 0.0 {
             return;
         }
@@ -2425,6 +2433,31 @@ mod tests {
         assert_eq!(crowd.len(), 1);
         assert_eq!(crowd.kill_nearest_zombie_in_range(Vec2::ZERO, 200.0), None);
         assert_eq!(crowd.len(), 1);
+    }
+
+    #[test]
+    fn killing_last_zombie_defers_compaction_until_the_next_update() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        let target = crowd.positions[0];
+        crowd.rebuild_spatial_hash();
+
+        assert_eq!(
+            crowd.kill_zombie_intersecting_segment(target, target, 1.0),
+            Some(target)
+        );
+
+        // Turret projectile processing can safely continue: storage indices
+        // remain stable until the crowd reaches its next update boundary.
+        assert_eq!(crowd.len(), 0);
+        assert_eq!(crowd.positions.len(), 1);
+        assert_eq!(crowd.alive[0], 0);
+
+        crowd.update(0.05, Vec2::ZERO);
+
+        assert!(crowd.positions.is_empty());
+        assert!(crowd.alive.is_empty());
+        assert!(crowd.spatial_buckets.values().all(Vec::is_empty));
     }
 
     #[test]
