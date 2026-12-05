@@ -1358,11 +1358,11 @@ mod tests {
 
             let current: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+            assert_eq!(current["scenarios"].as_array().unwrap().len(), index + 1);
             assert_eq!(
-                current["scenarios"].as_array().unwrap().len(),
-                index + 1
+                current["completed"],
+                index + 1 == FAST_SUITE_POPULATIONS.len()
             );
-            assert_eq!(current["completed"], index + 1 == FAST_SUITE_POPULATIONS.len());
 
             if index + 1 == FAST_SUITE_POPULATIONS.len() {
                 assert_eq!(result, Some(manifest_path.clone()));
