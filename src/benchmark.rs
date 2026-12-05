@@ -604,7 +604,6 @@ pub struct FrameSample {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct TimingStatistics {#[derive(Debug, Clone, Default, Serialize)]
 pub struct TimingStatistics {
     pub samples: usize,
     pub min: f64,
@@ -1293,17 +1292,17 @@ impl BenchmarkAccumulator {
         summary.peak_upload_bytes_per_frame =
             summary.peak_upload_bytes_per_frame.max(uploaded_bytes);
 
-        summary.frame_intervals_over_16_67ms += usize::from(frame.frame_delta_ms > 16.67);
-        summary.frame_intervals_over_33_33ms += usize::from(frame.frame_delta_ms > 33.33);
-        summary.frame_intervals_over_50ms += usize::from(frame.frame_delta_ms > 50.0);
-        summary.frame_intervals_over_100ms += usize::from(frame.frame_delta_ms > 100.0);
+        summary.frame_intervals_over_16_67ms += (frame.frame_delta_ms > 16.67 as usize);
+        summary.frame_intervals_over_33_33ms += (frame.frame_delta_ms > 33.33 as usize);
+        summary.frame_intervals_over_50ms += (frame.frame_delta_ms > 50.0 as usize);
+        summary.frame_intervals_over_100ms += (frame.frame_delta_ms > 100.0 as usize);
         summary.gpu_timestamp_frames_skipped +=
-            usize::from(frame.gpu_timestamp_submission_skipped);
-        summary.frames_with_pause_menu += usize::from(frame.pause_menu_drawn);
-        summary.frames_with_build_menu += usize::from(frame.build_menu_drawn);
-        summary.frames_with_player += usize::from(frame.player_drawn);
-        summary.frames_with_performance_hud += usize::from(frame.performance_hud_drawn);
-        summary.frames_with_resource_hud += usize::from(frame.resource_hud_drawn);
+            (frame.gpu_timestamp_submission_skipped as usize);
+        summary.frames_with_pause_menu += (frame.pause_menu_drawn as usize);
+        summary.frames_with_build_menu += (frame.build_menu_drawn as usize);
+        summary.frames_with_player += (frame.player_drawn as usize);
+        summary.frames_with_performance_hud += (frame.performance_hud_drawn as usize);
+        summary.frames_with_resource_hud += (frame.resource_hud_drawn as usize);
 
         for (name, select) in frame_timing_selectors() {
             self.timings.entry(name.to_owned()).or_default().push(select(frame));
