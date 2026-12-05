@@ -128,7 +128,7 @@ impl App {
             });
         let diagnostics = self.zombies.diagnostics();
         let context = BenchmarkContext {
-            system: (&performance.system).into(),
+            system: performance.system.as_ref().into(),
             graphics: renderer.graphics_info(),
             window_at_start: BenchmarkWindowInfo {
                 width: size.width,
@@ -587,7 +587,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Occluded(false) => window.request_redraw(),
             WindowEvent::RedrawRequested => {
-                let frame_started = Instant::now();
+                let benchmark_active = self.render_benchmark.is_active();
+                let frame_started = benchmark_active.then(Instant::now);
                 let now = Instant::now();
                 // Keep both actual redraw intervals and clamped simulation delta:
                 // the first diagnoses stutters; the second prevents large movement jumps.
@@ -612,13 +613,13 @@ impl ApplicationHandler for App {
                 };
 
                 if !self.pause_menu.is_paused() {
-                    let player_started = Instant::now();
+                    let player_started = benchmark_active.then(Instant::now);
                     self.player.update(self.input.direction(), frame_delta);
                     self.camera.follow(self.player.position());
                     frame_sample.player_camera_ms =
-                        player_started.elapsed().as_secs_f64() * 1_000.0;
+                        elapsed_ms(player_started);
 
-                    let clock_started = Instant::now();
+                    let clock_started = benchmark_active.then(Instant::now);
                     self.day_night.update(elapsed_seconds as f32);
                     let night_groups = self.night_wave_director.update(
                         frame_delta,
@@ -629,26 +630,26 @@ impl ApplicationHandler for App {
                         self.spawn_night_group(group);
                     }
                     frame_sample.day_night_and_spawn_director_ms =
-                        clock_started.elapsed().as_secs_f64() * 1_000.0;
+                        elapsed_ms(clock_started);
 
                     // Zombie AI runs at a fixed 20 Hz independently of render FPS.
                     // Each subsystem is timed separately without changing simulation order.
                     self.simulation_accumulator =
                         (self.simulation_accumulator + frame_delta).min(ZOMBIE_FIXED_STEP * 4.0);
-                    let simulation_started = Instant::now();
+                    let simulation_started = benchmark_active.then(Instant::now);
                     while self.simulation_accumulator >= ZOMBIE_FIXED_STEP {
                         frame_sample.simulation_steps += 1;
 
-                        let mining_started = Instant::now();
+                        let mining_started = benchmark_active.then(Instant::now);
                         self.update_manual_mining(ZOMBIE_FIXED_STEP, viewport);
                         frame_sample.manual_mining_ms +=
-                            mining_started.elapsed().as_secs_f64() * 1_000.0;
+                            elapsed_ms(mining_started);
 
-                        let targets_started = Instant::now();
+                        let targets_started = benchmark_active.then(Instant::now);
                         self.zombies
                             .set_structure_targets(self.build_menu.zombie_attraction_targets());
                         frame_sample.structure_target_setup_ms +=
-                            targets_started.elapsed().as_secs_f64() * 1_000.0;
+                            elapsed_ms(targets_started);
 
                         self.zombies
                             .update(ZOMBIE_FIXED_STEP, self.player.position());
@@ -664,15 +665,15 @@ impl ApplicationHandler for App {
                         frame_sample.zombie_integration_ms += zombie_diagnostics.integration_ms;
                         frame_sample.zombie_collision_ms += zombie_diagnostics.collision_ms;
 
-                        let mineradora_started = Instant::now();
+                        let mineradora_started = benchmark_active.then(Instant::now);
                         let mined = self
                             .build_menu
                             .update_mineradoras(ZOMBIE_FIXED_STEP, &self.terrain);
                         self.resources.add(mined);
                         frame_sample.mineradora_update_ms +=
-                            mineradora_started.elapsed().as_secs_f64() * 1_000.0;
+                            elapsed_ms(mineradora_started);
 
-                        let attacks_started = Instant::now();
+                        let attacks_started = benchmark_active.then(Instant::now);
                         let destroyed = self
                             .build_menu
                             .update_zombie_attacks(ZOMBIE_FIXED_STEP, &self.zombies);
@@ -689,20 +690,20 @@ impl ApplicationHandler for App {
                             );
                         }
                         frame_sample.structure_attack_update_ms +=
-                            attacks_started.elapsed().as_secs_f64() * 1_000.0;
+                            elapsed_ms(attacks_started);
 
-                        let turrets_started = Instant::now();
+                        let turrets_started = benchmark_active.then(Instant::now);
                         self.build_menu
                             .update_turrets(ZOMBIE_FIXED_STEP, &mut self.zombies);
                         frame_sample.turret_update_ms +=
-                            turrets_started.elapsed().as_secs_f64() * 1_000.0;
+                            elapsed_ms(turrets_started);
 
                         self.simulation_accumulator -= ZOMBIE_FIXED_STEP;
                     }
                     frame_sample.simulation_total_ms =
-                        simulation_started.elapsed().as_secs_f64() * 1_000.0;
+                        elapsed_ms(simulation_started);
 
-                    let render_list_started = Instant::now();
+                    let render_list_started = benchmark_active.then(Instant::now);
                     let half_view = self.camera.half_view_size(viewport);
                     // Keep a small margin so entering zombies are ready for the next frame.
                     let render_margin = Vec2::splat(13.0);
@@ -716,7 +717,7 @@ impl ApplicationHandler for App {
                         &mut self.render_positions,
                     );
                     frame_sample.render_list_build_ms =
-                        render_list_started.elapsed().as_secs_f64() * 1_000.0;
+                        elapsed_ms(render_list_started);
                 } else {
                     self.simulation_accumulator = 0.0;
                 }
@@ -728,7 +729,7 @@ impl ApplicationHandler for App {
                     || self.last_title_zombie_count != Some(zombie_count)
                     || self.last_title_benchmark_status != benchmark_status
                 {
-                    let title_started = Instant::now();
+                    let title_started = benchmark_active.then(Instant::now);
                     let benchmark_suffix = benchmark_status
                         .as_deref()
                         .map(|status| format!(" | {status}"))
@@ -740,7 +741,7 @@ impl ApplicationHandler for App {
                         zombie_count,
                         benchmark_suffix
                     ));
-                    frame_sample.title_update_ms = title_started.elapsed().as_secs_f64() * 1_000.0;
+                    frame_sample.title_update_ms = elapsed_ms(title_started);
                     self.last_title_minute = Some(current_minute);
                     self.last_title_zombie_count = Some(zombie_count);
                     self.last_title_benchmark_status = benchmark_status;
@@ -765,53 +766,55 @@ impl ApplicationHandler for App {
                     RenderMetrics::default()
                 };
 
-                frame_sample.frame_cpu_ms = frame_started.elapsed().as_secs_f64() * 1_000.0;
-                frame_sample.render_cpu_total_ms = render_metrics.render_cpu_total_ms;
-                frame_sample.surface_acquire_ms = render_metrics.surface_acquire_ms;
-                frame_sample.terrain_build_ms = render_metrics.terrain_build_ms;
-                frame_sample.structures_build_ms = render_metrics.structures_build_ms;
-                frame_sample.zombie_instance_build_ms = render_metrics.zombie_instance_build_ms;
-                frame_sample.projectile_player_build_ms = render_metrics.projectile_player_build_ms;
-                frame_sample.ui_build_ms = render_metrics.ui_build_ms;
-                frame_sample.buffer_upload_ms = render_metrics.buffer_upload_ms;
-                frame_sample.command_encode_submit_ms = render_metrics.command_encode_submit_ms;
-                frame_sample.present_call_ms = render_metrics.present_call_ms;
-                frame_sample.surface_status = render_metrics.surface_status;
-                frame_sample.gpu_timestamp_submission_skipped =
-                    render_metrics.gpu_timestamp_submission_skipped;
-
-                frame_sample.zombie_population = self.zombies.len();
-                frame_sample.horde_count = self.zombies.horde_count();
-                frame_sample.spatial_bucket_count = self.zombies.diagnostics().spatial_bucket_count;
-                frame_sample.visible_zombie_candidates = self.render_positions.len();
-                frame_sample.zombies_drawn = render_metrics.zombies_drawn;
-                frame_sample.loaded_terrain_chunks = self.terrain.chunk_count();
-                frame_sample.terrain_tiles_drawn = render_metrics.terrain_tiles_drawn;
-                frame_sample.placed_structures = self.build_menu.structures().count();
-                frame_sample.active_projectiles = self.build_menu.projectiles().len();
-                frame_sample.total_vertices = render_metrics.total_vertices;
-                frame_sample.world_vertices = render_metrics.world_vertices;
-                frame_sample.ui_vertices = render_metrics.ui_vertices;
-                frame_sample.uploaded_vertex_bytes = render_metrics.uploaded_vertex_bytes;
-                frame_sample.uploaded_zombie_instance_bytes =
-                    render_metrics.uploaded_zombie_instance_bytes;
-                frame_sample.draw_calls = render_metrics.draw_calls;
-                frame_sample.player_world = self.player.position().to_array();
-                frame_sample.camera_world = self.camera.position().to_array();
-                frame_sample.camera_zoom = self.camera.zoom();
-
-                if let Some(result) = self.render_benchmark.record_frame(
-                    frame_sample,
-                    performance_snapshot.system.as_ref(),
-                    render_metrics.gpu_timing,
-                ) {
-                    match result {
-                        Ok(path) => log::info!(
-                            "Rendering benchmark completed and saved to '{}'.",
-                            path.display()
-                        ),
-                        Err(error) => {
-                            log::error!("Rendering benchmark report failed: {error}")
+                if benchmark_active {
+                    frame_sample.frame_cpu_ms = elapsed_ms(frame_started);
+                    frame_sample.render_cpu_total_ms = render_metrics.render_cpu_total_ms;
+                    frame_sample.surface_acquire_ms = render_metrics.surface_acquire_ms;
+                    frame_sample.terrain_build_ms = render_metrics.terrain_build_ms;
+                    frame_sample.structures_build_ms = render_metrics.structures_build_ms;
+                    frame_sample.zombie_instance_build_ms = render_metrics.zombie_instance_build_ms;
+                    frame_sample.projectile_player_build_ms = render_metrics.projectile_player_build_ms;
+                    frame_sample.ui_build_ms = render_metrics.ui_build_ms;
+                    frame_sample.buffer_upload_ms = render_metrics.buffer_upload_ms;
+                    frame_sample.command_encode_submit_ms = render_metrics.command_encode_submit_ms;
+                    frame_sample.present_call_ms = render_metrics.present_call_ms;
+                    frame_sample.surface_status = render_metrics.surface_status;
+                    frame_sample.gpu_timestamp_submission_skipped =
+                        render_metrics.gpu_timestamp_submission_skipped;
+    
+                    frame_sample.zombie_population = self.zombies.len();
+                    frame_sample.horde_count = self.zombies.horde_count();
+                    frame_sample.spatial_bucket_count = self.zombies.diagnostics().spatial_bucket_count;
+                    frame_sample.visible_zombie_candidates = self.render_positions.len();
+                    frame_sample.zombies_drawn = render_metrics.zombies_drawn;
+                    frame_sample.loaded_terrain_chunks = self.terrain.chunk_count();
+                    frame_sample.terrain_tiles_drawn = render_metrics.terrain_tiles_drawn;
+                    frame_sample.placed_structures = self.build_menu.structures().count();
+                    frame_sample.active_projectiles = self.build_menu.projectiles().len();
+                    frame_sample.total_vertices = render_metrics.total_vertices;
+                    frame_sample.world_vertices = render_metrics.world_vertices;
+                    frame_sample.ui_vertices = render_metrics.ui_vertices;
+                    frame_sample.uploaded_vertex_bytes = render_metrics.uploaded_vertex_bytes;
+                    frame_sample.uploaded_zombie_instance_bytes =
+                        render_metrics.uploaded_zombie_instance_bytes;
+                    frame_sample.draw_calls = render_metrics.draw_calls;
+                    frame_sample.player_world = self.player.position().to_array();
+                    frame_sample.camera_world = self.camera.position().to_array();
+                    frame_sample.camera_zoom = self.camera.zoom();
+    
+                    if let Some(result) = self.render_benchmark.record_frame(
+                        frame_sample,
+                        performance_snapshot.system.as_ref(),
+                        render_metrics.gpu_timing,
+                    ) {
+                        match result {
+                            Ok(path) => log::info!(
+                                "Rendering benchmark completed and saved to '{}'.",
+                                path.display()
+                            ),
+                            Err(error) => {
+                                log::error!("Rendering benchmark report failed: {error}")
+                            }
                         }
                     }
                 }
@@ -825,6 +828,10 @@ impl ApplicationHandler for App {
             window.request_redraw();
         }
     }
+}
+
+fn elapsed_ms(start: Option<Instant>) -> f64 {
+    start.map_or(0.0, |started| started.elapsed().as_secs_f64() * 1_000.0)
 }
 
 fn main() {
