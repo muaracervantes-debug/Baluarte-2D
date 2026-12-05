@@ -81,6 +81,21 @@ pub struct RenderMetrics {
     pub present_call_ms: f64,
     pub surface_status: Option<&'static str>,
     pub terrain_tiles_drawn: usize,
+    pub terrain_grass_tiles: usize,
+    pub terrain_stone_tiles: usize,
+    pub terrain_iron_tiles: usize,
+    pub terrain_coal_tiles: usize,
+    pub terrain_water_tiles: usize,
+    pub visible_walls: usize,
+    pub visible_turrets: usize,
+    pub visible_alarms: usize,
+    pub visible_mineradoras: usize,
+    pub projectiles_drawn: usize,
+    pub player_drawn: bool,
+    pub pause_menu_drawn: bool,
+    pub build_menu_drawn: bool,
+    pub performance_hud_drawn: bool,
+    pub resource_hud_drawn: bool,
     pub zombie_candidates: usize,
     pub zombies_drawn: usize,
     pub total_vertices: usize,
@@ -609,16 +624,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         if let Some(menu) = pause_menu {
             let ui_started = capture_metrics.then(Instant::now);
             append_pause_menu(&mut self.vertices, viewport, zombie_count, menu);
+            metrics.pause_menu_drawn = true;
             metrics.ui_build_ms = elapsed_ms(ui_started);
             world_vertex_count = 0;
         } else {
             let terrain_started = capture_metrics.then(Instant::now);
-            metrics.terrain_tiles_drawn =
-                build_world_vertices(&mut self.vertices, camera, viewport, lighting, terrain);
+            metrics.terrain_tiles_drawn = build_world_vertices(
+                &mut self.vertices, camera, viewport, lighting, terrain, &mut metrics,
+            );
             metrics.terrain_build_ms = elapsed_ms(terrain_started);
 
             let structures_started = capture_metrics.then(Instant::now);
-            append_placed_structures(&mut self.vertices, camera, viewport, build_menu);
+            append_placed_structures(&mut self.vertices, camera, viewport, build_menu, &mut metrics);
             if let Some((kind, anchor)) = build_menu.preview(viewport, camera) {
                 append_structure_preview(&mut self.vertices, camera, viewport, kind, anchor);
             }
@@ -657,15 +674,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     [0.20, 0.075, 0.015, 1.0],
                 );
                 append_world_rect(
-                    &mut self.vertices,
-                    camera,
-                    viewport,
-                    position,
-                    Vec2::splat(TURRET_PROJECTILE_SIZE),
-                    [1.0, 0.68, 0.12, 1.0],
+                    &mut self.vertices, camera, viewport, position,
+                    Vec2::splat(TURRET_PROJECTILE_SIZE), [1.0, 0.68, 0.12, 1.0],
                 );
+                metrics.projectiles_drawn += 1;
             }
             append_player_marker(&mut self.vertices, camera, player, viewport);
+            metrics.player_drawn = true;
             if build_menu.is_placing_structure() {
                 append_build_hint(&mut self.vertices, viewport);
             }
@@ -677,8 +692,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         if pause_menu.is_none() {
             append_performance_hud(&mut self.vertices, viewport, performance);
             append_resource_hud(&mut self.vertices, viewport, resources);
+            metrics.performance_hud_drawn = true;
+            metrics.resource_hud_drawn = true;
             if build_menu.is_open() {
                 append_build_menu(&mut self.vertices, viewport, build_menu, resources);
+                metrics.build_menu_drawn = true;
             }
         }
         metrics.ui_build_ms += elapsed_ms(ui_started);
@@ -955,6 +973,7 @@ fn build_world_vertices(
     viewport: Vec2,
     lighting: WorldLighting,
     terrain: &Terrain,
+    metrics: &mut RenderMetrics,
 ) -> usize {
     let half_view = camera.half_view_size(viewport);
     let min_world = camera.position() - half_view;
@@ -971,11 +990,11 @@ fn build_world_vertices(
         for tile_x in first_x..last_x {
             let tile = terrain.get_tile(TileCoord::new(tile_x as i32, tile_y as i32));
             let color = match tile {
-                Tile::Empty | Tile::Grass => lighting.grass,
-                Tile::Coal => lighting.coal,
-                Tile::Iron => lighting.iron,
-                Tile::Stone => lighting.stone,
-                Tile::Water => lighting.water,
+                Tile::Empty | Tile::Grass => { metrics.terrain_grass_tiles += 1; lighting.grass }
+                Tile::Coal => { metrics.terrain_coal_tiles += 1; lighting.coal }
+                Tile::Iron => { metrics.terrain_iron_tiles += 1; lighting.iron }
+                Tile::Stone => { metrics.terrain_stone_tiles += 1; lighting.stone }
+                Tile::Water => { metrics.terrain_water_tiles += 1; lighting.water }
             };
             append_world_rect(
                 vertices,
@@ -1049,6 +1068,7 @@ fn append_placed_structures(
     camera: &Camera,
     viewport: Vec2,
     menu: &BuildMenu,
+    metrics: &mut RenderMetrics,
 ) {
     let half_view = camera.half_view_size(viewport);
     let min_world = camera.position() - half_view;
@@ -1066,12 +1086,10 @@ fn append_placed_structures(
         }
 
         match structure.kind {
-            BuildingKind::Wall => append_wall_visual(vertices, camera, viewport, center),
-            BuildingKind::Turret => append_turret_visual(vertices, camera, viewport, center),
-            BuildingKind::Alarm => append_alarm_visual(vertices, camera, viewport, center),
-            BuildingKind::Mineradora => {
-                append_mineradora_visual(vertices, camera, viewport, center)
-            }
+            BuildingKind::Wall => { metrics.visible_walls += 1; append_wall_visual(vertices, camera, viewport, center); }
+            BuildingKind::Turret => { metrics.visible_turrets += 1; append_turret_visual(vertices, camera, viewport, center); }
+            BuildingKind::Alarm => { metrics.visible_alarms += 1; append_alarm_visual(vertices, camera, viewport, center); }
+            BuildingKind::Mineradora => { metrics.visible_mineradoras += 1; append_mineradora_visual(vertices, camera, viewport, center); }
         }
     }
 }

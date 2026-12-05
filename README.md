@@ -123,10 +123,12 @@ Envie esse JSON para análise. Ele contém os dados brutos por frame, os resumos
 
 **O relatório inclui:**
 
+- **Conteúdo visual da tela:** contagens por frame do que foi efetivamente incluído na geometria renderizada: tiles por tipo, estruturas visíveis por categoria, projéteis visíveis, jogador, menu de pausa, menu de construção e HUDs. O JSON guarda dados brutos por frame e médias/picos. Não é uma captura de pixels/screenshot; são métricas da composição enviada à GPU.
 - **Frame pacing:** intervalo real entre frames, FPS médio, aproximação de 1% low, mediana, p95, p99 e quantidade de frames acima de 16,67 / 33,33 / 50 / 100 ms.
 - **CPU do jogo:** tempo total de processamento de cada frame; movimentação do jogador/câmera; relógio e spawn; mineração; atualização de alvos; simulação de zumbis; navegação, Flow Field, Spatial Hash, steering, integração e colisões; atualização de mineradoras, ataques e torretas.
 - **Renderização na CPU:** tempo para adquirir a superfície, montar terreno, estruturas, instâncias de zumbis, projéteis, jogador e UI; upload de buffers; codificação/submissão de comandos; chamada de apresentação.
 - **GPU:** tempo do render pass por timestamp queries assíncronas, somente quando suportado pelo adaptador. A medição não inclui espera pela superfície, scan-out ou latência do monitor.
+- **Composição visual por frame:** quantidade de tiles visíveis por tipo (grama, pedra, ferro, carvão e água), muros, torretas, alarmes e mineradoras dentro da câmera, projéteis efetivamente desenhados, marcador do jogador e presença dos menus/HUDs. Isso diferencia população total de entidades que realmente entram na imagem.
 - **Contagem de trabalho gráfico:** população total, zumbis candidatos e efetivamente desenhados, buckets espaciais, chunks carregados, blocos de terreno visíveis, estruturas, projéteis, vértices, bytes enviados aos buffers e draw calls.
 - **Uso de recursos:** CPU total do computador, CPU do processo, uso de cada processador lógico, utilização 3D da GPU quando o Windows/driver disponibilizar o contador, RAM do sistema, memória residente do processo e memória virtual do processo.
 - **Contexto de execução:** modelo/driver/backend da GPU, formato e modo de apresentação, capacidade máxima de buffer, suporte a timestamp queries, processador, sistema operacional, quantidade de RAM, resolução, escala DPI, estado maximizado, monitor/taxa de atualização, população e posição da câmera.
