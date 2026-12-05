@@ -204,7 +204,11 @@ impl Renderer {
         };
         log::info!(
             "GPU timestamp queries: {}.",
-            if gpu_timestamp_queries_supported { "available" } else { "unavailable" }
+            if gpu_timestamp_queries_supported {
+                "available"
+            } else {
+                "unavailable"
+            }
         );
 
         let (device, queue) = adapter
@@ -503,7 +507,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         let ticks = timestamps[1].wrapping_sub(timestamps[0]);
                         latest = Some(GpuTimingSample {
                             source_frame_index: slot.source_frame_index,
-                            render_pass_ms: ticks as f64 * self.gpu_timestamp_period_ns / 1_000_000.0,
+                            render_pass_ms: ticks as f64 * self.gpu_timestamp_period_ns
+                                / 1_000_000.0,
                         });
                     }
                     drop(mapped);
@@ -555,35 +560,27 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 drop(frame);
                 self.surface.configure(&self.device, &self.config);
                 metrics.surface_status = "suboptimal_reconfigured".to_owned();
-                metrics.surface_acquire_ms =
-                    acquire_started.elapsed().as_secs_f64() * 1_000.0;
-                metrics.render_cpu_total_ms =
-                    render_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.surface_acquire_ms = acquire_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.render_cpu_total_ms = render_started.elapsed().as_secs_f64() * 1_000.0;
                 return metrics;
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
                 metrics.surface_status = "outdated_or_lost_reconfigured".to_owned();
-                metrics.surface_acquire_ms =
-                    acquire_started.elapsed().as_secs_f64() * 1_000.0;
-                metrics.render_cpu_total_ms =
-                    render_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.surface_acquire_ms = acquire_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.render_cpu_total_ms = render_started.elapsed().as_secs_f64() * 1_000.0;
                 return metrics;
             }
             wgpu::CurrentSurfaceTexture::Timeout => {
                 metrics.surface_status = "timeout".to_owned();
-                metrics.surface_acquire_ms =
-                    acquire_started.elapsed().as_secs_f64() * 1_000.0;
-                metrics.render_cpu_total_ms =
-                    render_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.surface_acquire_ms = acquire_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.render_cpu_total_ms = render_started.elapsed().as_secs_f64() * 1_000.0;
                 return metrics;
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
                 metrics.surface_status = "occluded".to_owned();
-                metrics.surface_acquire_ms =
-                    acquire_started.elapsed().as_secs_f64() * 1_000.0;
-                metrics.render_cpu_total_ms =
-                    render_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.surface_acquire_ms = acquire_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.render_cpu_total_ms = render_started.elapsed().as_secs_f64() * 1_000.0;
                 return metrics;
             }
             wgpu::CurrentSurfaceTexture::Validation => {
@@ -591,10 +588,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     "wgpu reported a surface validation error while acquiring the next frame."
                 );
                 metrics.surface_status = "validation_error".to_owned();
-                metrics.surface_acquire_ms =
-                    acquire_started.elapsed().as_secs_f64() * 1_000.0;
-                metrics.render_cpu_total_ms =
-                    render_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.surface_acquire_ms = acquire_started.elapsed().as_secs_f64() * 1_000.0;
+                metrics.render_cpu_total_ms = render_started.elapsed().as_secs_f64() * 1_000.0;
                 return metrics;
             }
         };
@@ -622,8 +617,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             if let Some((kind, anchor)) = build_menu.preview(viewport, camera) {
                 append_structure_preview(&mut self.vertices, camera, viewport, kind, anchor);
             }
-            metrics.structures_build_ms =
-                structures_started.elapsed().as_secs_f64() * 1_000.0;
+            metrics.structures_build_ms = structures_started.elapsed().as_secs_f64() * 1_000.0;
 
             let zombie_started = Instant::now();
             metrics.zombie_candidates = zombie_positions.len();
@@ -634,8 +628,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 viewport,
             );
             metrics.zombies_drawn = self.zombie_instances.len();
-            metrics.zombie_instance_build_ms =
-                zombie_started.elapsed().as_secs_f64() * 1_000.0;
+            metrics.zombie_instance_build_ms = zombie_started.elapsed().as_secs_f64() * 1_000.0;
 
             let overlay_world_started = Instant::now();
             let half_view = camera.half_view_size(viewport);
@@ -803,17 +796,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
 
         self.queue.submit(Some(encoder.finish()));
-        metrics.command_encode_submit_ms =
-            encode_started.elapsed().as_secs_f64() * 1_000.0;
+        metrics.command_encode_submit_ms = encode_started.elapsed().as_secs_f64() * 1_000.0;
 
         if let Some(slot_index) = timestamp_slot_index {
             let slot = &mut self.gpu_timestamp_slots[slot_index];
             slot.busy = true;
             slot.source_frame_index = self.gpu_frame_index;
             let sender = self.gpu_timestamp_sender.clone();
-            slot.buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-                let _ = sender.send((slot_index, result.is_ok()));
-            });
+            slot.buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    let _ = sender.send((slot_index, result.is_ok()));
+                });
         }
         self.gpu_frame_index = self.gpu_frame_index.wrapping_add(1);
 
@@ -1008,9 +1002,7 @@ fn build_world_vertices(
         );
     }
 
-    let visible_tile_count = last_x
-        .saturating_sub(first_x)
-        .max(0) as usize
+    let visible_tile_count = last_x.saturating_sub(first_x).max(0) as usize
         * last_y.saturating_sub(first_y).max(0) as usize;
 
     for tile_y in first_y..=last_y {
