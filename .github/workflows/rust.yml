@@ -51,6 +51,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Build Windows executable
+        env:
+          BALUARTE_GIT_COMMIT: ${{ github.sha }}
         run: cargo build --release --bin baluarte-2d
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
