@@ -920,8 +920,7 @@ fn unix_time_ms() -> u128 {
 }
 
 fn build_report(session: BenchmarkSession) -> BenchmarkReport {
-    let (summary, resources, slow_frames) =
-        session.accumulator.finish(session.measured_elapsed_ms);
+    let (summary, resources, slow_frames) = session.accumulator.finish(session.measured_elapsed_ms);
     BenchmarkReport {
         schema_version: 2,
         generated_at_unix_ms: unix_time_ms(),
@@ -1036,13 +1035,7 @@ impl P2Quantile {
                 self.heights.copy_from_slice(&self.initial);
                 self.positions = [1.0, 2.0, 3.0, 4.0, 5.0];
                 let p = self.probability;
-                self.desired_positions = [
-                    1.0,
-                    1.0 + 2.0 * p,
-                    1.0 + 4.0 * p,
-                    3.0 + 2.0 * p,
-                    5.0,
-                ];
+                self.desired_positions = [1.0, 1.0 + 2.0 * p, 1.0 + 4.0 * p, 3.0 + 2.0 * p, 5.0];
                 self.increments = [0.0, p / 2.0, p, (1.0 + p) / 2.0, 1.0];
                 self.initial.clear();
                 self.initialized = true;
@@ -1071,10 +1064,10 @@ impl P2Quantile {
 
         for index in 1..4 {
             let displacement = self.desired_positions[index] - self.positions[index];
-            let can_move_up = displacement >= 1.0
-                && self.positions[index + 1] - self.positions[index] > 1.0;
-            let can_move_down = displacement <= -1.0
-                && self.positions[index - 1] - self.positions[index] < -1.0;
+            let can_move_up =
+                displacement >= 1.0 && self.positions[index + 1] - self.positions[index] > 1.0;
+            let can_move_down =
+                displacement <= -1.0 && self.positions[index - 1] - self.positions[index] < -1.0;
             if !can_move_up && !can_move_down {
                 continue;
             }
@@ -1095,8 +1088,7 @@ impl P2Quantile {
                 self.heights[index] = parabolic;
             } else {
                 let neighbor = if direction > 0.0 { next } else { previous };
-                self.heights[index] += direction
-                    * (self.heights[neighbor] - self.heights[index])
+                self.heights[index] += direction * (self.heights[neighbor] - self.heights[index])
                     / (self.positions[neighbor] - self.positions[index]);
             }
             self.positions[index] += direction;
@@ -1191,26 +1183,33 @@ struct ResourceAccumulator {
 impl ResourceAccumulator {
     fn record(&mut self, telemetry: &SystemTelemetry) {
         self.samples += 1;
-        self.system_cpu_percent.push(telemetry.system_cpu_percent as f64);
+        self.system_cpu_percent
+            .push(telemetry.system_cpu_percent as f64);
         if let Some(value) = telemetry.process_cpu_percent {
             self.process_cpu_percent.push(value as f64);
         }
         if let Some(value) = telemetry.gpu_3d_percent {
             self.gpu_3d_percent.push(value as f64);
         }
-        self.system_ram_used_bytes.push(telemetry.system_ram_used_bytes as f64);
-        self.system_ram_available_bytes.push(telemetry.available_ram_bytes as f64);
+        self.system_ram_used_bytes
+            .push(telemetry.system_ram_used_bytes as f64);
+        self.system_ram_available_bytes
+            .push(telemetry.available_ram_bytes as f64);
         if let Some(value) = telemetry.process_ram_bytes {
             self.process_ram_bytes.push(value as f64);
             self.peak_process_ram_bytes = Some(self.peak_process_ram_bytes.unwrap_or(0).max(value));
         }
         if let Some(value) = telemetry.process_virtual_memory_bytes {
             self.process_virtual_memory_bytes.push(value as f64);
-            self.peak_process_virtual_memory_bytes =
-                Some(self.peak_process_virtual_memory_bytes.unwrap_or(0).max(value));
+            self.peak_process_virtual_memory_bytes = Some(
+                self.peak_process_virtual_memory_bytes
+                    .unwrap_or(0)
+                    .max(value),
+            );
         }
-        self.peak_system_ram_used_bytes =
-            self.peak_system_ram_used_bytes.max(telemetry.system_ram_used_bytes);
+        self.peak_system_ram_used_bytes = self
+            .peak_system_ram_used_bytes
+            .max(telemetry.system_ram_used_bytes);
 
         while self.logical_cpu_core_usage_percent.len()
             < telemetry.logical_cpu_core_usage_percent.len()
@@ -1264,31 +1263,52 @@ impl BenchmarkAccumulator {
             *average += (value - *average) / count;
         };
 
-        let uploaded_bytes =
-            frame.uploaded_vertex_bytes.saturating_add(frame.uploaded_zombie_instance_bytes);
+        let uploaded_bytes = frame
+            .uploaded_vertex_bytes
+            .saturating_add(frame.uploaded_zombie_instance_bytes);
         let visible_structures = frame
             .visible_walls
             .saturating_add(frame.visible_turrets)
             .saturating_add(frame.visible_alarms)
             .saturating_add(frame.visible_mineradoras);
 
-        update_average(&mut summary.average_visible_zombies, frame.zombies_drawn as f64);
+        update_average(
+            &mut summary.average_visible_zombies,
+            frame.zombies_drawn as f64,
+        );
         summary.peak_visible_zombies = summary.peak_visible_zombies.max(frame.zombies_drawn);
         update_average(
             &mut summary.average_visible_terrain_tiles,
             frame.terrain_tiles_drawn as f64,
         );
-        summary.peak_visible_terrain_tiles =
-            summary.peak_visible_terrain_tiles.max(frame.terrain_tiles_drawn);
-        update_average(&mut summary.average_visible_structures, visible_structures as f64);
+        summary.peak_visible_terrain_tiles = summary
+            .peak_visible_terrain_tiles
+            .max(frame.terrain_tiles_drawn);
+        update_average(
+            &mut summary.average_visible_structures,
+            visible_structures as f64,
+        );
         summary.peak_visible_structures = summary.peak_visible_structures.max(visible_structures);
-        update_average(&mut summary.average_drawn_projectiles, frame.projectiles_drawn as f64);
-        summary.peak_drawn_projectiles = summary.peak_drawn_projectiles.max(frame.projectiles_drawn);
-        update_average(&mut summary.average_population, frame.zombie_population as f64);
+        update_average(
+            &mut summary.average_drawn_projectiles,
+            frame.projectiles_drawn as f64,
+        );
+        summary.peak_drawn_projectiles =
+            summary.peak_drawn_projectiles.max(frame.projectiles_drawn);
+        update_average(
+            &mut summary.average_population,
+            frame.zombie_population as f64,
+        );
         summary.maximum_population = summary.maximum_population.max(frame.zombie_population);
-        update_average(&mut summary.average_vertices_per_frame, frame.total_vertices as f64);
+        update_average(
+            &mut summary.average_vertices_per_frame,
+            frame.total_vertices as f64,
+        );
         summary.peak_vertices_per_frame = summary.peak_vertices_per_frame.max(frame.total_vertices);
-        update_average(&mut summary.average_upload_bytes_per_frame, uploaded_bytes as f64);
+        update_average(
+            &mut summary.average_upload_bytes_per_frame,
+            uploaded_bytes as f64,
+        );
         summary.peak_upload_bytes_per_frame =
             summary.peak_upload_bytes_per_frame.max(uploaded_bytes);
 
@@ -1296,8 +1316,7 @@ impl BenchmarkAccumulator {
         summary.frame_intervals_over_33_33ms += (frame.frame_delta_ms > 33.33 as usize);
         summary.frame_intervals_over_50ms += (frame.frame_delta_ms > 50.0 as usize);
         summary.frame_intervals_over_100ms += (frame.frame_delta_ms > 100.0 as usize);
-        summary.gpu_timestamp_frames_skipped +=
-            (frame.gpu_timestamp_submission_skipped as usize);
+        summary.gpu_timestamp_frames_skipped += (frame.gpu_timestamp_submission_skipped as usize);
         summary.frames_with_pause_menu += (frame.pause_menu_drawn as usize);
         summary.frames_with_build_menu += (frame.build_menu_drawn as usize);
         summary.frames_with_player += (frame.player_drawn as usize);
@@ -1305,7 +1324,10 @@ impl BenchmarkAccumulator {
         summary.frames_with_resource_hud += (frame.resource_hud_drawn as usize);
 
         for (name, select) in frame_timing_selectors() {
-            self.timings.entry(name.to_owned()).or_default().push(select(frame));
+            self.timings
+                .entry(name.to_owned())
+                .or_default()
+                .push(select(frame));
         }
         for (name, value) in frame_count_selectors(frame) {
             self.counts.entry(name.to_owned()).or_default().push(value);
@@ -1337,7 +1359,10 @@ impl BenchmarkAccumulator {
         self.resources.record(telemetry);
     }
 
-    fn finish(mut self, measured_elapsed_ms: f64) -> (BenchmarkSummary, ResourceSummary, Vec<FrameSample>) {
+    fn finish(
+        mut self,
+        measured_elapsed_ms: f64,
+    ) -> (BenchmarkSummary, ResourceSummary, Vec<FrameSample>) {
         self.summary.measured_duration_ms = measured_elapsed_ms;
         self.summary.average_fps = if measured_elapsed_ms > 0.0 {
             self.summary.recorded_frames as f64 / (measured_elapsed_ms / 1_000.0)
@@ -1376,32 +1401,66 @@ fn frame_timing_selectors() -> [(&'static str, fn(&FrameSample) -> f64); 31] {
         ("fps_estimate", |f: &FrameSample| f.fps_estimate),
         ("frame_cpu_ms", |f: &FrameSample| f.frame_cpu_ms),
         ("player_camera_ms", |f: &FrameSample| f.player_camera_ms),
-        ("day_night_and_spawn_director_ms", |f: &FrameSample| f.day_night_and_spawn_director_ms),
+        ("day_night_and_spawn_director_ms", |f: &FrameSample| {
+            f.day_night_and_spawn_director_ms
+        }),
         ("manual_mining_ms", |f: &FrameSample| f.manual_mining_ms),
-        ("structure_target_setup_ms", |f: &FrameSample| f.structure_target_setup_ms),
-        ("simulation_total_ms", |f: &FrameSample| f.simulation_total_ms),
+        ("structure_target_setup_ms", |f: &FrameSample| {
+            f.structure_target_setup_ms
+        }),
+        ("simulation_total_ms", |f: &FrameSample| {
+            f.simulation_total_ms
+        }),
         ("zombie_update_ms", |f: &FrameSample| f.zombie_update_ms),
-        ("zombie_flow_field_ms", |f: &FrameSample| f.zombie_flow_field_ms),
-        ("zombie_hierarchical_routing_ms", |f: &FrameSample| f.zombie_hierarchical_routing_ms),
-        ("zombie_portal_flow_fields_ms", |f: &FrameSample| f.zombie_portal_flow_fields_ms),
-        ("zombie_spatial_hash_ms", |f: &FrameSample| f.zombie_spatial_hash_ms),
+        ("zombie_flow_field_ms", |f: &FrameSample| {
+            f.zombie_flow_field_ms
+        }),
+        ("zombie_hierarchical_routing_ms", |f: &FrameSample| {
+            f.zombie_hierarchical_routing_ms
+        }),
+        ("zombie_portal_flow_fields_ms", |f: &FrameSample| {
+            f.zombie_portal_flow_fields_ms
+        }),
+        ("zombie_spatial_hash_ms", |f: &FrameSample| {
+            f.zombie_spatial_hash_ms
+        }),
         ("zombie_steering_ms", |f: &FrameSample| f.zombie_steering_ms),
-        ("zombie_integration_ms", |f: &FrameSample| f.zombie_integration_ms),
-        ("zombie_collision_ms", |f: &FrameSample| f.zombie_collision_ms),
-        ("mineradora_update_ms", |f: &FrameSample| f.mineradora_update_ms),
-        ("structure_attack_update_ms", |f: &FrameSample| f.structure_attack_update_ms),
+        ("zombie_integration_ms", |f: &FrameSample| {
+            f.zombie_integration_ms
+        }),
+        ("zombie_collision_ms", |f: &FrameSample| {
+            f.zombie_collision_ms
+        }),
+        ("mineradora_update_ms", |f: &FrameSample| {
+            f.mineradora_update_ms
+        }),
+        ("structure_attack_update_ms", |f: &FrameSample| {
+            f.structure_attack_update_ms
+        }),
         ("turret_update_ms", |f: &FrameSample| f.turret_update_ms),
-        ("render_list_build_ms", |f: &FrameSample| f.render_list_build_ms),
+        ("render_list_build_ms", |f: &FrameSample| {
+            f.render_list_build_ms
+        }),
         ("title_update_ms", |f: &FrameSample| f.title_update_ms),
-        ("render_cpu_total_ms", |f: &FrameSample| f.render_cpu_total_ms),
+        ("render_cpu_total_ms", |f: &FrameSample| {
+            f.render_cpu_total_ms
+        }),
         ("surface_acquire_ms", |f: &FrameSample| f.surface_acquire_ms),
         ("terrain_build_ms", |f: &FrameSample| f.terrain_build_ms),
-        ("structures_build_ms", |f: &FrameSample| f.structures_build_ms),
-        ("zombie_instance_build_ms", |f: &FrameSample| f.zombie_instance_build_ms),
-        ("projectile_player_build_ms", |f: &FrameSample| f.projectile_player_build_ms),
+        ("structures_build_ms", |f: &FrameSample| {
+            f.structures_build_ms
+        }),
+        ("zombie_instance_build_ms", |f: &FrameSample| {
+            f.zombie_instance_build_ms
+        }),
+        ("projectile_player_build_ms", |f: &FrameSample| {
+            f.projectile_player_build_ms
+        }),
         ("ui_build_ms", |f: &FrameSample| f.ui_build_ms),
         ("buffer_upload_ms", |f: &FrameSample| f.buffer_upload_ms),
-        ("command_encode_submit_ms", |f: &FrameSample| f.command_encode_submit_ms),
+        ("command_encode_submit_ms", |f: &FrameSample| {
+            f.command_encode_submit_ms
+        }),
         ("present_call_ms", |f: &FrameSample| f.present_call_ms),
     ]
 }
@@ -1412,7 +1471,10 @@ fn frame_count_selectors(frame: &FrameSample) -> [(&'static str, f64); 26] {
         ("zombie_population", frame.zombie_population as f64),
         ("horde_count", frame.horde_count as f64),
         ("spatial_bucket_count", frame.spatial_bucket_count as f64),
-        ("visible_zombie_candidates", frame.visible_zombie_candidates as f64),
+        (
+            "visible_zombie_candidates",
+            frame.visible_zombie_candidates as f64,
+        ),
         ("zombies_drawn", frame.zombies_drawn as f64),
         ("loaded_terrain_chunks", frame.loaded_terrain_chunks as f64),
         ("terrain_tiles_drawn", frame.terrain_tiles_drawn as f64),
@@ -1432,7 +1494,10 @@ fn frame_count_selectors(frame: &FrameSample) -> [(&'static str, f64); 26] {
         ("world_vertices", frame.world_vertices as f64),
         ("ui_vertices", frame.ui_vertices as f64),
         ("uploaded_vertex_bytes", frame.uploaded_vertex_bytes as f64),
-        ("uploaded_zombie_instance_bytes", frame.uploaded_zombie_instance_bytes as f64),
+        (
+            "uploaded_zombie_instance_bytes",
+            frame.uploaded_zombie_instance_bytes as f64,
+        ),
         ("draw_calls", frame.draw_calls as f64),
     ]
 }
