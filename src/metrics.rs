@@ -85,21 +85,17 @@ impl PerformanceMonitor {
                     telemetry.available_ram_bytes = system.available_memory();
                     telemetry.system_ram_used_bytes = system.used_memory();
                     telemetry.system_cpu_percent = system.global_cpu_usage();
-                    telemetry.process_cpu_percent =
-                        process.map(|entry| entry.cpu_usage());
+                    telemetry.process_cpu_percent = process.map(|entry| entry.cpu_usage());
                     telemetry.process_ram_bytes = process.map(|entry| entry.memory());
-                    telemetry.gpu_3d_percent =
-                        gpu_monitor.as_mut().and_then(GpuMonitor::sample);
+                    telemetry.gpu_3d_percent = gpu_monitor.as_mut().and_then(GpuMonitor::sample);
 
                     let mut snapshot = worker_shared
                         .write()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     snapshot.cpu_percent = telemetry.system_cpu_percent;
-                    snapshot.ram_used_gb =
-                        telemetry.system_ram_used_bytes as f32 / 1_073_741_824.0;
+                    snapshot.ram_used_gb = telemetry.system_ram_used_bytes as f32 / 1_073_741_824.0;
                     snapshot.ram_percent = if telemetry.total_ram_bytes > 0 {
-                        telemetry.system_ram_used_bytes as f32
-                            / telemetry.total_ram_bytes as f32
+                        telemetry.system_ram_used_bytes as f32 / telemetry.total_ram_bytes as f32
                             * 100.0
                     } else {
                         0.0
