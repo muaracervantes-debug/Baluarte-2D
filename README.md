@@ -1,1 +1,259 @@
-# Baluarte-2D
+# Baluarte 2D
+
+MVP independente do projeto principal Baluarte 3D. Todo o código do projeto é escrito em Rust.
+
+## Marco atual: chunks, jogador, ciclo de dia/noite e hordas de zumbis
+
+O projeto possui armazenamento esparso de chunks 32 × 32, câmera, movimentação do jogador e uma simulação inicial de zumbis orientada por flow field. Os zumbis são apenas entidades de teste: não existe spawn natural ou automático.
+
+### Executar
+
+Requer Rust stable e uma GPU/driver compatível com wgpu.
+
+### Baixar o executável para Windows
+
+A cada atualização enviada para esta branch ou para o Pull Request, o GitHub Actions compila a versão Windows x64 em modo `release` e publica o arquivo `baluarte-2d.exe` como artefato baixável por 30 dias.
+
+Para baixar:
+1. Abra a aba **Actions** do repositório.
+2. Entre na execução mais recente de **Rust checks**.
+3. Na seção **Artifacts**, baixe **Baluarte-2D-Windows-x64**.
+4. Extraia o ZIP e execute `baluarte-2d.exe`.
+
+O executável é gerado automaticamente pelo CI para Windows x64; não é necessário instalar Rust para executá-lo. Uma GPU e drivers compatíveis continuam sendo necessários.
+
+### Arquivo de log para diagnosticar problemas
+
+Ao iniciar, o jogo cria ou atualiza `baluarte.log` **na mesma pasta do `baluarte-2d.exe`**.
+
+O arquivo registra:
+- Inicialização do jogo, janela, adaptador gráfico e dispositivo GPU.
+- Falhas ao criar a janela, inicializar o wgpu ou iniciar o loop principal.
+- Erros de validação e erros não tratados do wgpu.
+- Panics, incluindo backtrace quando disponível.
+
+O log é gravado e descarregado em disco a cada mensagem. Cada nova execução acrescenta informações ao arquivo, preservando o histórico. Caso o jogo feche sozinho, envie `baluarte.log` junto com a descrição do que aconteceu.
+
+```bash
+cargo run
+cargo test
+cargo fmt --all -- --check
+```
+
+### Testes de navegação e benchmark em JSON
+
+O benchmark mede a simulação de zumbis sem abrir a janela do jogo. Ele executa primeiro a suíte de testes do Rust e, se todos passarem, mede a atualização da multidão e salva um relatório JSON.
+
+**No Windows:** dê dois cliques em `scripts/run_navigation_benchmark.bat`. Para uma verificação rápida, execute no terminal:
+
+```powershell
+.\scripts\run_navigation_benchmark.bat --quick
+```
+
+A execução completa usa, por padrão, 10.000, 50.000 e 100.000 zumbis em quatro cenários:
+- **open_crowd:** grade determinística com espaçamento de 20 unidades, destino distante e mapa aberto.
+- **obstacle_corridor:** exatamente a mesma posição inicial, espaçamento e destino de open_crowd; a diferença controlada são quatro paredes com aberturas alternadas.
+- **dense_swarm:** spawn radial concentrado e destino próximo; isola densidade dos buckets, steering/separação e colisões.
+- **many_portals:** mesma grade distribuída, destino distante e nove paredes sucessivas; pressiona o limite de oito Flow Fields locais de portais e permite observar misses/evicções.
+
+Os cenários open_crowd e obstacle_corridor formam um par comparável: população, posição, espaçamento e destino são iguais. Assim, a diferença entre eles deixa de misturar navegação com uma distribuição espacial mais concentrada.
+
+Cada caso registra primeiro uma atualização com caches frios, antes do aquecimento. Em seguida, executa 10 atualizações de aquecimento e mede 60 atualizações em regime estável. O tempo de aquecimento não entra nas estatísticas de regime estável. A simulação mantém o passo de 20 Hz. O limite de referência é **50 ms por atualização**.
+
+O relatório é salvo em:
+
+```text
+benchmark-results/navigation-benchmark.json
+```
+
+Esse diretório é ignorado pelo Git para que os resultados da máquina não sejam enviados ao repositório. Envie esse JSON quando quiser que os resultados sejam analisados.
+
+O JSON registra:
+- Configuração, commit, sistema operacional, arquitetura, quantidade de threads lógicas e threads do Rayon.
+- Tempo de atualização: mínimo, média, mediana, p95, p99, máximo e percentual acima de 50 ms.
+- Tempos separados de Flow Field principal, navegação hierárquica, Flow Fields de portais, Spatial Hash, steering/separação, integração e resolução de colisões.
+- Quantidade média de setores, portais e buckets; densidade média de zumbis por bucket; hits/misses; pressão sobre a capacidade do cache de portais; zumbis sem rota.
+- Diagnóstico completo da primeira atualização com caches frios, separado das estatísticas das atualizações aquecidas.
+- SHA do commit identificado pelo launcher ou por git rev-parse HEAD.
+- CPU do processo e do sistema, memória do processo e memória usada pelo sistema, amostradas durante o teste.
+- Estado da suíte de testes funcionais executada pelo script.
+
+**Opções úteis:**
+
+```powershell
+# Comparar multidão distribuída em mapa aberto versus paredes
+.\scripts\run_navigation_benchmark.bat --scenario open
+.\scripts\run_navigation_benchmark.bat --scenario obstacles
+
+# Isolar densidade alta, steering e colisões
+.\scripts\run_navigation_benchmark.bat --scenario dense
+
+# Pressionar o cache de Flow Fields de portais
+.\scripts\run_navigation_benchmark.bat --scenario portals
+
+# Definir populações, duração e número de threads do Rayon
+.\scripts\run_navigation_benchmark.bat --zombies 10000,50000,100000 --frames 120 --warmup 20 --threads 8
+
+# Salvar em outro arquivo
+.\scripts\run_navigation_benchmark.bat --output benchmark-results/teste-2.json
+```
+
+O benchmark mede somente a simulação na CPU; não mede FPS de renderização nem utilização da GPU. Compare relatórios usando o mesmo computador, perfil de energia, versão release e programas em segundo plano semelhantes.
+
+### Benchmark de desempenho em tempo real (CPU + GPU)
+
+Além do benchmark isolado da simulação, o jogo possui um benchmark integrado para medir a execução real com a janela, terreno, zumbis, UI, envio de dados e GPU.
+
+**Como executar:**
+
+1. Abra o jogo e defina a quantidade desejada de zumbis no menu de pausa.
+2. Retome o jogo e posicione a câmera/resolução no cenário que deseja testar.
+3. Pressione **F6** para iniciar a captura.
+4. Os primeiros **3 segundos** são usados como aquecimento e não entram nas estatísticas.
+5. O jogo coleta **30 segundos** de dados automaticamente. Pressione **F6** novamente para encerrar e salvar antes disso.
+6. O relatório também é salvo automaticamente se a captura terminar ou se o jogo for fechado depois do aquecimento.
+
+O arquivo será criado na pasta do executável:
+
+```text
+benchmark-results/rendering-benchmark-<data>.json
+```
+
+Envie esse JSON para análise. Ele contém os dados brutos por frame, os resumos estatísticos e o contexto da máquina/cena. A captura não altera a quantidade de zumbis, resolução, zoom ou regras da simulação. Durante a gravação, o título da janela mostra a contagem regressiva.
+
+**O relatório inclui:**
+
+- **Conteúdo visual da tela:** contagens por frame do que foi efetivamente incluído na geometria renderizada: tiles por tipo, estruturas visíveis por categoria, projéteis visíveis, jogador, menu de pausa, menu de construção e HUDs. O JSON guarda dados brutos por frame e médias/picos. Não é uma captura de pixels/screenshot; são métricas da composição enviada à GPU.
+- **Frame pacing:** intervalo real entre frames, FPS médio, aproximação de 1% low, mediana, p95, p99 e quantidade de frames acima de 16,67 / 33,33 / 50 / 100 ms.
+- **CPU do jogo:** tempo total de processamento de cada frame; movimentação do jogador/câmera; relógio e spawn; mineração; atualização de alvos; simulação de zumbis; navegação, Flow Field, Spatial Hash, steering, integração e colisões; atualização de mineradoras, ataques e torretas.
+- **Renderização na CPU:** tempo para adquirir a superfície, montar terreno, estruturas, instâncias de zumbis, projéteis, jogador e UI; upload de buffers; codificação/submissão de comandos; chamada de apresentação.
+- **GPU:** tempo do render pass por timestamp queries assíncronas, somente quando suportado pelo adaptador. A medição não inclui espera pela superfície, scan-out ou latência do monitor.
+- **Composição visual por frame:** quantidade de tiles visíveis por tipo (grama, pedra, ferro, carvão e água), muros, torretas, alarmes e mineradoras dentro da câmera, projéteis efetivamente desenhados, marcador do jogador e presença dos menus/HUDs. Isso diferencia população total de entidades que realmente entram na imagem.
+- **Contagem de trabalho gráfico:** população total, zumbis candidatos e efetivamente desenhados, buckets espaciais, chunks carregados, blocos de terreno visíveis, estruturas, projéteis, vértices, bytes enviados aos buffers e draw calls.
+- **Uso de recursos:** CPU total do computador, CPU do processo, uso de cada processador lógico, utilização 3D da GPU quando o Windows/driver disponibilizar o contador, RAM do sistema, memória residente do processo e memória virtual do processo.
+- **Contexto de execução:** modelo/driver/backend da GPU, formato e modo de apresentação, capacidade máxima de buffer, suporte a timestamp queries, processador, sistema operacional, quantidade de RAM, resolução, escala DPI, estado maximizado, monitor/taxa de atualização, população e posição da câmera.
+
+**Como interpretar medidas importantes:**
+
+- `frame_delta_ms` é o intervalo entre eventos de redraw e inclui a espera do loop de eventos/apresentação. É a melhor referência para saber o ritmo percebido pelo jogador.
+- `frame_cpu_ms` é o tempo de CPU gasto processando o frame depois que o evento de redraw começa. Não inclui o tempo ocioso antes do próximo evento.
+- `surface_acquire_ms` pode revelar espera por uma imagem disponível na cadeia de apresentação.
+- `present_call_ms` mede somente o tempo da chamada de apresentação no lado da CPU; não representa quando o monitor terminou de exibir o frame.
+- `gpu_render_pass_ms` é medido pela GPU e chega de forma assíncrona. Se o adaptador não suportar timestamp queries, o relatório informa que o recurso está indisponível.
+- CPU do processo pode passar de 100% quando usa mais de um núcleo. A CPU total e a CPU por núcleo ajudam a identificar saturação de um único núcleo que ficaria escondida na média geral.
+
+Para comparar modo janela e maximizado, faça duas capturas sem mudar a quantidade de zumbis, zoom, posição da câmera ou cenário. Evite movimentar a câmera, abrir menus, pausar, alternar para outro aplicativo ou executar outras tarefas durante os 30 segundos. O campo `paused` marca frames capturados enquanto o menu de pausa está aberto.
+
+A instrumentação detalhada e as consultas de timestamp da GPU ficam desativadas fora da captura para reduzir o impacto sobre o FPS normal. O monitor de CPU/RAM/GPU continua coletando dados em uma thread separada, aproximadamente duas vezes por segundo.
+
+### Controles
+
+- **WASD:** movimentar o jogador.
+- **Scroll do mouse:** aproximar e afastar a câmera.
+- **Z:** adicionar rapidamente uma onda de 1.000 zumbis.
+- **X:** remover todos os zumbis de teste.
+- **Esc:** abrir/fechar o menu de pausa.
+- **Menu de pausa:** clicar no campo, digitar a quantidade e pressionar **Enter** ou clicar em **ADICIONAR ZUMBIS**. Também é possível clicar em **VOLTAR AO JOGO** para retomar.
+- **F6:** iniciar/parar o benchmark integrado de CPU e GPU.\n- **Alt + F4:** fechar a janela.
+
+O menu pausa o jogador, o relógio de dia/noite e a simulação dos zumbis. A quantidade não possui um limite fixo de população: o spawn depende da memória disponível e da capacidade de alocação do sistema. O campo aceita os números da fileira superior ou do teclado numérico, **Backspace** para corrigir e **Delete** para limpar. Valores que não cabem no tipo numérico ou para os quais não seja possível reservar memória são rejeitados, sem spawn parcial. O campo também bloqueia entradas longas demais em vez de truncá-las silenciosamente.
+
+### Indicadores de desempenho
+
+Um painel fixo no canto superior esquerdo mostra somente:
+- **FPS:** média de quadros por segundo em uma janela de aproximadamente meio segundo.
+- **RAM:** memória física usada pelo sistema, em GB, acompanhada do percentual.
+- **CPU:** utilização global do processador.
+- **GPU:** utilização agregada dos motores 3D do Windows, obtida pelos contadores de desempenho do Windows. Em plataformas sem esse contador, ou quando o driver não expõe os motores 3D ao Windows, aparece **N/D**.
+
+CPU, RAM e GPU são atualizadas em uma thread de monitoramento separada, aproximadamente duas vezes por segundo, para evitar consultas de hardware no loop de renderização. Os valores de CPU, RAM e GPU representam o uso total do computador, não apenas o processo do jogo.
+
+### Ciclo de dia e noite
+
+- Um ciclo completo de 24 horas dentro do jogo dura **8 minutos reais**.
+- O jogo começa às **08:00**.
+- **05:00–08:00:** amanhecer, com aumento gradual da iluminação.
+- **08:00–16:00:** dia.
+- **16:00–19:00:** anoitecer, com redução gradual da iluminação.
+- **19:00–05:00:** noite.
+- O relógio é próprio do jogo e não depende do horário do computador.
+- O horário e o período atual aparecem no título da janela.
+
+A iluminação ambiente altera a cor do fundo e da grade de referência, incluindo uma tonalidade quente durante o amanhecer e o anoitecer. O marcador do jogador permanece destacado para facilitar a visualização. O sistema já entrega um fator de luz entre 0 e 1 que poderá ser reutilizado posteriormente pelo terreno, construções e entidades.
+
+### Zumbis e navegação por flow field
+
+- O jogo inicia com **zero zumbis**. Não existe spawn natural ou automático. Eles aparecem somente por ação manual no menu de pausa ou pelo atalho **Z**.
+- O atalho **Z** adiciona uma onda de 1.000 zumbis; o menu de pausa permite informar qualquer quantidade positiva que caiba na memória disponível. Não existe limite artificial fixo. **X** limpa a população.
+- Os zumbis são organizados em hordas contíguas de até **50 entidades**, mantendo a arquitetura preparada para grupos com destinos próprios.
+- As hordas que perseguem o mesmo destino compartilham um único flow field. O campo é calculado do destino para o restante da área usando Dijkstra reverso com custos cardinais/diagonais; cada zumbi consulta a direção local em O(1), sem executar A* individualmente.
+- O campo possui células de navegação de 128 unidades e uma região de 97 × 97 células. Só é reconstruído quando o jogador muda de célula de navegação ou quando a revisão da malha de navegação muda.
+- A malha de navegação já possui armazenamento esparso de células bloqueadas e revisão de alterações. Como o protótipo ainda não tem obstáculos físicos, ela começa vazia; a busca já respeita paredes futuras e impede cortar diagonalmente os cantos de dois bloqueios.
+- Uma grade espacial divide os zumbis em buckets de 32 unidades. A separação local consulta apenas buckets vizinhos e limita a quantidade de vizinhos verificados, evitando comparar cada zumbi com todos os outros.
+- A IA executa em passo fixo de **20 atualizações por segundo**, enquanto a renderização interpola as posições entre passos.
+- Posições, velocidades e posições anteriores ficam em vetores contíguos; descritores de horda armazenam intervalos desses vetores. Buffers de simulação, interpolação, vértices e buckets são reutilizados.
+- Todos os zumbis continuam sendo simulados mesmo fora da tela. Apenas a renderização elimina entidades fora do campo de visão.
+- A multidão é enviada ao GPU em um único lote de vértices/draw call, sem um draw call por zumbi.
+
+A velocidade dos zumbis é atualmente fixa e eles apenas perseguem o jogador; ainda não atacam, colidem com o terreno, detectam estruturas ou surgem naturalmente. O sistema de grupos e destinos compartilhados prepara o caminho para adicionar divisão/fusão de hordas e campos por destino quando o protótipo tiver múltiplos objetivos e obstáculos reais.
+
+A câmera acompanha a posição do jogador. A movimentação usa delta time e normaliza a direção diagonal para que andar na diagonal não seja mais rápido.
+
+### Visualização atual
+
+- O quadrado vermelho representa o jogador; os zumbis são representados em verde escuro.
+- A grade fina representa o espaçamento de células (32 unidades de mundo por célula).
+- As linhas mais fortes delimitam chunks (32 × 32 células).
+- A grade é apenas uma referência visual para validar escala, câmera e deslocamento. Ela não cria nem preenche células do terreno.
+
+Ainda não há geração procedural, blocos de terreno renderizados, colisão, animação ou interação com o mundo.
+
+### Estrutura
+
+```text
+src/
+  lib.rs              # coordenadas, tipos de célula, Chunk e Terrain
+  game.rs             # jogador, entrada WASD e câmera
+  day_night.rs        # relógio do jogo e progressão da iluminação
+  pause_menu.rs       # menu de pausa, entrada numérica e ações de spawn
+  metrics.rs          # amostragem de FPS, CPU, RAM e GPU
+  logging.rs          # log persistente e captura de panics
+  renderer.rs         # renderização 2D em lote, grade e marcadores das entidades
+  zombies.rs          # hordas, navegação, flow field e separação espacial
+  bin/
+    navigation_benchmark.rs # benchmark reproduzível e relatório JSON
+  main.rs             # janela, loop de jogo e eventos
+  shaders/
+    world.wgsl        # shader simples para vértices com cor
+```
+
+### Tecnologias
+
+- Rust stable
+- winit 0.30.13 — janela e eventos de entrada
+- wgpu 30.0.2 — renderização
+- glam 0.34.3 — vetores e transformação da câmera
+- bytemuck — envio seguro dos vértices ao GPU
+- pollster — inicialização síncrona do adaptador gráfico
+- sysinfo — métricas de CPU e RAM do sistema
+- Windows PDH — métrica de utilização dos motores 3D da GPU no Windows
+
+O renderizador reutiliza um buffer de vértices dinâmico e só o aumenta quando a quantidade de vértices necessária excede a capacidade atual.
+
+## Sistema de chunks
+
+- Chunks fixos de **32 × 32 células**.
+- Armazenamento esparso em `HashMap<ChunkCoord, Chunk>`.
+- Alocação sob demanda.
+- Células contíguas em memória, em ordem de linha (`x + y * 32`).
+- Coordenadas negativas tratadas com `div_euclid` e `rem_euclid`.
+- Consultar espaço não alocado não cria chunks.
+- Alterações incrementam a revisão do chunk e marcam sua geometria futura como suja.
+- Alterações nas bordas também marcam os chunks vizinhos carregados como sujos.
+
+Scripts de teste e benchmark:
+
+```text
+scripts/run_navigation_benchmark.bat     # Windows: cargo test + benchmark
+scripts/run_navigation_benchmark.ps1      # PowerShell: cargo test + benchmark
+```

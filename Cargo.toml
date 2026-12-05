@@ -1,0 +1,37 @@
+[package]
+name = "baluarte-2d"
+version = "0.1.0"
+edition = "2021"
+description = "Baluarte 2D MVP - terrain chunks and basic player movement"
+license = "MIT"
+
+[lib]
+name = "baluarte_2d"
+path = "src/lib.rs"
+
+[[bin]]
+name = "baluarte-2d"
+path = "src/main.rs"
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = "0.34.3"
+log = "0.4"
+rayon = "1.12"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+pollster = "0.4"
+sysinfo = "0.33.1"
+wgpu = "30.0.2"
+winit = "0.30.13"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
