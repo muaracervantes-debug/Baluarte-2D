@@ -15,6 +15,8 @@ use crate::{
 
 pub const BENCHMARK_WARMUP_SECONDS: f64 = 3.0;
 pub const BENCHMARK_MEASURE_SECONDS: f64 = 30.0;
+pub const FAST_BENCHMARK_WARMUP_SECONDS: f64 = 1.0;
+pub const FAST_BENCHMARK_MEASURE_SECONDS: f64 = 10.0;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BenchmarkSystemInfo {
@@ -319,6 +321,7 @@ struct BenchmarkReport {
 #[derive(Debug, Serialize)]
 struct CaptureConfiguration {
     trigger: &'static str,
+    mode: &'static str,
     warmup_seconds: f64,
     target_measurement_seconds: f64,
     measured_seconds: f64,
@@ -327,6 +330,10 @@ struct CaptureConfiguration {
 
 struct BenchmarkSession {
     context: BenchmarkContext,
+    mode: &'static str,
+    trigger: &'static str,
+    warmup_seconds: f64,
+    measurement_seconds: f64,
     started_at_unix_ms: u128,
     total_elapsed_ms: f64,
     measured_elapsed_ms: f64,
@@ -349,25 +356,35 @@ impl RenderBenchmark {
 
     pub fn status_text(&self) -> Option<String> {
         let session = self.session.as_ref()?;
-        if session.total_elapsed_ms < BENCHMARK_WARMUP_SECONDS * 1_000.0 {
-            let remaining = BENCHMARK_WARMUP_SECONDS * 1_000.0 - session.total_elapsed_ms;
+        let warmup_ms = session.warmup_seconds * 1_000.0;
+        if session.total_elapsed_ms < warmup_ms {
+            let remaining = warmup_ms - session.total_elapsed_ms;
             Some(format!("BENCH AQUECIMENTO {:.1}s", remaining / 1_000.0))
         } else {
             let remaining =
-                (BENCHMARK_MEASURE_SECONDS * 1_000.0 - session.measured_elapsed_ms).max(0.0);
+                (session.measurement_seconds * 1_000.0 - session.measured_elapsed_ms).max(0.0);
             Some(format!("BENCH GRAVANDO {:.0}s", remaining / 1_000.0))
         }
     }
 
-    pub fn start(&mut self, context: BenchmarkContext) -> Result<(), String> {
+    pub fn start(&mut self, context: BenchmarkContext, fast: bool) -> Result<(), String> {
         if self.session.is_some() {
             return Err("Já existe um benchmark em andamento.".to_owned());
         }
 
         let started_at_unix_ms = unix_time_ms();
+        let (mode, trigger, warmup_seconds, measurement_seconds) = if fast {
+            ("fast", "F7", FAST_BENCHMARK_WARMUP_SECONDS, FAST_BENCHMARK_MEASURE_SECONDS)
+        } else {
+            ("full", "F6", BENCHMARK_WARMUP_SECONDS, BENCHMARK_MEASURE_SECONDS)
+        };
         let resources = Vec::with_capacity(64);
         self.session = Some(BenchmarkSession {
             context,
+            mode,
+            trigger,
+            warmup_seconds,
+            measurement_seconds,
             started_at_unix_ms,
             total_elapsed_ms: 0.0,
             measured_elapsed_ms: 0.0,
@@ -394,7 +411,7 @@ impl RenderBenchmark {
         let elapsed_after = elapsed_before + delta_ms;
         session.total_elapsed_ms = elapsed_after;
 
-        let warmup_ms = BENCHMARK_WARMUP_SECONDS * 1_000.0;
+        let warmup_ms = session.warmup_seconds * 1_000.0;
         if elapsed_after <= warmup_ms {
             return None;
         }
@@ -423,7 +440,7 @@ impl RenderBenchmark {
             });
         }
 
-        if session.measured_elapsed_ms >= BENCHMARK_MEASURE_SECONDS * 1_000.0 {
+        if session.measured_elapsed_ms >= session.measurement_seconds * 1_000.0 {
             if let Some(session) = self.session.as_mut() {
                 session.completed_automatically = true;
             }
@@ -440,7 +457,7 @@ impl RenderBenchmark {
             .ok_or_else(|| "Não existe benchmark em andamento.".to_owned())?;
         if session.frames.is_empty() {
             return Err(
-                "O benchmark foi encerrado antes de terminar o aquecimento de 3 segundos."
+                "O benchmark foi encerrado antes de terminar o aquecimento."
                     .to_owned(),
             );
         }
@@ -455,6 +472,7 @@ fn unix_time_ms() -> u128 {
 }
 
 fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
+    let mode = session.mode;
     let summary = summarize(
         &session.frames,
         &session.gpu_samples,
@@ -472,9 +490,10 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
             .or_else(|| option_env!("BALUARTE_GIT_COMMIT").map(str::to_owned)),
         build_profile: if cfg!(debug_assertions) { "debug" } else { "release" },
         capture: CaptureConfiguration {
-            trigger: "F6",
-            warmup_seconds: BENCHMARK_WARMUP_SECONDS,
-            target_measurement_seconds: BENCHMARK_MEASURE_SECONDS,
+            trigger: session.trigger,
+            mode: session.mode,
+            warmup_seconds: session.warmup_seconds,
+            target_measurement_seconds: session.measurement_seconds,
             measured_seconds: session.measured_elapsed_ms / 1_000.0,
             completed_automatically: session.completed_automatically,
         },
@@ -485,6 +504,8 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
         gpu_samples: session.gpu_samples,
         frame_samples: session.frames,
         measurement_notes: vec![
+            "Full and fast modes collect the same per-frame, CPU, GPU, memory, hardware, scene and visual-composition metrics. Fast mode shortens only warm-up and elapsed capture duration; it does not disable metric categories or reduce per-frame instrumentation.",
+            "Fast mode produces fewer total samples because it runs for less time. Use full mode for more stable percentile and resource statistics; use fast mode for quick diagnosis and iteration.",
             "frame_delta_ms measures the interval between redraw events and includes event-loop/presentation pacing.",
             "frame_cpu_ms measures CPU wall time from RedrawRequested through the renderer call; it excludes the wait before the event.",
             "surface_acquire_ms measures CPU time spent acquiring the swapchain texture; it can expose presentation back-pressure.",
@@ -509,7 +530,8 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
     fs::create_dir_all(&output_dir)
         .map_err(|error| format!("Não foi possível criar '{}': {error}", output_dir.display()))?;
     let output_path = output_dir.join(format!(
-        "rendering-benchmark-{}.json",
+        "rendering-benchmark-{}-{}.json",
+        mode,
         report.generated_at_unix_ms
     ));
     let json = serde_json::to_vec_pretty(&report)

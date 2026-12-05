@@ -97,7 +97,7 @@ impl Default for App {
 }
 
 impl App {
-    fn toggle_render_benchmark(&mut self, window: &Window) {
+    fn toggle_render_benchmark(&mut self, window: &Window, fast: bool) {
         if self.render_benchmark.is_active() {
             match self.render_benchmark.finish() {
                 Ok(path) => log::info!("Rendering benchmark saved to '{}'.", path.display()),
@@ -155,10 +155,14 @@ impl App {
             },
         };
 
-        match self.render_benchmark.start(context) {
-            Ok(()) => log::info!(
-                "Rendering benchmark started: 3 seconds of warm-up followed by 30 seconds of measurement. Press F6 again to stop early."
-            ),
+        match self.render_benchmark.start(context, fast) {
+            Ok(()) => {
+                if fast {
+                    log::info!("Fast rendering benchmark started: 1 second of warm-up followed by 10 seconds of measurement. Press F7 again to stop early.");
+                } else {
+                    log::info!("Full rendering benchmark started: 3 seconds of warm-up followed by 30 seconds of measurement. Press F6 again to stop early.");
+                }
+            },
             Err(error) => log::error!("Could not start rendering benchmark: {error}"),
         }
     }
@@ -482,8 +486,8 @@ impl ApplicationHandler for App {
                         return;
                     }
 
-                    if key == KeyCode::F6 && pressed && !event.repeat {
-                        self.toggle_render_benchmark(&window);
+                    if (key == KeyCode::F6 || key == KeyCode::F7) && pressed && !event.repeat {
+                        self.toggle_render_benchmark(&window, key == KeyCode::F7);
                         return;
                     }
 
@@ -726,7 +730,7 @@ impl ApplicationHandler for App {
                         .map(|status| format!(" | {status}"))
                         .unwrap_or_default();
                     window.set_title(&format!(
-                        "Baluarte 2D | {} | {} | Zumbis: {} | E: construir | Z: +1000 | X: limpar | F6: benchmark{}",
+                        "Baluarte 2D | {} | {} | Zumbis: {} | E: construir | Z: +1000 | X: limpar | F6: completo | F7: rápido{}",
                         self.day_night.time_string(),
                         self.day_night.period().label(),
                         zombie_count,

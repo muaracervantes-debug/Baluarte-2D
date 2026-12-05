@@ -113,6 +113,12 @@ Além do benchmark isolado da simulação, o jogo possui um benchmark integrado 
 5. O jogo coleta **30 segundos** de dados automaticamente. Pressione **F6** novamente para encerrar e salvar antes disso.
 6. O relatório também é salvo automaticamente se a captura terminar ou se o jogo for fechado depois do aquecimento.
 
+**Há dois modos de benchmark integrado:**
+- **F6 — Completo:** 3 segundos de aquecimento + 30 segundos de medição. Recomendado para comparações e estatísticas mais estáveis.
+- **F7 — Rápido:** 1 segundo de aquecimento + 10 segundos de medição. Coleta as mesmas categorias, métricas por frame, consultas de GPU, telemetria de CPU/RAM, composição visual e contexto de hardware/cena. A diferença é somente o tempo total de coleta; haverá menos amostras e, portanto, menor confiança estatística.
+
+Os dois modos usam a mesma instrumentação e salvam arquivos separados (`rendering-benchmark-full-*.json` e `rendering-benchmark-fast-*.json`). Pressione a mesma tecla novamente para encerrar a captura manualmente.
+
 O arquivo será criado na pasta do executável:
 
 ```text
@@ -154,7 +160,8 @@ A instrumentação detalhada e as consultas de timestamp da GPU ficam desativada
 - **X:** remover todos os zumbis de teste.
 - **Esc:** abrir/fechar o menu de pausa.
 - **Menu de pausa:** clicar no campo, digitar a quantidade e pressionar **Enter** ou clicar em **ADICIONAR ZUMBIS**. Também é possível clicar em **VOLTAR AO JOGO** para retomar.
-- **F6:** iniciar/parar o benchmark integrado de CPU e GPU.\n- **Alt + F4:** fechar a janela.
+- **F6:** iniciar/parar o benchmark integrado completo (30 s).
+- **F7:** iniciar/parar o benchmark integrado rápido (10 s, mesmas métricas).\n- **Alt + F4:** fechar a janela.
 
 O menu pausa o jogador, o relógio de dia/noite e a simulação dos zumbis. A quantidade não possui um limite fixo de população: o spawn depende da memória disponível e da capacidade de alocação do sistema. O campo aceita os números da fileira superior ou do teclado numérico, **Backspace** para corrigir e **Delete** para limpar. Valores que não cabem no tipo numérico ou para os quais não seja possível reservar memória são rejeitados, sem spawn parcial. O campo também bloqueia entradas longas demais em vez de truncá-las silenciosamente.
 
