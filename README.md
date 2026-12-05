@@ -119,6 +119,18 @@ Além do benchmark isolado da simulação, o jogo possui um benchmark integrado 
 
 Os dois modos usam a mesma instrumentação e salvam arquivos separados (`rendering-benchmark-full-*.json` e `rendering-benchmark-fast-*.json`). Pressione a mesma tecla novamente para encerrar a captura manualmente.
 
+**Baterias automatizadas de terreno e população:**
+- **F8 — Rápida:** percorre o mapa e testa **0, 1.000, 10.000 e 100.000 zumbis**. Cada população recebe **5 segundos de aquecimento + 15 segundos de medição**.
+- **F9 — Completa:** percorre o mapa e testa **0, 1.000, 10.000, 50.000 e 100.000 zumbis**. Cada população recebe **10 segundos de aquecimento + 60 segundos de medição**.
+
+Ao iniciar, o jogador percorre automaticamente uma rota quadrada de 1.024 unidades por lado, enquanto o jogo materializa os chunks em uma vizinhança de 3 × 3 ao redor dele. Depois retorna exatamente à posição inicial, a câmera o acompanha e o mapa estabiliza por 2 segundos. Os chunks carregados permanecem na memória durante todos os cenários.
+
+Cada cenário começa com a população exata solicitada, criada novamente a partir da posição inicial do jogador. Durante aquecimento e medição, o jogador e a câmera permanecem parados; os zumbis continuam simulando e perseguindo o jogador. O relógio de dia/noite e o spawn natural ficam suspensos durante toda a bateria. Entradas do teclado, mouse, construção, mineração e mudanças manuais de população são bloqueadas para evitar que um cenário seja alterado acidentalmente.
+
+Cada população gera seu próprio JSON completo de benchmark, com as mesmas métricas usadas em F6/F7. Ao final, um arquivo chamado rendering-benchmark-suite-*.json é salvo como manifesto, listando a ordem dos cenários e os nomes dos relatórios correspondentes. Envie o manifesto junto com todos os JSONs dos cenários para uma análise conjunta. Se a preparação de uma população falhar por falta de memória, a bateria é interrompida e o manifesto parcial registra o erro. Fechar o jogo também salva um manifesto parcial.
+
+Tempo apenas de aquecimento e medição: **F8 = 80 segundos** para quatro populações; **F9 = 5 minutos e 50 segundos** para cinco populações. A exploração do mapa acontece antes desses tempos.
+
 **Estabilidade da cena durante a captura:** o relógio de dia/noite e o diretor de hordas naturais ficam suspensos desde o início até o último frame do benchmark. Assim, uma captura iniciada durante o dia não atravessa para a noite, e uma captura iniciada à noite não recebe novas hordas naturais. Os zumbis que já existiam continuam sendo simulados normalmente. Para evitar alterações acidentais na população, os atalhos **Z** (adicionar), **X** (limpar) e a ação de definir população pelo menu de pausa ficam bloqueados durante a captura. O JSON registra horário/período inicial e informa que o spawn natural foi suspenso; a população por frame continua registrada.
 
 A captura não congela toda a simulação: movimento do jogador, zumbis existentes, estruturas e renderização continuam funcionando. Para comparar duas execuções, mantenha a mesma população, posição/câmera, construções e estado de pausa. Não movimente o jogador/câmera nem altere a cena durante a medição.
@@ -165,7 +177,9 @@ A instrumentação detalhada e as consultas de timestamp da GPU ficam desativada
 - **Esc:** abrir/fechar o menu de pausa.
 - **Menu de pausa:** clicar no campo, digitar a quantidade e pressionar **Enter** ou clicar em **ADICIONAR ZUMBIS**. Também é possível clicar em **VOLTAR AO JOGO** para retomar.
 - **F6:** iniciar/parar o benchmark integrado completo (30 s).
-- **F7:** iniciar/parar o benchmark integrado rápido (10 s, mesmas métricas).\n- **Alt + F4:** fechar a janela.
+- **F7:** iniciar/parar o benchmark integrado rápido (1 s de aquecimento + 10 s de medição).
+- **F8:** iniciar a bateria automatizada rápida (quatro populações).
+- **F9:** iniciar a bateria automatizada completa (cinco populações).\n- **Alt + F4:** fechar a janela.
 
 O menu pausa o jogador, o relógio de dia/noite e a simulação dos zumbis. A quantidade não possui um limite fixo de população: o spawn depende da memória disponível e da capacidade de alocação do sistema. O campo aceita os números da fileira superior ou do teclado numérico, **Backspace** para corrigir e **Delete** para limpar. Valores que não cabem no tipo numérico ou para os quais não seja possível reservar memória são rejeitados, sem spawn parcial. O campo também bloqueia entradas longas demais em vez de truncá-las silenciosamente.
 
