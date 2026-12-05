@@ -1,19 +1,41 @@
-//! Lightweight performance sampling for the on-screen diagnostics HUD.
+//! Lightweight system telemetry for the diagnostics HUD and benchmark reports.
 use std::{
     sync::{Arc, RwLock},
     thread,
     time::{Duration, Instant},
 };
 
-use sysinfo::System;
+use serde::Serialize;
+use sysinfo::{get_current_pid, ProcessesToUpdate, System};
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SystemTelemetry {
+    pub operating_system: Option<String>,
+    pub os_version: Option<String>,
+    pub kernel_version: Option<String>,
+    pub host_name: Option<String>,
+    pub cpu_brand: Option<String>,
+    pub logical_cpu_threads: usize,
+    pub physical_cpu_cores: Option<usize>,
+    pub total_ram_bytes: u64,
+    pub available_ram_bytes: u64,
+    pub system_ram_used_bytes: u64,
+    pub system_cpu_percent: f32,
+    /// Process CPU can exceed 100% when the process uses multiple logical cores.
+    pub process_cpu_percent: Option<f32>,
+    pub process_ram_bytes: Option<u64>,
+    /// Aggregate utilization of Windows 3D engine counters; unavailable elsewhere.
+    pub gpu_3d_percent: Option<f32>,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct PerformanceSnapshot {
     pub fps: f32,
     pub cpu_percent: f32,
     pub ram_used_gb: f32,
     pub ram_percent: f32,
     pub gpu_percent: Option<f32>,
+    pub system: SystemTelemetry,
 }
 
 pub struct PerformanceMonitor {
@@ -33,33 +55,60 @@ impl PerformanceMonitor {
                 let mut system = System::new();
                 system.refresh_memory();
                 system.refresh_cpu_usage();
+                let pid = get_current_pid().ok();
 
-                // CPU usage is calculated from two samples, not a single instant.
+                // CPU usage is derived from successive samples, so prime the counters.
                 thread::sleep(Duration::from_millis(250));
+                let static_telemetry = SystemTelemetry {
+                    operating_system: System::name(),
+                    os_version: System::os_version(),
+                    kernel_version: System::kernel_version(),
+                    host_name: System::host_name(),
+                    cpu_brand: system.cpus().first().map(|cpu| cpu.brand().to_owned()),
+                    logical_cpu_threads: system.cpus().len(),
+                    physical_cpu_cores: System::physical_core_count(),
+                    total_ram_bytes: system.total_memory(),
+                    ..SystemTelemetry::default()
+                };
                 let mut gpu_monitor = GpuMonitor::new();
 
                 loop {
                     system.refresh_cpu_usage();
                     system.refresh_memory();
+                    if let Some(pid) = pid {
+                        let pids = [pid];
+                        system.refresh_processes(ProcessesToUpdate::Some(&pids), true);
+                    }
 
-                    let total_memory = system.total_memory();
-                    let used_memory = system.used_memory();
-                    let ram_percent = if total_memory > 0 {
-                        used_memory as f32 / total_memory as f32 * 100.0
-                    } else {
-                        0.0
-                    };
-                    let gpu_percent = gpu_monitor.as_mut().and_then(GpuMonitor::sample);
+                    let process = pid.and_then(|process_id| system.process(process_id));
+                    let mut telemetry = static_telemetry.clone();
+                    telemetry.available_ram_bytes = system.available_memory();
+                    telemetry.system_ram_used_bytes = system.used_memory();
+                    telemetry.system_cpu_percent = system.global_cpu_usage();
+                    telemetry.process_cpu_percent =
+                        process.map(|entry| entry.cpu_usage());
+                    telemetry.process_ram_bytes = process.map(|entry| entry.memory());
+                    telemetry.gpu_3d_percent =
+                        gpu_monitor.as_mut().and_then(GpuMonitor::sample);
 
                     let mut snapshot = worker_shared
                         .write()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    snapshot.cpu_percent = system.global_cpu_usage().clamp(0.0, 100.0);
-                    snapshot.ram_used_gb = used_memory as f32 / 1_073_741_824.0;
-                    snapshot.ram_percent = ram_percent.clamp(0.0, 100.0);
-                    snapshot.gpu_percent = gpu_percent;
+                    snapshot.cpu_percent = telemetry.system_cpu_percent;
+                    snapshot.ram_used_gb =
+                        telemetry.system_ram_used_bytes as f32 / 1_073_741_824.0;
+                    snapshot.ram_percent = if telemetry.total_ram_bytes > 0 {
+                        telemetry.system_ram_used_bytes as f32
+                            / telemetry.total_ram_bytes as f32
+                            * 100.0
+                    } else {
+                        0.0
+                    };
+                    snapshot.gpu_percent = telemetry.gpu_3d_percent;
+                    snapshot.system = telemetry;
                     drop(snapshot);
 
+                    // Keep hardware sampling off the render thread.
                     thread::sleep(Duration::from_millis(500));
                 }
             })
@@ -93,10 +142,10 @@ impl PerformanceMonitor {
     }
 
     pub fn snapshot(&self) -> PerformanceSnapshot {
-        *self
-            .shared
+        self.shared
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 
