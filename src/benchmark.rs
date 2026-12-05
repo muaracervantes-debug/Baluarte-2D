@@ -251,7 +251,9 @@ impl BenchmarkSuite {
             index: session.stage_index + 1,
             population,
             status: "completed",
-            report_file: report_path.file_name().map(|name| name.to_string_lossy().into_owned()),
+            report_file: report_path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned()),
             error: None,
         });
         session.stage_index += 1;
@@ -941,9 +943,15 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
     fs::create_dir_all(&output_dir)
         .map_err(|error| format!("Não foi possível criar '{}': {error}", output_dir.display()))?;
     let file_name = if let Some(tag) = file_tag {
-        format!("rendering-benchmark-{}-{}-{}.json", mode, tag, report.generated_at_unix_ms)
+        format!(
+            "rendering-benchmark-{}-{}-{}.json",
+            mode, tag, report.generated_at_unix_ms
+        )
     } else {
-        format!("rendering-benchmark-{}-{}.json", mode, report.generated_at_unix_ms)
+        format!(
+            "rendering-benchmark-{}-{}.json",
+            mode, report.generated_at_unix_ms
+        )
     };
     let output_path = output_dir.join(file_name);
     let json = serde_json::to_vec_pretty(&report)
