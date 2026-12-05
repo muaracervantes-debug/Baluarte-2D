@@ -292,9 +292,10 @@ impl BenchmarkSuite {
             session.stage_index += 1;
 
             let is_final = session.stage_index >= session.populations.len();
-            if !is_final {
-                session.phase = SuitePhase::Ready;
-            }
+            // The current scenario has already been stored. Mark the session
+            // non-capturing before writing so a write failure can be aborted
+            // safely without indexing past the final population.
+            session.phase = SuitePhase::Ready;
 
             // Persist progress after every population. The same file contains
             // the complete report object for every finished scenario.
