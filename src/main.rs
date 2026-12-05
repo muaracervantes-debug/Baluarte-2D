@@ -340,7 +340,7 @@ impl App {
             })?;
 
         self.render_positions
-            .try_reserve(required_render_capacity.saturating_sub(self.render_positions.capacity()))
+            .try_reserve(required_render_capacity.saturating_sub(self.render_positions.len()))
             .map_err(|error| format!("Falha ao reservar memória para a renderização: {error}"))?;
 
         let added = self
@@ -393,7 +393,7 @@ impl App {
         self.zombies.clear();
 
         self.render_positions
-            .try_reserve(requested.saturating_sub(self.render_positions.capacity()))
+            .try_reserve(requested)
             .map_err(|error| format!("Falha ao reservar memória para a renderização: {error}"))?;
 
         self.zombies

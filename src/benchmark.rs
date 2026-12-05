@@ -1237,6 +1237,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn automated_suite_population_lists_and_capture_durations_are_fixed() {
+        assert_eq!(FAST_SUITE_POPULATIONS, &[0, 1_000, 10_000, 100_000]);
+        assert_eq!(
+            FULL_SUITE_POPULATIONS,
+            &[0, 1_000, 10_000, 50_000, 100_000]
+        );
+        assert_eq!(FAST_SUITE_WARMUP_SECONDS, 5.0);
+        assert_eq!(FAST_SUITE_MEASURE_SECONDS, 15.0);
+        assert_eq!(FULL_SUITE_WARMUP_SECONDS, 10.0);
+        assert_eq!(FULL_SUITE_MEASURE_SECONDS, 60.0);
+    }
+
+    #[test]
+    fn automated_suite_preload_route_returns_player_to_origin() {
+        let origin = Vec2::new(-250.0, 375.0);
+        let mut suite = BenchmarkSuite::default();
+        suite.start(true, origin).unwrap();
+
+        let mut position = origin;
+        for _ in 0..4 {
+            position = suite.advance_preload_route(position, 6.0);
+        }
+
+        assert_eq!(position, origin);
+        assert!(suite.is_settling());
+        assert!(!suite.advance_settling(1.0));
+        assert!(suite.advance_settling(1.0));
+
+        let first = suite.take_next_stage().unwrap();
+        assert_eq!(first.trigger, "F8");
+        assert_eq!(first.index, 1);
+        assert_eq!(first.total, 4);
+        assert_eq!(first.population, 0);
+        assert_eq!(first.warmup_seconds, 5.0);
+        assert_eq!(first.measurement_seconds, 15.0);
+    }
+
+    #[test]
+    fn full_automated_suite_uses_full_capture_timing() {
+        let mut suite = BenchmarkSuite::default();
+        suite.start(false, Vec2::ZERO).unwrap();
+
+        let mut position = Vec2::ZERO;
+        for _ in 0..4 {
+            position = suite.advance_preload_route(position, 6.0);
+        }
+        assert!(suite.advance_settling(SUITE_SETTLE_SECONDS));
+
+        let first = suite.take_next_stage().unwrap();
+        assert_eq!(first.trigger, "F9");
+        assert_eq!(first.total, 5);
+        assert_eq!(first.population, 0);
+        assert_eq!(first.warmup_seconds, 10.0);
+        assert_eq!(first.measurement_seconds, 60.0);
+    }
+
+    #[test]
     fn timing_statistics_use_interpolated_percentiles() {
         let stats = TimingStatistics::from_values((1..=10).map(f64::from));
         assert_eq!(stats.samples, 10);
