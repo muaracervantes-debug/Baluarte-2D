@@ -100,6 +100,50 @@ O JSON registra:
 
 O benchmark mede somente a simulação na CPU; não mede FPS de renderização nem utilização da GPU. Compare relatórios usando o mesmo computador, perfil de energia, versão release e programas em segundo plano semelhantes.
 
+### Benchmark de desempenho em tempo real (CPU + GPU)
+
+Além do benchmark isolado da simulação, o jogo possui um benchmark integrado para medir a execução real com a janela, terreno, zumbis, UI, envio de dados e GPU.
+
+**Como executar:**
+
+1. Abra o jogo e defina a quantidade desejada de zumbis no menu de pausa.
+2. Retome o jogo e posicione a câmera/resolução no cenário que deseja testar.
+3. Pressione **F6** para iniciar a captura.
+4. Os primeiros **3 segundos** são usados como aquecimento e não entram nas estatísticas.
+5. O jogo coleta **30 segundos** de dados automaticamente. Pressione **F6** novamente para encerrar e salvar antes disso.
+6. O relatório também é salvo automaticamente se a captura terminar ou se o jogo for fechado depois do aquecimento.
+
+O arquivo será criado na pasta do executável:
+
+```text
+benchmark-results/rendering-benchmark-<data>.json
+```
+
+Envie esse JSON para análise. Ele contém os dados brutos por frame, os resumos estatísticos e o contexto da máquina/cena. A captura não altera a quantidade de zumbis, resolução, zoom ou regras da simulação. Durante a gravação, o título da janela mostra a contagem regressiva.
+
+**O relatório inclui:**
+
+- **Frame pacing:** intervalo real entre frames, FPS médio, aproximação de 1% low, mediana, p95, p99 e quantidade de frames acima de 16,67 / 33,33 / 50 / 100 ms.
+- **CPU do jogo:** tempo total de processamento de cada frame; movimentação do jogador/câmera; relógio e spawn; mineração; atualização de alvos; simulação de zumbis; navegação, Flow Field, Spatial Hash, steering, integração e colisões; atualização de mineradoras, ataques e torretas.
+- **Renderização na CPU:** tempo para adquirir a superfície, montar terreno, estruturas, instâncias de zumbis, projéteis, jogador e UI; upload de buffers; codificação/submissão de comandos; chamada de apresentação.
+- **GPU:** tempo do render pass por timestamp queries assíncronas, somente quando suportado pelo adaptador. A medição não inclui espera pela superfície, scan-out ou latência do monitor.
+- **Contagem de trabalho gráfico:** população total, zumbis candidatos e efetivamente desenhados, buckets espaciais, chunks carregados, blocos de terreno visíveis, estruturas, projéteis, vértices, bytes enviados aos buffers e draw calls.
+- **Uso de recursos:** CPU total do computador, CPU do processo, uso de cada processador lógico, utilização 3D da GPU quando o Windows/driver disponibilizar o contador, RAM do sistema, memória residente do processo e memória virtual do processo.
+- **Contexto de execução:** modelo/driver/backend da GPU, formato e modo de apresentação, capacidade máxima de buffer, suporte a timestamp queries, processador, sistema operacional, quantidade de RAM, resolução, escala DPI, estado maximizado, monitor/taxa de atualização, população e posição da câmera.
+
+**Como interpretar medidas importantes:**
+
+- `frame_delta_ms` é o intervalo entre eventos de redraw e inclui a espera do loop de eventos/apresentação. É a melhor referência para saber o ritmo percebido pelo jogador.
+- `frame_cpu_ms` é o tempo de CPU gasto processando o frame depois que o evento de redraw começa. Não inclui o tempo ocioso antes do próximo evento.
+- `surface_acquire_ms` pode revelar espera por uma imagem disponível na cadeia de apresentação.
+- `present_call_ms` mede somente o tempo da chamada de apresentação no lado da CPU; não representa quando o monitor terminou de exibir o frame.
+- `gpu_render_pass_ms` é medido pela GPU e chega de forma assíncrona. Se o adaptador não suportar timestamp queries, o relatório informa que o recurso está indisponível.
+- CPU do processo pode passar de 100% quando usa mais de um núcleo. A CPU total e a CPU por núcleo ajudam a identificar saturação de um único núcleo que ficaria escondida na média geral.
+
+Para comparar modo janela e maximizado, faça duas capturas sem mudar a quantidade de zumbis, zoom, posição da câmera ou cenário. Evite movimentar a câmera, abrir menus, pausar, alternar para outro aplicativo ou executar outras tarefas durante os 30 segundos. O campo `paused` marca frames capturados enquanto o menu de pausa está aberto.
+
+A instrumentação detalhada e as consultas de timestamp da GPU ficam desativadas fora da captura para reduzir o impacto sobre o FPS normal. O monitor de CPU/RAM/GPU continua coletando dados em uma thread separada, aproximadamente duas vezes por segundo.
+
 ### Controles
 
 - **WASD:** movimentar o jogador.
@@ -108,7 +152,7 @@ O benchmark mede somente a simulação na CPU; não mede FPS de renderização n
 - **X:** remover todos os zumbis de teste.
 - **Esc:** abrir/fechar o menu de pausa.
 - **Menu de pausa:** clicar no campo, digitar a quantidade e pressionar **Enter** ou clicar em **ADICIONAR ZUMBIS**. Também é possível clicar em **VOLTAR AO JOGO** para retomar.
-- **Alt + F4:** fechar a janela.
+- **F6:** iniciar/parar o benchmark integrado de CPU e GPU.\n- **Alt + F4:** fechar a janela.
 
 O menu pausa o jogador, o relógio de dia/noite e a simulação dos zumbis. A quantidade não possui um limite fixo de população: o spawn depende da memória disponível e da capacidade de alocação do sistema. O campo aceita os números da fileira superior ou do teclado numérico, **Backspace** para corrigir e **Delete** para limpar. Valores que não cabem no tipo numérico ou para os quais não seja possível reservar memória são rejeitados, sem spawn parcial. O campo também bloqueia entradas longas demais em vez de truncá-las silenciosamente.
 
