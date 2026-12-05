@@ -151,6 +151,8 @@ impl App {
                 camera_world: self.camera.position().to_array(),
                 camera_zoom: self.camera.zoom(),
                 day_time: self.day_night.time_string(),
+                day_period: self.day_night.period().label().to_owned(),
+                natural_spawning_suspended: true,
                 paused_at_start: self.pause_menu.is_paused(),
             },
         };
@@ -238,6 +240,13 @@ impl App {
     }
 
     fn handle_pause_action(&mut self, action: PauseMenuAction) {
+        if self.render_benchmark.is_active() && matches!(action, PauseMenuAction::Spawn(_)) {
+            self.pause_menu
+                .set_message("SPAWN DESATIVADO DURANTE O BENCHMARK");
+            log::warn!("Manual zombie spawning is disabled during a rendering benchmark.");
+            return;
+        }
+
         match action {
             PauseMenuAction::None => {}
             PauseMenuAction::Resume => {
@@ -511,7 +520,7 @@ impl ApplicationHandler for App {
                                     if open { "opened" } else { "closed" }
                                 );
                             }
-                            KeyCode::KeyZ => match self.spawn_zombies(1_000) {
+                            KeyCode::KeyZ if !self.render_benchmark.is_active() => match self.spawn_zombies(1_000) {
                                 Ok(added) => log::info!(
                                     "Manual debug spawn: {added} zombies added; total: {} in {} hordes.",
                                     self.zombies.len(),
@@ -519,7 +528,7 @@ impl ApplicationHandler for App {
                                 ),
                                 Err(error) => log::error!("Could not spawn debug wave: {error}"),
                             },
-                            KeyCode::KeyX => {
+                            KeyCode::KeyX if !self.render_benchmark.is_active() => {
                                 self.zombies.clear();
                                 self.render_positions.clear();
                                 log::info!("Manual debug clear: all test zombies removed.");
@@ -623,14 +632,16 @@ impl ApplicationHandler for App {
                     frame_sample.player_camera_ms = elapsed_ms(player_started);
 
                     let clock_started = benchmark_active.then(Instant::now);
-                    self.day_night.update(elapsed_seconds as f32);
-                    let night_groups = self.night_wave_director.update(
-                        frame_delta,
-                        self.day_night.period(),
-                        self.player.position(),
-                    );
-                    for group in night_groups {
-                        self.spawn_night_group(group);
+                    if !benchmark_active {
+                        self.day_night.update(elapsed_seconds as f32);
+                        let night_groups = self.night_wave_director.update(
+                            frame_delta,
+                            self.day_night.period(),
+                            self.player.position(),
+                        );
+                        for group in night_groups {
+                            self.spawn_night_group(group);
+                        }
                     }
                     frame_sample.day_night_and_spawn_director_ms = elapsed_ms(clock_started);
 

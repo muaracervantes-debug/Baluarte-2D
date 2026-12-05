@@ -119,6 +119,10 @@ Além do benchmark isolado da simulação, o jogo possui um benchmark integrado 
 
 Os dois modos usam a mesma instrumentação e salvam arquivos separados (`rendering-benchmark-full-*.json` e `rendering-benchmark-fast-*.json`). Pressione a mesma tecla novamente para encerrar a captura manualmente.
 
+**Estabilidade da cena durante a captura:** o relógio de dia/noite e o diretor de hordas naturais ficam suspensos desde o início até o último frame do benchmark. Assim, uma captura iniciada durante o dia não atravessa para a noite, e uma captura iniciada à noite não recebe novas hordas naturais. Os zumbis que já existiam continuam sendo simulados normalmente. Para evitar alterações acidentais na população, os atalhos **Z** (adicionar), **X** (limpar) e a ação de definir população pelo menu de pausa ficam bloqueados durante a captura. O JSON registra horário/período inicial e informa que o spawn natural foi suspenso; a população por frame continua registrada.
+
+A captura não congela toda a simulação: movimento do jogador, zumbis existentes, estruturas e renderização continuam funcionando. Para comparar duas execuções, mantenha a mesma população, posição/câmera, construções e estado de pausa. Não movimente o jogador/câmera nem altere a cena durante a medição.
+
 O arquivo será criado na pasta do executável:
 
 ```text

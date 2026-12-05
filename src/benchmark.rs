@@ -69,6 +69,9 @@ pub struct BenchmarkSceneInfo {
     pub camera_world: [f32; 2],
     pub camera_zoom: f32,
     pub day_time: String,
+    pub day_period: String,
+    /// True for both modes: the game clock and natural night-wave spawns are frozen.
+    pub natural_spawning_suspended: bool,
     pub paused_at_start: bool,
 }
 
@@ -521,6 +524,9 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
             "GPU timestamp support depends on the selected adapter. Missing values mean unsupported or a readback was not available.",
             "Process CPU may exceed 100 percent when multiple CPU cores are used. System CPU is a machine-wide percentage; per-logical-core utilization is also sampled.",
             "The GPU 3D utilization value is the Windows GPU Engine performance-counter aggregate and can be unavailable on other systems.",
+            "The in-game day/night clock and natural night-wave director are suspended from benchmark start through the final captured frame, so F6 and F7 cannot cross a day/night transition or spawn a natural horde during measurement.",
+            "Existing zombies continue to simulate normally during capture. The starting zombie population is recorded in context and per-frame population samples expose any changes.",
+            "Manual debug zombie spawn (Z), clear (X), and pause-menu population changes are blocked while a benchmark is active to prevent accidental population changes.",
             "The three-second warm-up is excluded from frame and resource samples. Paused frames are retained and explicitly marked.",
             "Per-frame visual composition counts describe rendered terrain tile types, visible structure types, visible projectiles, player marker, pause/build menus and HUD overlays; these are renderer-side counts, not screenshots or pixel-level image analysis.",
             "Visible terrain counts come from the same camera bounds and tile loop used to create terrain geometry; structures and projectiles are counted only when their visuals are appended.",
