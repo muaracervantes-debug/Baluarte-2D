@@ -212,10 +212,18 @@ impl App {
         self.render_positions.clear();
 
         match self.benchmark_suite.start(fast, self.player.position()) {
-            Ok(()) => log::info!(
-                "{} automated benchmark suite started. The player will explore a square route, preload terrain chunks, return to the origin and then run the population scenarios.",
-                if fast { "F8" } else { "F9" }
-            ),
+            Ok(()) => {
+                log::info!(
+                    "{} automated benchmark suite started. The player will explore a square route, preload terrain chunks, return to the origin and then run the population scenarios.",
+                    if fast { "F8" } else { "F9" }
+                );
+                if let Some(path) = self.benchmark_suite.manifest_path() {
+                    log::info!(
+                        "Suite JSON is created immediately and updated after every scenario: '{}'.",
+                        path.display()
+                    );
+                }
+            }
             Err(error) => log::error!("Could not start automated benchmark suite: {error}"),
         }
         window.request_redraw();
@@ -299,7 +307,16 @@ impl App {
         }
     }
 
+    fn clear_benchmark_zombies(&mut self) {
+        self.zombies.clear();
+        self.render_positions.clear();
+        self.simulation_accumulator = 0.0;
+    }
+
     fn on_suite_scenario_completed(&mut self, window: &Window, report_path: std::path::PathBuf) {
+        // Every finished population is removed before the next one starts.
+        // After the last scenario this leaves the game screen completely clear.
+        self.clear_benchmark_zombies();
         match self.benchmark_suite.complete_scenario(report_path.clone()) {
             Ok(Some(manifest_path)) => {
                 log::info!(
@@ -329,6 +346,7 @@ impl App {
                 if let Err(manifest_error) = self.benchmark_suite.abort(error) {
                     log::error!("Could not save the partial suite manifest: {manifest_error}");
                 }
+                self.clear_benchmark_zombies();
             }
         }
     }
@@ -1089,6 +1107,7 @@ impl ApplicationHandler for App {
                                     if let Err(manifest_error) = self.benchmark_suite.abort(error) {
                                         log::error!("Could not save partial suite manifest: {manifest_error}");
                                     }
+                                    self.clear_benchmark_zombies();
                                 }
                             }
                         }

@@ -74,7 +74,7 @@ enum SuitePhase {
     Capturing,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 struct SuiteScenarioRecord {
     index: usize,
     population: usize,
@@ -166,7 +166,23 @@ impl BenchmarkSuite {
             preload_chunk_count: None,
             scenarios: Vec::with_capacity(populations.len()),
         });
+
+        let initial_manifest_result = self
+            .session
+            .as_ref()
+            .ok_or_else(|| "A sessão da bateria não foi inicializada.".to_owned())
+            .and_then(|session| write_suite_manifest(session, false, None));
+        if let Err(error) = initial_manifest_result {
+            self.session = None;
+            return Err(format!("Não foi possível criar o JSON da bateria: {error}"));
+        }
         Ok(())
+    }
+
+    pub fn manifest_path(&self) -> Option<PathBuf> {
+        self.session
+            .as_ref()
+            .and_then(|session| suite_manifest_path(session).ok())
     }
 
     /// Moves the player around a square and returns the updated world position.
@@ -260,11 +276,14 @@ impl BenchmarkSuite {
 
         if session.stage_index < session.populations.len() {
             session.phase = SuitePhase::Ready;
+            // Persist progress after each scenario. The file already exists from
+            // suite start, so even an interrupted final run leaves a usable JSON.
+            write_suite_manifest(session, false, None)?;
             return Ok(None);
         }
 
         let finished = self.session.take().expect("suite session exists");
-        write_suite_manifest(finished, true, None).map(Some)
+        write_suite_manifest(&finished, true, None).map(Some)
     }
 
     /// Saves a partial manifest and stops the suite after an allocation or runtime error.
@@ -283,7 +302,7 @@ impl BenchmarkSuite {
                 error: Some(error.clone()),
             });
         }
-        write_suite_manifest(session, false, Some(error)).map(Some)
+        write_suite_manifest(&session, false, Some(error)).map(Some)
     }
 
     pub fn status_text(&self) -> Option<String> {
@@ -312,8 +331,25 @@ impl BenchmarkSuite {
     }
 }
 
+fn suite_manifest_path(session: &BenchmarkSuiteSession) -> Result<PathBuf, String> {
+    let base = env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(PathBuf::from))
+        .or_else(|| env::current_dir().ok())
+        .ok_or_else(|| "Não foi possível localizar a pasta do executável.".to_owned())?;
+    let output_dir = base.join("benchmark-results");
+    fs::create_dir_all(&output_dir)
+        .map_err(|error| format!("Não foi possível criar '{}': {error}", output_dir.display()))?;
+
+    let mode = session.mode.strip_prefix("suite-").unwrap_or(session.mode);
+    Ok(output_dir.join(format!(
+        "rendering-benchmark-suite-{}-{}.json",
+        mode, session.suite_id
+    )))
+}
+
 fn write_suite_manifest(
-    session: BenchmarkSuiteSession,
+    session: &BenchmarkSuiteSession,
     completed: bool,
     error: Option<String>,
 ) -> Result<PathBuf, String> {
@@ -328,30 +364,36 @@ fn write_suite_manifest(
         completed,
         warmup_seconds_per_scenario: session.warmup_seconds,
         measurement_seconds_per_scenario: session.measurement_seconds,
-        populations: session.populations,
+        populations: session.populations.clone(),
         preload_route_side_world_units: SUITE_PRELOAD_SIDE_WORLD_UNITS,
         settle_seconds_before_first_scenario: SUITE_SETTLE_SECONDS,
         loaded_chunks_after_preload: session.preload_chunk_count,
-        scenarios: session.scenarios,
+        scenarios: session.scenarios.clone(),
         error,
     };
-    let base = env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(PathBuf::from))
-        .or_else(|| env::current_dir().ok())
-        .ok_or_else(|| "Não foi possível localizar a pasta do executável.".to_owned())?;
-    let output_dir = base.join("benchmark-results");
-    fs::create_dir_all(&output_dir)
-        .map_err(|error| format!("Não foi possível criar '{}': {error}", output_dir.display()))?;
-    let output_path = output_dir.join(format!(
-        "rendering-benchmark-suite-{}-{}.json",
-        manifest.mode, manifest.suite_id
-    ));
+    let output_path = suite_manifest_path(session)?;
     let json = serde_json::to_vec_pretty(&manifest)
-        .map_err(|error| format!("Não foi possível gerar o manifesto da bateria: {error}"))?;
-    fs::write(&output_path, json).map_err(|error| {
+        .map_err(|error| format!("Não foi possível gerar o JSON da bateria: {error}"))?;
+
+    // Prepare a complete replacement first to avoid truncated manifests.
+    let temporary_path = output_path.with_extension("json.tmp");
+    fs::write(&temporary_path, json).map_err(|error| {
         format!(
             "Não foi possível salvar '{}': {error}",
+            temporary_path.display()
+        )
+    })?;
+    if output_path.exists() {
+        fs::remove_file(&output_path).map_err(|error| {
+            format!(
+                "Não foi possível substituir '{}': {error}",
+                output_path.display()
+            )
+        })?;
+    }
+    fs::rename(&temporary_path, &output_path).map_err(|error| {
+        format!(
+            "Não foi possível finalizar '{}': {error}",
             output_path.display()
         )
     })?;
@@ -1288,6 +1330,55 @@ mod tests {
         assert_eq!(first.population, 0);
         assert_eq!(first.warmup_seconds, 10.0);
         assert_eq!(first.measurement_seconds, 60.0);
+    }
+
+    #[test]
+    fn suite_manifest_is_created_immediately_and_updated_after_each_scenario() {
+        let mut suite = BenchmarkSuite::default();
+        suite.start(true, Vec2::ZERO).unwrap();
+
+        let manifest_path = suite.manifest_path().unwrap();
+        let initial: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        assert_eq!(initial["completed"], false);
+        assert_eq!(initial["scenarios"].as_array().unwrap().len(), 0);
+
+        let mut position = Vec2::ZERO;
+        for _ in 0..4 {
+            position = suite.advance_preload_route(position, 6.0);
+        }
+        assert!(suite.advance_settling(SUITE_SETTLE_SECONDS));
+
+        for (index, population) in FAST_SUITE_POPULATIONS.iter().copied().enumerate() {
+            let stage = suite.take_next_stage().unwrap();
+            assert_eq!(stage.index, index + 1);
+            assert_eq!(stage.population, population);
+            let fake_report = manifest_path.with_file_name(format!("scenario-{index}.json"));
+            let result = suite.complete_scenario(fake_report).unwrap();
+
+            let current: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+            assert_eq!(
+                current["scenarios"].as_array().unwrap().len(),
+                index + 1
+            );
+            assert_eq!(current["completed"], index + 1 == FAST_SUITE_POPULATIONS.len());
+
+            if index + 1 == FAST_SUITE_POPULATIONS.len() {
+                assert_eq!(result, Some(manifest_path.clone()));
+            } else {
+                assert_eq!(result, None);
+            }
+        }
+
+        let final_manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        assert_eq!(final_manifest["completed"], true);
+        assert_eq!(
+            final_manifest["scenarios"].as_array().unwrap().len(),
+            FAST_SUITE_POPULATIONS.len()
+        );
+        std::fs::remove_file(manifest_path).unwrap();
     }
 
     #[test]
