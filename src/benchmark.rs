@@ -1247,8 +1247,8 @@ impl ResourceAccumulator {
 #[derive(Default)]
 struct BenchmarkAccumulator {
     summary: BenchmarkSummary,
-    timings: BTreeMap<String, StreamingStatistics>,
-    counts: BTreeMap<String, StreamingStatistics>,
+    timings: BTreeMap<&'static str, StreamingStatistics>,
+    counts: BTreeMap<&'static str, StreamingStatistics>,
     gpu_render_pass_ms: StreamingStatistics,
     resources: ResourceAccumulator,
     slow_frames: Vec<FrameSample>,
@@ -1324,13 +1324,10 @@ impl BenchmarkAccumulator {
         summary.frames_with_resource_hud += (frame.resource_hud_drawn as usize);
 
         for (name, select) in frame_timing_selectors() {
-            self.timings
-                .entry(name.to_owned())
-                .or_default()
-                .push(select(frame));
+            self.timings.entry(name).or_default().push(select(frame));
         }
         for (name, value) in frame_count_selectors(frame) {
-            self.counts.entry(name.to_owned()).or_default().push(value);
+            self.counts.entry(name).or_default().push(value);
         }
 
         if self.slow_frames.len() < 20 {
@@ -1379,7 +1376,7 @@ impl BenchmarkAccumulator {
         let mut timing_summary = self
             .timings
             .into_iter()
-            .map(|(name, stats)| (name, stats.finish()))
+            .map(|(name, stats)| (name.to_owned(), stats.finish()))
             .collect::<BTreeMap<_, _>>();
         timing_summary.insert(
             "gpu_render_pass_ms".to_owned(),
@@ -1389,7 +1386,7 @@ impl BenchmarkAccumulator {
         self.summary.counts = self
             .counts
             .into_iter()
-            .map(|(name, stats)| (name, stats.finish()))
+            .map(|(name, stats)| (name.to_owned(), stats.finish()))
             .collect();
         (self.summary, self.resources.finish(), self.slow_frames)
     }
