@@ -79,7 +79,7 @@ pub struct RenderMetrics {
     pub buffer_upload_ms: f64,
     pub command_encode_submit_ms: f64,
     pub present_call_ms: f64,
-    pub surface_status: String,
+    pub surface_status: Option<&'static str>,
     pub terrain_tiles_drawn: usize,
     pub zombie_candidates: usize,
     pub zombies_drawn: usize,
@@ -546,7 +546,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     ) -> RenderMetrics {
         let render_started = capture_metrics.then(Instant::now);
         let mut metrics = RenderMetrics {
-            surface_status: "not_acquired".to_owned(),
+            surface_status: Some("not_acquired"),
             ..RenderMetrics::default()
         };
         // Timestamp queries run only while a benchmark is being captured. Drain
@@ -558,32 +558,32 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let acquire_started = capture_metrics.then(Instant::now);
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => {
-                metrics.surface_status = "success".to_owned();
+                metrics.surface_status = Some("success");
                 frame
             }
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                 drop(frame);
                 self.surface.configure(&self.device, &self.config);
-                metrics.surface_status = "suboptimal_reconfigured".to_owned();
+                metrics.surface_status = Some("suboptimal_reconfigured");
                 metrics.surface_acquire_ms = elapsed_ms(acquire_started);
                 metrics.render_cpu_total_ms = elapsed_ms(render_started);
                 return metrics;
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
-                metrics.surface_status = "outdated_or_lost_reconfigured".to_owned();
+                metrics.surface_status = Some("outdated_or_lost_reconfigured");
                 metrics.surface_acquire_ms = elapsed_ms(acquire_started);
                 metrics.render_cpu_total_ms = elapsed_ms(render_started);
                 return metrics;
             }
             wgpu::CurrentSurfaceTexture::Timeout => {
-                metrics.surface_status = "timeout".to_owned();
+                metrics.surface_status = Some("timeout");
                 metrics.surface_acquire_ms = elapsed_ms(acquire_started);
                 metrics.render_cpu_total_ms = elapsed_ms(render_started);
                 return metrics;
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
-                metrics.surface_status = "occluded".to_owned();
+                metrics.surface_status = Some("occluded");
                 metrics.surface_acquire_ms = elapsed_ms(acquire_started);
                 metrics.render_cpu_total_ms = elapsed_ms(render_started);
                 return metrics;
@@ -592,7 +592,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 log::error!(
                     "wgpu reported a surface validation error while acquiring the next frame."
                 );
-                metrics.surface_status = "validation_error".to_owned();
+                metrics.surface_status = Some("validation_error");
                 metrics.surface_acquire_ms = elapsed_ms(acquire_started);
                 metrics.render_cpu_total_ms = elapsed_ms(render_started);
                 return metrics;
@@ -674,7 +674,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             world_vertex_count = self.vertices.len();
         }
 
-        let ui_started = Instant::now();
+        let ui_started = capture_metrics.then(Instant::now);
         if pause_menu.is_none() {
             append_performance_hud(&mut self.vertices, viewport, performance);
             append_resource_hud(&mut self.vertices, viewport, resources);
