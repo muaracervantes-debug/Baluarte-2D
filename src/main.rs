@@ -198,7 +198,9 @@ impl App {
             return;
         }
         if self.renderer.is_none() {
-            log::warn!("The automated benchmark suite cannot start before the renderer is initialized.");
+            log::warn!(
+                "The automated benchmark suite cannot start before the renderer is initialized."
+            );
             return;
         }
 
@@ -251,7 +253,10 @@ impl App {
                 return;
             }
             Err(error) => {
-                log::error!("Could not prepare suite population {}: {error}", stage.population);
+                log::error!(
+                    "Could not prepare suite population {}: {error}",
+                    stage.population
+                );
                 if let Err(manifest_error) = self.benchmark_suite.abort(format!(
                     "Falha ao preparar {} zumbis: {error}",
                     stage.population
@@ -311,7 +316,10 @@ impl App {
                     self.start_suite_stage(window, stage);
                 } else {
                     log::error!("The next automated benchmark scenario could not be scheduled.");
-                    if let Err(error) = self.benchmark_suite.abort("Falha ao agendar o próximo cenário.") {
+                    if let Err(error) = self
+                        .benchmark_suite
+                        .abort("Falha ao agendar o próximo cenário.")
+                    {
                         log::error!("Could not save the partial suite manifest: {error}");
                     }
                 }
@@ -613,12 +621,22 @@ impl ApplicationHandler for App {
                 if self.benchmark_suite.is_active() {
                     if self.render_benchmark.is_active() {
                         match self.render_benchmark.finish() {
-                            Ok(path) => log::info!("Partial suite scenario saved to '{}'.", path.display()),
-                            Err(error) => log::warn!("Could not save partial suite scenario: {error}"),
+                            Ok(path) => {
+                                log::info!("Partial suite scenario saved to '{}'.", path.display())
+                            }
+                            Err(error) => {
+                                log::warn!("Could not save partial suite scenario: {error}")
+                            }
                         }
                     }
-                    match self.benchmark_suite.abort("O jogo foi fechado antes do fim da bateria.") {
-                        Ok(Some(path)) => log::info!("Partial benchmark suite manifest saved to '{}'.", path.display()),
+                    match self
+                        .benchmark_suite
+                        .abort("O jogo foi fechado antes do fim da bateria.")
+                    {
+                        Ok(Some(path)) => log::info!(
+                            "Partial benchmark suite manifest saved to '{}'.",
+                            path.display()
+                        ),
                         Ok(None) => {}
                         Err(error) => log::warn!("Could not save partial suite manifest: {error}"),
                     }
@@ -817,10 +835,9 @@ impl ApplicationHandler for App {
                 if !self.pause_menu.is_paused() {
                     let player_started = benchmark_active.then(Instant::now);
                     if self.benchmark_suite.is_preloading() {
-                        let next_position = self.benchmark_suite.advance_preload_route(
-                            self.player.position(),
-                            frame_delta,
-                        );
+                        let next_position = self
+                            .benchmark_suite
+                            .advance_preload_route(self.player.position(), frame_delta);
                         self.player.set_position(next_position);
                         self.preload_benchmark_chunks();
                         if self.benchmark_suite.is_settling() {
