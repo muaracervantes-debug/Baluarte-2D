@@ -903,33 +903,39 @@ impl ApplicationHandler for App {
                         frame_sample.zombie_collision_ms += zombie_diagnostics.collision_ms;
 
                         let mineradora_started = benchmark_active.then(Instant::now);
-                        let mined = self
-                            .build_menu
-                            .update_mineradoras(ZOMBIE_FIXED_STEP, &self.terrain);
-                        self.resources.add(mined);
+                        if !suite_active {
+                            let mined = self
+                                .build_menu
+                                .update_mineradoras(ZOMBIE_FIXED_STEP, &self.terrain);
+                            self.resources.add(mined);
+                        }
                         frame_sample.mineradora_update_ms += elapsed_ms(mineradora_started);
 
                         let attacks_started = benchmark_active.then(Instant::now);
-                        let destroyed = self
-                            .build_menu
-                            .update_zombie_attacks(ZOMBIE_FIXED_STEP, &self.zombies);
-                        for (kind, anchor) in destroyed {
-                            for cell in kind.footprint_cells(anchor) {
-                                self.zombies
-                                    .set_navigation_cell_blocked(cell.x, cell.y, false);
+                        if !suite_active {
+                            let destroyed = self
+                                .build_menu
+                                .update_zombie_attacks(ZOMBIE_FIXED_STEP, &self.zombies);
+                            for (kind, anchor) in destroyed {
+                                for cell in kind.footprint_cells(anchor) {
+                                    self.zombies
+                                        .set_navigation_cell_blocked(cell.x, cell.y, false);
+                                }
+                                log::info!(
+                                    "{:?} at ({}, {}) was destroyed by zombies.",
+                                    kind,
+                                    anchor.x,
+                                    anchor.y
+                                );
                             }
-                            log::info!(
-                                "{:?} at ({}, {}) was destroyed by zombies.",
-                                kind,
-                                anchor.x,
-                                anchor.y
-                            );
                         }
                         frame_sample.structure_attack_update_ms += elapsed_ms(attacks_started);
 
                         let turrets_started = benchmark_active.then(Instant::now);
-                        self.build_menu
-                            .update_turrets(ZOMBIE_FIXED_STEP, &mut self.zombies);
+                        if !suite_active {
+                            self.build_menu
+                                .update_turrets(ZOMBIE_FIXED_STEP, &mut self.zombies);
+                        }
                         frame_sample.turret_update_ms += elapsed_ms(turrets_started);
 
                         self.simulation_accumulator -= ZOMBIE_FIXED_STEP;
@@ -999,7 +1005,7 @@ impl ApplicationHandler for App {
                         &self.build_menu,
                         &self.resources,
                         &self.terrain,
-                        self.render_benchmark.is_active(),
+                        benchmark_active,
                     )
                 } else {
                     RenderMetrics::default()
