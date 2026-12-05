@@ -3,7 +3,7 @@ use std::{
     collections::BTreeMap,
     env, fs,
     path::PathBuf,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
@@ -223,8 +223,11 @@ impl TimingStatistics {
 }
 
 fn percentile(sorted: &[f64], fraction: f64) -> f64 {
-    let index = ((sorted.len() - 1) as f64 * fraction).ceil() as usize;
-    sorted[index.min(sorted.len() - 1)]
+    let position = (sorted.len() - 1) as f64 * fraction.clamp(0.0, 1.0);
+    let lower_index = position.floor() as usize;
+    let upper_index = position.ceil() as usize;
+    let blend = position - lower_index as f64;
+    sorted[lower_index] + (sorted[upper_index] - sorted[lower_index]) * blend
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -333,21 +336,19 @@ impl RenderBenchmark {
     pub fn start(
         &mut self,
         context: BenchmarkContext,
-        initial_telemetry: &SystemTelemetry,
     ) -> Result<(), String> {
         if self.session.is_some() {
             return Err("Já existe um benchmark em andamento.".to_owned());
         }
 
         let started_at_unix_ms = unix_time_ms();
-        let mut resources = Vec::with_capacity(64);
-        resources.push(ResourceSample::capture(0.0, initial_telemetry));
+        let resources = Vec::with_capacity(64);
         self.session = Some(BenchmarkSession {
             context,
             started_at_unix_ms,
             total_elapsed_ms: 0.0,
             measured_elapsed_ms: 0.0,
-            next_resource_sample_ms: 500.0,
+            next_resource_sample_ms: 0.0,
             frames: Vec::with_capacity(16_000),
             resources,
             gpu_samples: Vec::with_capacity(2_000),
@@ -716,5 +717,31 @@ fn summarize_resources(samples: &[ResourceSample]) -> ResourceSummary {
             .unwrap_or(0),
         peak_process_ram_bytes: process_ram.iter().copied().max(),
         peak_process_virtual_memory_bytes: process_virtual_memory.iter().copied().max(),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timing_statistics_use_interpolated_percentiles() {
+        let stats = TimingStatistics::from_values(1..=10).clone();
+        assert_eq!(stats.samples, 10);
+        assert_eq!(stats.min, 1.0);
+        assert_eq!(stats.max, 10.0);
+        assert_eq!(stats.mean, 5.5);
+        assert_eq!(stats.median, 5.5);
+        assert!((stats.p95 - 9.55).abs() < f64::EPSILON * 10.0);
+        assert!((stats.p99 - 9.91).abs() < f64::EPSILON * 10.0);
+    }
+
+    #[test]
+    fn timing_statistics_handle_empty_input() {
+        assert_eq!(
+            TimingStatistics::from_values(std::iter::empty()),
+            TimingStatistics::default()
+        );
     }
 }

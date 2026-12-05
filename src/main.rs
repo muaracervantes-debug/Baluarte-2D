@@ -155,7 +155,7 @@ impl App {
             },
         };
 
-        match self.render_benchmark.start(context, performance.system.as_ref()) {
+        match self.render_benchmark.start(context) {
             Ok(()) => log::info!(
                 "Rendering benchmark started: 3 seconds of warm-up followed by 30 seconds of measurement. Press F6 again to stop early."
             ),

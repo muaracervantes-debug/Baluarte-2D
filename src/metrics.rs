@@ -68,7 +68,7 @@ impl PerformanceMonitor {
                     host_name: System::host_name(),
                     cpu_brand: system.cpus().first().map(|cpu| cpu.brand().to_owned()),
                     logical_cpu_threads: system.cpus().len(),
-                    physical_cpu_cores: System::physical_core_count(),
+                    physical_cpu_cores: system.physical_core_count(),
                     total_ram_bytes: system.total_memory(),
                     ..SystemTelemetry::default()
                 };
