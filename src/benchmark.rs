@@ -420,7 +420,7 @@ fn write_suite_manifest(
         )
     })?;
     let mut writer = std::io::BufWriter::new(file);
-    serde_json::to_writer_pretty(&mut writer, &manifest)
+    serde_json::to_writer(&mut writer, &manifest)
         .map_err(|error| format!("Não foi possível gerar o JSON da bateria: {error}"))?;
     use std::io::Write;
     writer.flush().map_err(|error| {
@@ -1047,7 +1047,7 @@ pub fn write_standalone_report(report: BenchmarkReport) -> Result<PathBuf, Strin
         "rendering-benchmark-{}-{}.json",
         mode, report.generated_at_unix_ms
     ));
-    let json = serde_json::to_vec_pretty(&report)
+    let json = serde_json::to_vec(&report)
         .map_err(|error| format!("Não foi possível gerar o JSON do benchmark: {error}"))?;
     fs::write(&output_path, json).map_err(|error| {
         format!(
