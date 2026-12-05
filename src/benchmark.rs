@@ -1312,16 +1312,16 @@ impl BenchmarkAccumulator {
         summary.peak_upload_bytes_per_frame =
             summary.peak_upload_bytes_per_frame.max(uploaded_bytes);
 
-        summary.frame_intervals_over_16_67ms += (frame.frame_delta_ms > 16.67 as usize);
-        summary.frame_intervals_over_33_33ms += (frame.frame_delta_ms > 33.33 as usize);
-        summary.frame_intervals_over_50ms += (frame.frame_delta_ms > 50.0 as usize);
-        summary.frame_intervals_over_100ms += (frame.frame_delta_ms > 100.0 as usize);
-        summary.gpu_timestamp_frames_skipped += (frame.gpu_timestamp_submission_skipped as usize);
-        summary.frames_with_pause_menu += (frame.pause_menu_drawn as usize);
-        summary.frames_with_build_menu += (frame.build_menu_drawn as usize);
-        summary.frames_with_player += (frame.player_drawn as usize);
-        summary.frames_with_performance_hud += (frame.performance_hud_drawn as usize);
-        summary.frames_with_resource_hud += (frame.resource_hud_drawn as usize);
+        summary.frame_intervals_over_16_67ms += (frame.frame_delta_ms > 16.67) as usize;
+        summary.frame_intervals_over_33_33ms += (frame.frame_delta_ms > 33.33) as usize;
+        summary.frame_intervals_over_50ms += (frame.frame_delta_ms > 50.0) as usize;
+        summary.frame_intervals_over_100ms += (frame.frame_delta_ms > 100.0) as usize;
+        summary.gpu_timestamp_frames_skipped += frame.gpu_timestamp_submission_skipped as usize;
+        summary.frames_with_pause_menu += frame.pause_menu_drawn as usize;
+        summary.frames_with_build_menu += frame.build_menu_drawn as usize;
+        summary.frames_with_player += frame.player_drawn as usize;
+        summary.frames_with_performance_hud += frame.performance_hud_drawn as usize;
+        summary.frames_with_resource_hud += frame.resource_hud_drawn as usize;
 
         for (name, select) in frame_timing_selectors() {
             self.timings.entry(name).or_default().push(select(frame));
