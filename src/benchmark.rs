@@ -333,10 +333,7 @@ impl RenderBenchmark {
         }
     }
 
-    pub fn start(
-        &mut self,
-        context: BenchmarkContext,
-    ) -> Result<(), String> {
+    pub fn start(&mut self, context: BenchmarkContext) -> Result<(), String> {
         if self.session.is_some() {
             return Err("Já existe um benchmark em andamento.".to_owned());
         }
@@ -682,7 +679,10 @@ fn summarize_resources(samples: &[ResourceSample]) -> ResourceSummary {
                 samples
                     .iter()
                     .filter_map(|sample| {
-                        sample.logical_cpu_core_usage_percent.get(core_index).copied()
+                        sample
+                            .logical_cpu_core_usage_percent
+                            .get(core_index)
+                            .copied()
                     })
                     .collect(),
             )
@@ -707,7 +707,10 @@ fn summarize_resources(samples: &[ResourceSample]) -> ResourceSummary {
         ),
         process_ram_bytes: stats(process_ram.iter().map(|value| *value as f64).collect()),
         process_virtual_memory_bytes: stats(
-            process_virtual_memory.iter().map(|value| *value as f64).collect(),
+            process_virtual_memory
+                .iter()
+                .map(|value| *value as f64)
+                .collect(),
         ),
         logical_cpu_core_usage_percent,
         peak_system_ram_used_bytes: samples
@@ -719,7 +722,6 @@ fn summarize_resources(samples: &[ResourceSample]) -> ResourceSummary {
         peak_process_virtual_memory_bytes: process_virtual_memory.iter().copied().max(),
     }
 }
-
 
 #[cfg(test)]
 mod tests {

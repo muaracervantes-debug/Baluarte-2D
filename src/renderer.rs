@@ -669,8 +669,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             if build_menu.is_placing_structure() {
                 append_build_hint(&mut self.vertices, viewport);
             }
-            metrics.projectile_player_build_ms =
-                elapsed_ms(overlay_world_started);
+            metrics.projectile_player_build_ms = elapsed_ms(overlay_world_started);
             world_vertex_count = self.vertices.len();
         }
 

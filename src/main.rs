@@ -616,8 +616,7 @@ impl ApplicationHandler for App {
                     let player_started = benchmark_active.then(Instant::now);
                     self.player.update(self.input.direction(), frame_delta);
                     self.camera.follow(self.player.position());
-                    frame_sample.player_camera_ms =
-                        elapsed_ms(player_started);
+                    frame_sample.player_camera_ms = elapsed_ms(player_started);
 
                     let clock_started = benchmark_active.then(Instant::now);
                     self.day_night.update(elapsed_seconds as f32);
@@ -629,8 +628,7 @@ impl ApplicationHandler for App {
                     for group in night_groups {
                         self.spawn_night_group(group);
                     }
-                    frame_sample.day_night_and_spawn_director_ms =
-                        elapsed_ms(clock_started);
+                    frame_sample.day_night_and_spawn_director_ms = elapsed_ms(clock_started);
 
                     // Zombie AI runs at a fixed 20 Hz independently of render FPS.
                     // Each subsystem is timed separately without changing simulation order.
@@ -642,14 +640,12 @@ impl ApplicationHandler for App {
 
                         let mining_started = benchmark_active.then(Instant::now);
                         self.update_manual_mining(ZOMBIE_FIXED_STEP, viewport);
-                        frame_sample.manual_mining_ms +=
-                            elapsed_ms(mining_started);
+                        frame_sample.manual_mining_ms += elapsed_ms(mining_started);
 
                         let targets_started = benchmark_active.then(Instant::now);
                         self.zombies
                             .set_structure_targets(self.build_menu.zombie_attraction_targets());
-                        frame_sample.structure_target_setup_ms +=
-                            elapsed_ms(targets_started);
+                        frame_sample.structure_target_setup_ms += elapsed_ms(targets_started);
 
                         self.zombies
                             .update(ZOMBIE_FIXED_STEP, self.player.position());
@@ -670,8 +666,7 @@ impl ApplicationHandler for App {
                             .build_menu
                             .update_mineradoras(ZOMBIE_FIXED_STEP, &self.terrain);
                         self.resources.add(mined);
-                        frame_sample.mineradora_update_ms +=
-                            elapsed_ms(mineradora_started);
+                        frame_sample.mineradora_update_ms += elapsed_ms(mineradora_started);
 
                         let attacks_started = benchmark_active.then(Instant::now);
                         let destroyed = self
@@ -689,19 +684,16 @@ impl ApplicationHandler for App {
                                 anchor.y
                             );
                         }
-                        frame_sample.structure_attack_update_ms +=
-                            elapsed_ms(attacks_started);
+                        frame_sample.structure_attack_update_ms += elapsed_ms(attacks_started);
 
                         let turrets_started = benchmark_active.then(Instant::now);
                         self.build_menu
                             .update_turrets(ZOMBIE_FIXED_STEP, &mut self.zombies);
-                        frame_sample.turret_update_ms +=
-                            elapsed_ms(turrets_started);
+                        frame_sample.turret_update_ms += elapsed_ms(turrets_started);
 
                         self.simulation_accumulator -= ZOMBIE_FIXED_STEP;
                     }
-                    frame_sample.simulation_total_ms =
-                        elapsed_ms(simulation_started);
+                    frame_sample.simulation_total_ms = elapsed_ms(simulation_started);
 
                     let render_list_started = benchmark_active.then(Instant::now);
                     let half_view = self.camera.half_view_size(viewport);
@@ -716,8 +708,7 @@ impl ApplicationHandler for App {
                         max_world,
                         &mut self.render_positions,
                     );
-                    frame_sample.render_list_build_ms =
-                        elapsed_ms(render_list_started);
+                    frame_sample.render_list_build_ms = elapsed_ms(render_list_started);
                 } else {
                     self.simulation_accumulator = 0.0;
                 }
@@ -773,18 +764,23 @@ impl ApplicationHandler for App {
                     frame_sample.terrain_build_ms = render_metrics.terrain_build_ms;
                     frame_sample.structures_build_ms = render_metrics.structures_build_ms;
                     frame_sample.zombie_instance_build_ms = render_metrics.zombie_instance_build_ms;
-                    frame_sample.projectile_player_build_ms = render_metrics.projectile_player_build_ms;
+                    frame_sample.projectile_player_build_ms =
+                        render_metrics.projectile_player_build_ms;
                     frame_sample.ui_build_ms = render_metrics.ui_build_ms;
                     frame_sample.buffer_upload_ms = render_metrics.buffer_upload_ms;
                     frame_sample.command_encode_submit_ms = render_metrics.command_encode_submit_ms;
                     frame_sample.present_call_ms = render_metrics.present_call_ms;
-                    frame_sample.surface_status = render_metrics.surface_status.unwrap_or("not_rendered").to_owned();
+                    frame_sample.surface_status = render_metrics
+                        .surface_status
+                        .unwrap_or("not_rendered")
+                        .to_owned();
                     frame_sample.gpu_timestamp_submission_skipped =
                         render_metrics.gpu_timestamp_submission_skipped;
-    
+
                     frame_sample.zombie_population = self.zombies.len();
                     frame_sample.horde_count = self.zombies.horde_count();
-                    frame_sample.spatial_bucket_count = self.zombies.diagnostics().spatial_bucket_count;
+                    frame_sample.spatial_bucket_count =
+                        self.zombies.diagnostics().spatial_bucket_count;
                     frame_sample.visible_zombie_candidates = self.render_positions.len();
                     frame_sample.zombies_drawn = render_metrics.zombies_drawn;
                     frame_sample.loaded_terrain_chunks = self.terrain.chunk_count();
@@ -801,7 +797,7 @@ impl ApplicationHandler for App {
                     frame_sample.player_world = self.player.position().to_array();
                     frame_sample.camera_world = self.camera.position().to_array();
                     frame_sample.camera_zoom = self.camera.zoom();
-    
+
                     if let Some(result) = self.render_benchmark.record_frame(
                         frame_sample,
                         performance_snapshot.system.as_ref(),
