@@ -146,7 +146,7 @@ pub struct FrameSample {
     pub camera_zoom: f32,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ResourceSample {
     pub elapsed_ms: f64,
     pub system_cpu_percent: f64,
@@ -155,6 +155,8 @@ pub struct ResourceSample {
     pub system_ram_used_bytes: u64,
     pub system_ram_available_bytes: u64,
     pub process_ram_bytes: Option<u64>,
+    pub process_virtual_memory_bytes: Option<u64>,
+    pub logical_cpu_core_usage_percent: Vec<f64>,
 }
 
 impl ResourceSample {
@@ -167,6 +169,12 @@ impl ResourceSample {
             system_ram_used_bytes: telemetry.system_ram_used_bytes,
             system_ram_available_bytes: telemetry.available_ram_bytes,
             process_ram_bytes: telemetry.process_ram_bytes,
+            process_virtual_memory_bytes: telemetry.process_virtual_memory_bytes,
+            logical_cpu_core_usage_percent: telemetry
+                .logical_cpu_core_usage_percent
+                .iter()
+                .map(|value| *value as f64)
+                .collect(),
         }
     }
 }
@@ -253,8 +261,11 @@ pub struct ResourceSummary {
     pub system_ram_used_bytes: TimingStatistics,
     pub system_ram_available_bytes: TimingStatistics,
     pub process_ram_bytes: TimingStatistics,
+    pub process_virtual_memory_bytes: TimingStatistics,
+    pub logical_cpu_core_usage_percent: Vec<TimingStatistics>,
     pub peak_system_ram_used_bytes: u64,
     pub peak_process_ram_bytes: Option<u64>,
+    pub peak_process_virtual_memory_bytes: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -456,7 +467,7 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
             "present_call_ms is CPU time spent in pre_present_notify/present, not a GPU completion or scan-out measurement.",
             "GPU render-pass timestamps are asynchronous and measure the render pass only; they do not include swapchain waiting or display scan-out.",
             "GPU timestamp support depends on the selected adapter. Missing values mean unsupported or a readback was not available.",
-            "Process CPU may exceed 100 percent when multiple CPU cores are used. System CPU is a machine-wide percentage.",
+            "Process CPU may exceed 100 percent when multiple CPU cores are used. System CPU is a machine-wide percentage; per-logical-core utilization is also sampled.",
             "The GPU 3D utilization value is the Windows GPU Engine performance-counter aggregate and can be unavailable on other systems.",
             "The three-second warm-up is excluded from frame and resource samples. Paused frames are retained and explicitly marked.",
             "No gameplay, camera, population, resolution, or simulation settings are changed by benchmark capture.",
@@ -655,6 +666,27 @@ fn summarize_resources(samples: &[ResourceSample]) -> ResourceSummary {
         .iter()
         .filter_map(|sample| sample.process_ram_bytes)
         .collect::<Vec<_>>();
+    let process_virtual_memory = samples
+        .iter()
+        .filter_map(|sample| sample.process_virtual_memory_bytes)
+        .collect::<Vec<_>>();
+    let maximum_cpu_core_count = samples
+        .iter()
+        .map(|sample| sample.logical_cpu_core_usage_percent.len())
+        .max()
+        .unwrap_or(0);
+    let logical_cpu_core_usage_percent = (0..maximum_cpu_core_count)
+        .map(|core_index| {
+            stats(
+                samples
+                    .iter()
+                    .filter_map(|sample| {
+                        sample.logical_cpu_core_usage_percent.get(core_index).copied()
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
     ResourceSummary {
         samples: samples.len(),
         system_cpu_percent: stats(samples.iter().map(|s| s.system_cpu_percent).collect()),
@@ -673,11 +705,16 @@ fn summarize_resources(samples: &[ResourceSample]) -> ResourceSummary {
                 .collect(),
         ),
         process_ram_bytes: stats(process_ram.iter().map(|value| *value as f64).collect()),
+        process_virtual_memory_bytes: stats(
+            process_virtual_memory.iter().map(|value| *value as f64).collect(),
+        ),
+        logical_cpu_core_usage_percent,
         peak_system_ram_used_bytes: samples
             .iter()
             .map(|s| s.system_ram_used_bytes)
             .max()
             .unwrap_or(0),
         peak_process_ram_bytes: process_ram.iter().copied().max(),
+        peak_process_virtual_memory_bytes: process_virtual_memory.iter().copied().max(),
     }
 }
