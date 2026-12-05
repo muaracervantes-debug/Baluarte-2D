@@ -6,6 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use glam::Vec2;
 use serde::Serialize;
 
 use crate::{
@@ -17,6 +18,343 @@ pub const BENCHMARK_WARMUP_SECONDS: f64 = 3.0;
 pub const BENCHMARK_MEASURE_SECONDS: f64 = 30.0;
 pub const FAST_BENCHMARK_WARMUP_SECONDS: f64 = 1.0;
 pub const FAST_BENCHMARK_MEASURE_SECONDS: f64 = 10.0;
+
+pub const FAST_SUITE_WARMUP_SECONDS: f64 = 5.0;
+pub const FAST_SUITE_MEASURE_SECONDS: f64 = 15.0;
+pub const FULL_SUITE_WARMUP_SECONDS: f64 = 10.0;
+pub const FULL_SUITE_MEASURE_SECONDS: f64 = 60.0;
+pub const SUITE_PRELOAD_SIDE_WORLD_UNITS: f32 = 1_024.0;
+pub const SUITE_PLAYER_SPEED: f32 = 180.0;
+pub const SUITE_SETTLE_SECONDS: f32 = 2.0;
+pub const FAST_SUITE_POPULATIONS: &[usize] = &[0, 1_000, 10_000, 100_000];
+pub const FULL_SUITE_POPULATIONS: &[usize] = &[0, 1_000, 10_000, 50_000, 100_000];
+
+#[derive(Debug, Clone, Copy)]
+pub struct SuiteStageConfig {
+    pub fast: bool,
+    pub trigger: &'static str,
+    pub mode: &'static str,
+    pub suite_id: u128,
+    pub index: usize,
+    pub total: usize,
+    pub population: usize,
+    pub warmup_seconds: f64,
+    pub measurement_seconds: f64,
+}
+
+#[derive(Default)]
+pub struct BenchmarkSuite {
+    session: Option<BenchmarkSuiteSession>,
+}
+
+struct BenchmarkSuiteSession {
+    fast: bool,
+    trigger: &'static str,
+    mode: &'static str,
+    populations: Vec<usize>,
+    warmup_seconds: f64,
+    measurement_seconds: f64,
+    started_at_unix_ms: u128,
+    suite_id: u128,
+    origin: Vec2,
+    waypoints: [Vec2; 4],
+    waypoint_index: usize,
+    phase: SuitePhase,
+    settle_remaining_seconds: f32,
+    stage_index: usize,
+    preload_chunk_count: Option<usize>,
+    scenarios: Vec<SuiteScenarioRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SuitePhase {
+    Preloading,
+    Settling,
+    Ready,
+    Capturing,
+}
+
+#[derive(Debug, Serialize)]
+struct SuiteScenarioRecord {
+    index: usize,
+    population: usize,
+    status: &'static str,
+    report_file: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct BenchmarkSuiteManifest {
+    schema_version: u32,
+    project: &'static str,
+    suite_id: u128,
+    trigger: &'static str,
+    mode: &'static str,
+    started_at_unix_ms: u128,
+    finished_at_unix_ms: u128,
+    completed: bool,
+    warmup_seconds_per_scenario: f64,
+    measurement_seconds_per_scenario: f64,
+    populations: Vec<usize>,
+    preload_route_side_world_units: f32,
+    settle_seconds_before_first_scenario: f32,
+    loaded_chunks_after_preload: Option<usize>,
+    scenarios: Vec<SuiteScenarioRecord>,
+    error: Option<String>,
+}
+
+impl BenchmarkSuite {
+    pub fn is_active(&self) -> bool {
+        self.session.is_some()
+    }
+
+    pub fn is_preloading(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.phase == SuitePhase::Preloading)
+    }
+
+    pub fn is_settling(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.phase == SuitePhase::Settling)
+    }
+
+    pub fn start(&mut self, fast: bool, origin: Vec2) -> Result<(), String> {
+        if self.session.is_some() {
+            return Err("Já existe uma bateria automatizada em andamento.".to_owned());
+        }
+
+        let (trigger, mode, populations, warmup_seconds, measurement_seconds) = if fast {
+            (
+                "F8",
+                "suite-fast",
+                FAST_SUITE_POPULATIONS,
+                FAST_SUITE_WARMUP_SECONDS,
+                FAST_SUITE_MEASURE_SECONDS,
+            )
+        } else {
+            (
+                "F9",
+                "suite-full",
+                FULL_SUITE_POPULATIONS,
+                FULL_SUITE_WARMUP_SECONDS,
+                FULL_SUITE_MEASURE_SECONDS,
+            )
+        };
+        let started_at_unix_ms = unix_time_ms();
+        self.session = Some(BenchmarkSuiteSession {
+            fast,
+            trigger,
+            mode,
+            populations: populations.to_vec(),
+            warmup_seconds,
+            measurement_seconds,
+            started_at_unix_ms,
+            suite_id: started_at_unix_ms,
+            origin,
+            waypoints: [
+                origin + Vec2::new(SUITE_PRELOAD_SIDE_WORLD_UNITS, 0.0),
+                origin + Vec2::splat(SUITE_PRELOAD_SIDE_WORLD_UNITS),
+                origin + Vec2::new(0.0, SUITE_PRELOAD_SIDE_WORLD_UNITS),
+                origin,
+            ],
+            waypoint_index: 0,
+            phase: SuitePhase::Preloading,
+            settle_remaining_seconds: SUITE_SETTLE_SECONDS,
+            stage_index: 0,
+            preload_chunk_count: None,
+            scenarios: Vec::with_capacity(populations.len()),
+        });
+        Ok(())
+    }
+
+    /// Moves the player around a square and returns the updated world position.
+    /// The caller materializes nearby terrain chunks at each returned position.
+    pub fn advance_preload_route(&mut self, current: Vec2, delta_seconds: f32) -> Vec2 {
+        let Some(session) = self.session.as_mut() else {
+            return current;
+        };
+        if session.phase != SuitePhase::Preloading {
+            return current;
+        }
+
+        let target = session.waypoints[session.waypoint_index];
+        let offset = target - current;
+        let distance = offset.length();
+        let max_step = SUITE_PLAYER_SPEED * delta_seconds.max(0.0);
+        if distance <= max_step || distance <= f32::EPSILON {
+            session.waypoint_index += 1;
+            if session.waypoint_index >= session.waypoints.len() {
+                session.phase = SuitePhase::Settling;
+                return session.origin;
+            }
+            target
+        } else {
+            current + offset / distance * max_step
+        }
+    }
+
+    pub fn advance_settling(&mut self, delta_seconds: f32) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        if session.phase != SuitePhase::Settling {
+            return false;
+        }
+        session.settle_remaining_seconds -= delta_seconds.max(0.0);
+        if session.settle_remaining_seconds <= 0.0 {
+            session.phase = SuitePhase::Ready;
+            return true;
+        }
+        false
+    }
+
+    pub fn set_preload_chunk_count(&mut self, chunk_count: usize) {
+        if let Some(session) = self.session.as_mut() {
+            session.preload_chunk_count = Some(chunk_count);
+        }
+    }
+
+    pub fn take_next_stage(&mut self) -> Option<SuiteStageConfig> {
+        let session = self.session.as_mut()?;
+        if session.phase != SuitePhase::Ready {
+            return None;
+        }
+        let population = *session.populations.get(session.stage_index)?;
+        session.phase = SuitePhase::Capturing;
+        Some(SuiteStageConfig {
+            fast: session.fast,
+            trigger: session.trigger,
+            mode: session.mode,
+            suite_id: session.suite_id,
+            index: session.stage_index + 1,
+            total: session.populations.len(),
+            population,
+            warmup_seconds: session.warmup_seconds,
+            measurement_seconds: session.measurement_seconds,
+        })
+    }
+
+    /// Records a completed scenario. Returns the manifest path after the last one.
+    pub fn complete_scenario(&mut self, report_path: PathBuf) -> Result<Option<PathBuf>, String> {
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| "A bateria automatizada não está ativa.".to_owned())?;
+        if session.phase != SuitePhase::Capturing {
+            return Err("A bateria não estava aguardando um cenário.".to_owned());
+        }
+
+        let population = session.populations[session.stage_index];
+        session.scenarios.push(SuiteScenarioRecord {
+            index: session.stage_index + 1,
+            population,
+            status: "completed",
+            report_file: report_path.file_name().map(|name| name.to_string_lossy().into_owned()),
+            error: None,
+        });
+        session.stage_index += 1;
+
+        if session.stage_index < session.populations.len() {
+            session.phase = SuitePhase::Ready;
+            return Ok(None);
+        }
+
+        let finished = self.session.take().expect("suite session exists");
+        write_suite_manifest(finished, true, None).map(Some)
+    }
+
+    /// Saves a partial manifest and stops the suite after an allocation or runtime error.
+    pub fn abort(&mut self, error: impl Into<String>) -> Result<Option<PathBuf>, String> {
+        let Some(mut session) = self.session.take() else {
+            return Ok(None);
+        };
+        let error = error.into();
+        if session.phase == SuitePhase::Capturing {
+            let population = session.populations[session.stage_index];
+            session.scenarios.push(SuiteScenarioRecord {
+                index: session.stage_index + 1,
+                population,
+                status: "failed",
+                report_file: None,
+                error: Some(error.clone()),
+            });
+        }
+        write_suite_manifest(session, false, Some(error)).map(Some)
+    }
+
+    pub fn status_text(&self) -> Option<String> {
+        let session = self.session.as_ref()?;
+        Some(match session.phase {
+            SuitePhase::Preloading => format!(
+                "{} EXPLORANDO MAPA {}/4",
+                session.trigger,
+                session.waypoint_index.min(4)
+            ),
+            SuitePhase::Settling => format!("{} ESTABILIZANDO MAPA", session.trigger),
+            SuitePhase::Ready => format!(
+                "{} PREPARANDO CENARIO {}/{}",
+                session.trigger,
+                session.stage_index + 1,
+                session.populations.len()
+            ),
+            SuitePhase::Capturing => format!(
+                "{} CENARIO {}/{} | {} ZUMBIS",
+                session.trigger,
+                session.stage_index + 1,
+                session.populations.len(),
+                session.populations[session.stage_index]
+            ),
+        })
+    }
+}
+
+fn write_suite_manifest(
+    session: BenchmarkSuiteSession,
+    completed: bool,
+    error: Option<String>,
+) -> Result<PathBuf, String> {
+    let manifest = BenchmarkSuiteManifest {
+        schema_version: 1,
+        project: "Baluarte 2D",
+        suite_id: session.suite_id,
+        trigger: session.trigger,
+        mode: session.mode,
+        started_at_unix_ms: session.started_at_unix_ms,
+        finished_at_unix_ms: unix_time_ms(),
+        completed,
+        warmup_seconds_per_scenario: session.warmup_seconds,
+        measurement_seconds_per_scenario: session.measurement_seconds,
+        populations: session.populations,
+        preload_route_side_world_units: SUITE_PRELOAD_SIDE_WORLD_UNITS,
+        settle_seconds_before_first_scenario: SUITE_SETTLE_SECONDS,
+        loaded_chunks_after_preload: session.preload_chunk_count,
+        scenarios: session.scenarios,
+        error,
+    };
+    let base = env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(PathBuf::from))
+        .or_else(|| env::current_dir().ok())
+        .ok_or_else(|| "Não foi possível localizar a pasta do executável.".to_owned())?;
+    let output_dir = base.join("benchmark-results");
+    fs::create_dir_all(&output_dir)
+        .map_err(|error| format!("Não foi possível criar '{}': {error}", output_dir.display()))?;
+    let output_path = output_dir.join(format!(
+        "rendering-benchmark-suite-{}-{}.json",
+        manifest.mode, manifest.suite_id
+    ));
+    let json = serde_json::to_vec_pretty(&manifest)
+        .map_err(|error| format!("Não foi possível gerar o manifesto da bateria: {error}"))?;
+    fs::write(&output_path, json).map_err(|error| {
+        format!(
+            "Não foi possível salvar '{}': {error}",
+            output_path.display()
+        )
+    })?;
+    Ok(output_path)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BenchmarkSystemInfo {
@@ -329,6 +667,12 @@ struct CaptureConfiguration {
     target_measurement_seconds: f64,
     measured_seconds: f64,
     completed_automatically: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suite_id: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scenario_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scenario_population: Option<usize>,
 }
 
 struct BenchmarkSession {
@@ -338,6 +682,10 @@ struct BenchmarkSession {
     warmup_seconds: f64,
     measurement_seconds: f64,
     started_at_unix_ms: u128,
+    suite_id: Option<u128>,
+    scenario_index: Option<usize>,
+    scenario_population: Option<usize>,
+    file_tag: Option<String>,
     total_elapsed_ms: f64,
     measured_elapsed_ms: f64,
     next_resource_sample_ms: f64,
@@ -371,11 +719,6 @@ impl RenderBenchmark {
     }
 
     pub fn start(&mut self, context: BenchmarkContext, fast: bool) -> Result<(), String> {
-        if self.session.is_some() {
-            return Err("Já existe um benchmark em andamento.".to_owned());
-        }
-
-        let started_at_unix_ms = unix_time_ms();
         let (mode, trigger, warmup_seconds, measurement_seconds) = if fast {
             (
                 "fast",
@@ -391,19 +734,70 @@ impl RenderBenchmark {
                 BENCHMARK_MEASURE_SECONDS,
             )
         };
-        let resources = Vec::with_capacity(64);
+        self.start_config(
+            context,
+            mode,
+            trigger,
+            warmup_seconds,
+            measurement_seconds,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    pub fn start_suite_stage(
+        &mut self,
+        context: BenchmarkContext,
+        stage: SuiteStageConfig,
+    ) -> Result<(), String> {
+        self.start_config(
+            context,
+            stage.mode,
+            stage.trigger,
+            stage.warmup_seconds,
+            stage.measurement_seconds,
+            Some(stage.suite_id),
+            Some(stage.index),
+            Some(stage.population),
+            Some(format!("{}-{}-zombies", stage.suite_id, stage.population)),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_config(
+        &mut self,
+        context: BenchmarkContext,
+        mode: &'static str,
+        trigger: &'static str,
+        warmup_seconds: f64,
+        measurement_seconds: f64,
+        suite_id: Option<u128>,
+        scenario_index: Option<usize>,
+        scenario_population: Option<usize>,
+        file_tag: Option<String>,
+    ) -> Result<(), String> {
+        if self.session.is_some() {
+            return Err("Já existe um benchmark em andamento.".to_owned());
+        }
+
         self.session = Some(BenchmarkSession {
             context,
             mode,
             trigger,
             warmup_seconds,
             measurement_seconds,
-            started_at_unix_ms,
+            started_at_unix_ms: unix_time_ms(),
+            suite_id,
+            scenario_index,
+            scenario_population,
+            file_tag,
             total_elapsed_ms: 0.0,
             measured_elapsed_ms: 0.0,
             next_resource_sample_ms: 0.0,
             frames: Vec::with_capacity(16_000),
-            resources,
+            resources: Vec::with_capacity(64),
             gpu_samples: Vec::with_capacity(2_000),
             completed_automatically: false,
         });
@@ -483,6 +877,7 @@ fn unix_time_ms() -> u128 {
 
 fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
     let mode = session.mode;
+    let file_tag = session.file_tag.clone();
     let summary = summarize(
         &session.frames,
         &session.gpu_samples,
@@ -506,6 +901,9 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
             target_measurement_seconds: session.measurement_seconds,
             measured_seconds: session.measured_elapsed_ms / 1_000.0,
             completed_automatically: session.completed_automatically,
+            suite_id: session.suite_id,
+            scenario_index: session.scenario_index,
+            scenario_population: session.scenario_population,
         },
         context: session.context,
         summary,
@@ -542,10 +940,12 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
     let output_dir = base.join("benchmark-results");
     fs::create_dir_all(&output_dir)
         .map_err(|error| format!("Não foi possível criar '{}': {error}", output_dir.display()))?;
-    let output_path = output_dir.join(format!(
-        "rendering-benchmark-{}-{}.json",
-        mode, report.generated_at_unix_ms
-    ));
+    let file_name = if let Some(tag) = file_tag {
+        format!("rendering-benchmark-{}-{}-{}.json", mode, tag, report.generated_at_unix_ms)
+    } else {
+        format!("rendering-benchmark-{}-{}.json", mode, report.generated_at_unix_ms)
+    };
+    let output_path = output_dir.join(file_name);
     let json = serde_json::to_vec_pretty(&report)
         .map_err(|error| format!("Não foi possível gerar o JSON do benchmark: {error}"))?;
     fs::write(&output_path, json).map_err(|error| {
