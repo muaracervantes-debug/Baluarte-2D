@@ -2176,12 +2176,24 @@ mod tests {
         let full_blocks = crowd
             .spatial_buckets
             .values()
-            .filter(|bucket| bucket.iter().filter(|&&index| crowd.alive[index] != 0).count() == 3)
+            .filter(|bucket| {
+                bucket
+                    .iter()
+                    .filter(|&&index| crowd.alive[index] != 0)
+                    .count()
+                    == 3
+            })
             .count();
-        assert_eq!(full_blocks, 1, "the third zombie should use the remaining slot");
+        assert_eq!(
+            full_blocks, 1,
+            "the third zombie should use the remaining slot"
+        );
 
         for bucket in crowd.spatial_buckets.values() {
-            let living = bucket.iter().filter(|&&index| crowd.alive[index] != 0).count();
+            let living = bucket
+                .iter()
+                .filter(|&&index| crowd.alive[index] != 0)
+                .count();
             assert!(living <= MAX_ZOMBIES_PER_SPAWN_CELL);
         }
     }
