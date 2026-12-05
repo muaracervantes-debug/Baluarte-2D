@@ -906,7 +906,7 @@ impl RenderBenchmark {
             .session
             .take()
             .ok_or_else(|| "Não existe benchmark em andamento.".to_owned())?;
-        if session.frames.is_empty() {
+        if session.accumulator.summary.recorded_frames == 0 {
             return Err("O benchmark foi encerrado antes de terminar o aquecimento.".to_owned());
         }
         Ok(build_report(session))
