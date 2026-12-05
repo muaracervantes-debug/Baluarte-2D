@@ -21,9 +21,11 @@ pub struct SystemTelemetry {
     pub available_ram_bytes: u64,
     pub system_ram_used_bytes: u64,
     pub system_cpu_percent: f32,
+    pub logical_cpu_core_usage_percent: Vec<f32>,
     /// Process CPU can exceed 100% when the process uses multiple logical cores.
     pub process_cpu_percent: Option<f32>,
     pub process_ram_bytes: Option<u64>,
+    pub process_virtual_memory_bytes: Option<u64>,
     /// Aggregate utilization of Windows 3D engine counters; unavailable elsewhere.
     pub gpu_3d_percent: Option<f32>,
 }
@@ -35,7 +37,7 @@ pub struct PerformanceSnapshot {
     pub ram_used_gb: f32,
     pub ram_percent: f32,
     pub gpu_percent: Option<f32>,
-    pub system: SystemTelemetry,
+    pub system: Arc<SystemTelemetry>,
 }
 
 pub struct PerformanceMonitor {
@@ -85,8 +87,12 @@ impl PerformanceMonitor {
                     telemetry.available_ram_bytes = system.available_memory();
                     telemetry.system_ram_used_bytes = system.used_memory();
                     telemetry.system_cpu_percent = system.global_cpu_usage();
+                    telemetry.logical_cpu_core_usage_percent =
+                        system.cpus().iter().map(|cpu| cpu.cpu_usage()).collect();
                     telemetry.process_cpu_percent = process.map(|entry| entry.cpu_usage());
                     telemetry.process_ram_bytes = process.map(|entry| entry.memory());
+                    telemetry.process_virtual_memory_bytes =
+                        process.map(|entry| entry.virtual_memory());
                     telemetry.gpu_3d_percent = gpu_monitor.as_mut().and_then(GpuMonitor::sample);
 
                     let mut snapshot = worker_shared
@@ -101,7 +107,9 @@ impl PerformanceMonitor {
                         0.0
                     };
                     snapshot.gpu_percent = telemetry.gpu_3d_percent;
-                    snapshot.system = telemetry;
+                    // Share the latest immutable telemetry snapshot. Cloning the HUD
+                    // snapshot on every frame must not allocate copies of CPU/OS strings.
+                    snapshot.system = Arc::new(telemetry);
                     drop(snapshot);
 
                     // Keep hardware sampling off the render thread.
