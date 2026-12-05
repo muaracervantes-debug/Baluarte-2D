@@ -1157,7 +1157,9 @@ impl ZombieCrowd {
         // out of turret/projectile processing and perform it at a safe update
         // boundary, including the case where the last zombie was killed.
         let dead_count = self.positions.len().saturating_sub(self.alive_count);
-        if self.alive_count == 0 || dead_count >= 128.max(self.positions.len() / 8) {
+        if dead_count > 0
+            && (self.alive_count == 0 || dead_count >= 128.max(self.positions.len() / 8))
+        {
             self.compact_dead_slots();
         }
 
