@@ -155,7 +155,7 @@ impl App {
             },
         };
 
-        match self.render_benchmark.start(context, &performance.system) {
+        match self.render_benchmark.start(context, performance.system.as_ref()) {
             Ok(()) => log::info!(
                 "Rendering benchmark started: 3 seconds of warm-up followed by 30 seconds of measurement. Press F6 again to stop early."
             ),
@@ -441,6 +441,17 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => {
+                if self.render_benchmark.is_active() {
+                    match self.render_benchmark.finish() {
+                        Ok(path) => log::info!(
+                            "Partial rendering benchmark saved before exit to '{}'.",
+                            path.display()
+                        ),
+                        Err(error) => log::warn!(
+                            "Could not save the rendering benchmark before exit: {error}"
+                        ),
+                    }
+                }
                 log::info!("Window close requested.");
                 event_loop.exit();
             }
@@ -468,6 +479,11 @@ impl ApplicationHandler for App {
                                 "closed"
                             }
                         );
+                        return;
+                    }
+
+                    if key == KeyCode::F6 && pressed && !event.repeat {
+                        self.toggle_render_benchmark(&window);
                         return;
                     }
 
@@ -504,7 +520,6 @@ impl ApplicationHandler for App {
                                 self.render_positions.clear();
                                 log::info!("Manual debug clear: all test zombies removed.");
                             }
-                            KeyCode::F6 => self.toggle_render_benchmark(&window),
                             _ => self.input.set_key(key, pressed),
                         }
                     } else {
@@ -744,6 +759,7 @@ impl ApplicationHandler for App {
                         &self.build_menu,
                         &self.resources,
                         &self.terrain,
+                        self.render_benchmark.is_active(),
                     )
                 } else {
                     RenderMetrics::default()
@@ -786,7 +802,7 @@ impl ApplicationHandler for App {
 
                 if let Some(result) = self.render_benchmark.record_frame(
                     frame_sample,
-                    &performance_snapshot.system,
+                    performance_snapshot.system.as_ref(),
                     render_metrics.gpu_timing,
                 ) {
                     match result {
