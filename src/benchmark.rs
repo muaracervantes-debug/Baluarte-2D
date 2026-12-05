@@ -520,7 +520,7 @@ fn summarize(
         ("command_encode_submit_ms", |f: &FrameSample| f.command_encode_submit_ms),
         ("present_call_ms", |f: &FrameSample| f.present_call_ms),
     ];
-    for (name, select) in stages {{
+    for (name, select) in stages {
         timings.insert(name.to_owned(), collect(select));
     }
     timings.insert(
