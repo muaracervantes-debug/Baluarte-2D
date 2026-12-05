@@ -33,7 +33,7 @@ const DAY_CHUNK_GRID_COLOR: [f32; 4] = [0.36, 0.53, 0.27, 1.0];
 const PLAYER_BORDER_COLOR: [f32; 4] = [0.015, 0.035, 0.10, 1.0];
 const PLAYER_COLOR: [f32; 4] = [0.12, 0.34, 0.96, 1.0];
 const ZOMBIE_COLOR: [f32; 4] = [0.86, 0.055, 0.075, 1.0];
-const ZOMBIE_SIZE: f32 = 13.0;
+const ZOMBIE_SIZE: f32 = 16.0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
