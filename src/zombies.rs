@@ -48,6 +48,15 @@ const COLLISION_DIAMETER: f32 = 12.0;
 const MAX_COLLISION_CORRECTION: f32 = 8.0;
 const SEPARATION_WEIGHT: f32 = 2.0;
 
+// Spawn at most three zombies in each 32x32 world block. These offsets form
+// a staggered grid: all three in one block and neighboring blocks remain at
+// least 16 world units apart.
+const MAX_ZOMBIES_PER_SPAWN_CELL: usize = 3;
+const SPAWN_MIN_SEPARATION: f32 = 16.0;
+const SPAWN_MIN_DISTANCE_FROM_CENTER: f32 = 220.0;
+const SPAWN_SLOT_OFFSETS: [(f32, f32); MAX_ZOMBIES_PER_SPAWN_CELL] =
+    [(8.0, 8.0), (24.0, 8.0), (16.0, 24.0)];
+
 const GOLDEN_ANGLE: f32 = 2.399_963_1;
 const NEIGHBORS: [(i32, i32, u32); 8] = [
     (1, 0, 100),
@@ -1088,21 +1097,128 @@ impl ZombieCrowd {
 
         let amount = requested;
 
-        let initial_index = self.positions.len();
-        for local_index in 0..amount {
-            if local_index % HORDE_MAX_SIZE == 0 {
+        // Refresh once before placement so per-cell counts and spacing checks
+        // include all currently living zombies, even after collision corrections.
+        self.rebuild_spatial_hash();
+
+        let origin = NavCell::from_world(center);
+        let mut spawned = 0usize;
+
+        // Visit square rings around the spawn center. Keeping a 220-unit safety
+        // radius preserves the previous distance from the player while the
+        // occupied area expands only as much as this wave requires.
+        'rings: for radius in 0_i32.. {
+            if radius == 0 {
+                self.try_spawn_in_cell(origin, center, amount, &mut spawned);
+            } else {
+                let bottom_y = origin.y.saturating_sub(radius);
+                for offset_x in -radius..=radius {
+                    let cell = NavCell {
+                        x: origin.x.saturating_add(offset_x),
+                        y: bottom_y,
+                    };
+                    self.try_spawn_in_cell(cell, center, amount, &mut spawned);
+                    if spawned == amount {
+                        break 'rings;
+                    }
+                }
+
+                let right_x = origin.x.saturating_add(radius);
+                for offset_y in (-radius + 1)..=radius {
+                    let cell = NavCell {
+                        x: right_x,
+                        y: origin.y.saturating_add(offset_y),
+                    };
+                    self.try_spawn_in_cell(cell, center, amount, &mut spawned);
+                    if spawned == amount {
+                        break 'rings;
+                    }
+                }
+
+                let top_y = origin.y.saturating_add(radius);
+                for offset_x in (-radius..radius).rev() {
+                    let cell = NavCell {
+                        x: origin.x.saturating_add(offset_x),
+                        y: top_y,
+                    };
+                    self.try_spawn_in_cell(cell, center, amount, &mut spawned);
+                    if spawned == amount {
+                        break 'rings;
+                    }
+                }
+
+                let left_x = origin.x.saturating_sub(radius);
+                for offset_y in ((-radius + 1)..radius).rev() {
+                    let cell = NavCell {
+                        x: left_x,
+                        y: origin.y.saturating_add(offset_y),
+                    };
+                    self.try_spawn_in_cell(cell, center, amount, &mut spawned);
+                    if spawned == amount {
+                        break 'rings;
+                    }
+                }
+            }
+        }
+
+        Ok(spawned)
+    }
+
+    /// Attempts the three staggered spawn slots inside one world block. The
+    /// spatial hash is updated as each zombie is inserted, so later slots and
+    /// later cells immediately account for the newly spawned entities.
+    fn try_spawn_in_cell(
+        &mut self,
+        cell: NavCell,
+        spawn_center: Vec2,
+        requested: usize,
+        spawned: &mut usize,
+    ) {
+        if *spawned >= requested || !self.navigation.is_walkable(cell) {
+            return;
+        }
+
+        let mut cell_population = self
+            .spatial_buckets
+            .get(&cell)
+            .map(|bucket| {
+                bucket
+                    .iter()
+                    .filter(|&&index| self.alive[index] != 0)
+                    .count()
+            })
+            .unwrap_or(0);
+        if cell_population >= MAX_ZOMBIES_PER_SPAWN_CELL {
+            return;
+        }
+
+        let cell_origin = Vec2::new(
+            cell.x as f32 * NAV_CELL_WORLD_SIZE,
+            cell.y as f32 * NAV_CELL_WORLD_SIZE,
+        );
+        let minimum_distance_squared = SPAWN_MIN_SEPARATION * SPAWN_MIN_SEPARATION;
+        let center_exclusion_squared =
+            SPAWN_MIN_DISTANCE_FROM_CENTER * SPAWN_MIN_DISTANCE_FROM_CENTER;
+
+        for (offset_x, offset_y) in SPAWN_SLOT_OFFSETS {
+            if *spawned >= requested || cell_population >= MAX_ZOMBIES_PER_SPAWN_CELL {
+                break;
+            }
+
+            let position = cell_origin + Vec2::new(offset_x, offset_y);
+            if position.distance_squared(spawn_center) < center_exclusion_squared
+                || !self.spawn_position_is_clear(position, minimum_distance_squared)
+            {
+                continue;
+            }
+
+            let index = self.positions.len();
+            if *spawned % HORDE_MAX_SIZE == 0 {
                 self.hordes.push(Horde {
-                    start: self.positions.len(),
+                    start: index,
                     len: 0,
                 });
             }
-
-            let index = initial_index + local_index;
-            let angle = index as f32 * GOLDEN_ANGLE;
-            let radial_fraction = ((index * 37 % 997) as f32 / 996.0).sqrt();
-            let radius = 220.0 + radial_fraction * 420.0;
-            let direction = Vec2::new(angle.cos(), angle.sin());
-            let position = center + direction * radius;
 
             self.positions.push(position);
             self.previous_positions.push(position);
@@ -1113,16 +1229,42 @@ impl ZombieCrowd {
             self.next_velocities.push(Vec2::ZERO);
             self.collision_due.push(0);
 
+            self.spatial_buckets.entry(cell).or_default().push(index);
+            cell_population += 1;
+            *spawned += 1;
+
             if let Some(horde) = self.hordes.last_mut() {
                 horde.len += 1;
             }
         }
+    }
 
-        // Keep the spatial index synchronized immediately after spawning so
-        // visible-only extraction also works before the next simulation tick.
-        self.rebuild_spatial_hash();
+    /// Checks the candidate and its eight neighboring spatial buckets. A
+    /// 16-unit separation is smaller than one 32-unit bucket, so this 3x3
+    /// query finds every living zombie that could be too close.
+    fn spawn_position_is_clear(&self, candidate: Vec2, minimum_distance_squared: f32) -> bool {
+        let cell = Self::spatial_cell(candidate);
+        for offset_y in -1..=1 {
+            for offset_x in -1..=1 {
+                let neighbor_cell = NavCell {
+                    x: cell.x.saturating_add(offset_x),
+                    y: cell.y.saturating_add(offset_y),
+                };
+                let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else {
+                    continue;
+                };
 
-        Ok(amount)
+                for &index in bucket {
+                    if self.alive[index] != 0
+                        && self.positions[index].distance_squared(candidate)
+                            < minimum_distance_squared
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Removes all test zombies but retains vector/hash capacities for reuse.
@@ -1961,6 +2103,87 @@ mod tests {
         assert_eq!(crowd.len(), DEBUG_WAVE_SIZE);
         assert_eq!(crowd.horde_count(), DEBUG_WAVE_SIZE / HORDE_MAX_SIZE);
         assert!(crowd.hordes.iter().all(|horde| horde.len <= HORDE_MAX_SIZE));
+    }
+
+    #[test]
+    fn spawning_limits_each_block_to_three_zombies_and_keeps_spacing() {
+        let mut crowd = ZombieCrowd::default();
+        assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, 1_000).unwrap(), 1_000);
+
+        for (&cell, bucket) in &crowd.spatial_buckets {
+            let living: Vec<usize> = bucket
+                .iter()
+                .copied()
+                .filter(|&index| crowd.alive[index] != 0)
+                .collect();
+            assert!(
+                living.len() <= MAX_ZOMBIES_PER_SPAWN_CELL,
+                "block {cell:?} contains {} living zombies",
+                living.len()
+            );
+
+            for first in 0..living.len() {
+                for second in first + 1..living.len() {
+                    assert!(
+                        crowd.positions[living[first]]
+                            .distance_squared(crowd.positions[living[second]])
+                            >= SPAWN_MIN_SEPARATION.powi(2),
+                        "zombies in block {cell:?} spawned too close together"
+                    );
+                }
+            }
+        }
+
+        // Validate spacing across block boundaries as well as within each block.
+        let minimum_distance_squared = SPAWN_MIN_SEPARATION.powi(2);
+        for (&cell, bucket) in &crowd.spatial_buckets {
+            for &index in bucket {
+                if crowd.alive[index] == 0 {
+                    continue;
+                }
+                let position = crowd.positions[index];
+                for offset_y in -1..=1 {
+                    for offset_x in -1..=1 {
+                        let neighbor = NavCell {
+                            x: cell.x + offset_x,
+                            y: cell.y + offset_y,
+                        };
+                        let Some(neighbor_bucket) = crowd.spatial_buckets.get(&neighbor) else {
+                            continue;
+                        };
+                        for &other in neighbor_bucket {
+                            if other <= index || crowd.alive[other] == 0 {
+                                continue;
+                            }
+                            assert!(
+                                position.distance_squared(crowd.positions[other])
+                                    >= minimum_distance_squared,
+                                "zombies {index} and {other} spawned less than 16 units apart"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn later_spawn_batches_respect_zombies_already_in_each_block() {
+        let mut crowd = ZombieCrowd::default();
+        assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, 2).unwrap(), 2);
+        assert_eq!(crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap(), 1);
+
+        let full_blocks = crowd
+            .spatial_buckets
+            .values()
+            .filter(|bucket| bucket.iter().filter(|&&index| crowd.alive[index] != 0).count() == 3)
+            .count();
+        assert_eq!(full_blocks, 1, "the third zombie should use the remaining slot");
+
+        for bucket in crowd.spatial_buckets.values() {
+            let living = bucket.iter().filter(|&&index| crowd.alive[index] != 0).count();
+            assert!(living <= MAX_ZOMBIES_PER_SPAWN_CELL);
+        }
     }
 
     #[test]
