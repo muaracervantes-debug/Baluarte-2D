@@ -374,9 +374,19 @@ impl RenderBenchmark {
 
         let started_at_unix_ms = unix_time_ms();
         let (mode, trigger, warmup_seconds, measurement_seconds) = if fast {
-            ("fast", "F7", FAST_BENCHMARK_WARMUP_SECONDS, FAST_BENCHMARK_MEASURE_SECONDS)
+            (
+                "fast",
+                "F7",
+                FAST_BENCHMARK_WARMUP_SECONDS,
+                FAST_BENCHMARK_MEASURE_SECONDS,
+            )
         } else {
-            ("full", "F6", BENCHMARK_WARMUP_SECONDS, BENCHMARK_MEASURE_SECONDS)
+            (
+                "full",
+                "F6",
+                BENCHMARK_WARMUP_SECONDS,
+                BENCHMARK_MEASURE_SECONDS,
+            )
         };
         let resources = Vec::with_capacity(64);
         self.session = Some(BenchmarkSession {
@@ -456,10 +466,7 @@ impl RenderBenchmark {
             .take()
             .ok_or_else(|| "Não existe benchmark em andamento.".to_owned())?;
         if session.frames.is_empty() {
-            return Err(
-                "O benchmark foi encerrado antes de terminar o aquecimento."
-                    .to_owned(),
-            );
+            return Err("O benchmark foi encerrado antes de terminar o aquecimento.".to_owned());
         }
         write_report(session)
     }
@@ -531,8 +538,7 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
         .map_err(|error| format!("Não foi possível criar '{}': {error}", output_dir.display()))?;
     let output_path = output_dir.join(format!(
         "rendering-benchmark-{}-{}.json",
-        mode,
-        report.generated_at_unix_ms
+        mode, report.generated_at_unix_ms
     ));
     let json = serde_json::to_vec_pretty(&report)
         .map_err(|error| format!("Não foi possível gerar o JSON do benchmark: {error}"))?;

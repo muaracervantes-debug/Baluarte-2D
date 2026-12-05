@@ -162,7 +162,7 @@ impl App {
                 } else {
                     log::info!("Full rendering benchmark started: 3 seconds of warm-up followed by 30 seconds of measurement. Press F6 again to stop early.");
                 }
-            },
+            }
             Err(error) => log::error!("Could not start rendering benchmark: {error}"),
         }
     }
