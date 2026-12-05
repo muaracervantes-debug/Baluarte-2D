@@ -630,12 +630,23 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         } else {
             let terrain_started = capture_metrics.then(Instant::now);
             metrics.terrain_tiles_drawn = build_world_vertices(
-                &mut self.vertices, camera, viewport, lighting, terrain, &mut metrics,
+                &mut self.vertices,
+                camera,
+                viewport,
+                lighting,
+                terrain,
+                &mut metrics,
             );
             metrics.terrain_build_ms = elapsed_ms(terrain_started);
 
             let structures_started = capture_metrics.then(Instant::now);
-            append_placed_structures(&mut self.vertices, camera, viewport, build_menu, &mut metrics);
+            append_placed_structures(
+                &mut self.vertices,
+                camera,
+                viewport,
+                build_menu,
+                &mut metrics,
+            );
             if let Some((kind, anchor)) = build_menu.preview(viewport, camera) {
                 append_structure_preview(&mut self.vertices, camera, viewport, kind, anchor);
             }
@@ -674,8 +685,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     [0.20, 0.075, 0.015, 1.0],
                 );
                 append_world_rect(
-                    &mut self.vertices, camera, viewport, position,
-                    Vec2::splat(TURRET_PROJECTILE_SIZE), [1.0, 0.68, 0.12, 1.0],
+                    &mut self.vertices,
+                    camera,
+                    viewport,
+                    position,
+                    Vec2::splat(TURRET_PROJECTILE_SIZE),
+                    [1.0, 0.68, 0.12, 1.0],
                 );
                 metrics.projectiles_drawn += 1;
             }
@@ -990,11 +1005,26 @@ fn build_world_vertices(
         for tile_x in first_x..last_x {
             let tile = terrain.get_tile(TileCoord::new(tile_x as i32, tile_y as i32));
             let color = match tile {
-                Tile::Empty | Tile::Grass => { metrics.terrain_grass_tiles += 1; lighting.grass }
-                Tile::Coal => { metrics.terrain_coal_tiles += 1; lighting.coal }
-                Tile::Iron => { metrics.terrain_iron_tiles += 1; lighting.iron }
-                Tile::Stone => { metrics.terrain_stone_tiles += 1; lighting.stone }
-                Tile::Water => { metrics.terrain_water_tiles += 1; lighting.water }
+                Tile::Empty | Tile::Grass => {
+                    metrics.terrain_grass_tiles += 1;
+                    lighting.grass
+                }
+                Tile::Coal => {
+                    metrics.terrain_coal_tiles += 1;
+                    lighting.coal
+                }
+                Tile::Iron => {
+                    metrics.terrain_iron_tiles += 1;
+                    lighting.iron
+                }
+                Tile::Stone => {
+                    metrics.terrain_stone_tiles += 1;
+                    lighting.stone
+                }
+                Tile::Water => {
+                    metrics.terrain_water_tiles += 1;
+                    lighting.water
+                }
             };
             append_world_rect(
                 vertices,
@@ -1086,10 +1116,22 @@ fn append_placed_structures(
         }
 
         match structure.kind {
-            BuildingKind::Wall => { metrics.visible_walls += 1; append_wall_visual(vertices, camera, viewport, center); }
-            BuildingKind::Turret => { metrics.visible_turrets += 1; append_turret_visual(vertices, camera, viewport, center); }
-            BuildingKind::Alarm => { metrics.visible_alarms += 1; append_alarm_visual(vertices, camera, viewport, center); }
-            BuildingKind::Mineradora => { metrics.visible_mineradoras += 1; append_mineradora_visual(vertices, camera, viewport, center); }
+            BuildingKind::Wall => {
+                metrics.visible_walls += 1;
+                append_wall_visual(vertices, camera, viewport, center);
+            }
+            BuildingKind::Turret => {
+                metrics.visible_turrets += 1;
+                append_turret_visual(vertices, camera, viewport, center);
+            }
+            BuildingKind::Alarm => {
+                metrics.visible_alarms += 1;
+                append_alarm_visual(vertices, camera, viewport, center);
+            }
+            BuildingKind::Mineradora => {
+                metrics.visible_mineradoras += 1;
+                append_mineradora_visual(vertices, camera, viewport, center);
+            }
         }
     }
 }

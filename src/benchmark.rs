@@ -660,18 +660,50 @@ fn summarize(
             .filter(|frame| frame.gpu_timestamp_submission_skipped)
             .count(),
         average_visible_zombies: mean(|frame| frame.zombies_drawn as f64),
-        peak_visible_zombies: frames.iter().map(|frame| frame.zombies_drawn).max().unwrap_or(0),
+        peak_visible_zombies: frames
+            .iter()
+            .map(|frame| frame.zombies_drawn)
+            .max()
+            .unwrap_or(0),
         average_visible_terrain_tiles: mean(|frame| frame.terrain_tiles_drawn as f64),
-        peak_visible_terrain_tiles: frames.iter().map(|frame| frame.terrain_tiles_drawn).max().unwrap_or(0),
-        average_visible_structures: mean(|frame| (frame.visible_walls + frame.visible_turrets + frame.visible_alarms + frame.visible_mineradoras) as f64),
-        peak_visible_structures: frames.iter().map(|frame| frame.visible_walls + frame.visible_turrets + frame.visible_alarms + frame.visible_mineradoras).max().unwrap_or(0),
+        peak_visible_terrain_tiles: frames
+            .iter()
+            .map(|frame| frame.terrain_tiles_drawn)
+            .max()
+            .unwrap_or(0),
+        average_visible_structures: mean(|frame| {
+            (frame.visible_walls
+                + frame.visible_turrets
+                + frame.visible_alarms
+                + frame.visible_mineradoras) as f64
+        }),
+        peak_visible_structures: frames
+            .iter()
+            .map(|frame| {
+                frame.visible_walls
+                    + frame.visible_turrets
+                    + frame.visible_alarms
+                    + frame.visible_mineradoras
+            })
+            .max()
+            .unwrap_or(0),
         average_drawn_projectiles: mean(|frame| frame.projectiles_drawn as f64),
-        peak_drawn_projectiles: frames.iter().map(|frame| frame.projectiles_drawn).max().unwrap_or(0),
+        peak_drawn_projectiles: frames
+            .iter()
+            .map(|frame| frame.projectiles_drawn)
+            .max()
+            .unwrap_or(0),
         frames_with_pause_menu: frames.iter().filter(|frame| frame.pause_menu_drawn).count(),
         frames_with_build_menu: frames.iter().filter(|frame| frame.build_menu_drawn).count(),
         frames_with_player: frames.iter().filter(|frame| frame.player_drawn).count(),
-        frames_with_performance_hud: frames.iter().filter(|frame| frame.performance_hud_drawn).count(),
-        frames_with_resource_hud: frames.iter().filter(|frame| frame.resource_hud_drawn).count(),
+        frames_with_performance_hud: frames
+            .iter()
+            .filter(|frame| frame.performance_hud_drawn)
+            .count(),
+        frames_with_resource_hud: frames
+            .iter()
+            .filter(|frame| frame.resource_hud_drawn)
+            .count(),
         average_population: mean(|frame| frame.zombie_population as f64),
         maximum_population: frames
             .iter()
