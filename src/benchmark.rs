@@ -727,7 +727,7 @@ mod tests {
 
     #[test]
     fn timing_statistics_use_interpolated_percentiles() {
-        let stats = TimingStatistics::from_values(1..=10).clone();
+        let stats = TimingStatistics::from_values((1..=10).map(f64::from));
         assert_eq!(stats.samples, 10);
         assert_eq!(stats.min, 1.0);
         assert_eq!(stats.max, 10.0);
@@ -739,9 +739,9 @@ mod tests {
 
     #[test]
     fn timing_statistics_handle_empty_input() {
-        assert_eq!(
-            TimingStatistics::from_values(std::iter::empty()),
-            TimingStatistics::default()
-        );
+        let stats = TimingStatistics::from_values(std::iter::empty::<f64>());
+        assert_eq!(stats.samples, 0);
+        assert_eq!(stats.mean, 0.0);
+        assert_eq!(stats.p95, 0.0);
     }
 }
