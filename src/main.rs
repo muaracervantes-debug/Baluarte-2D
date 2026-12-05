@@ -11,11 +11,12 @@ mod zombies;
 
 use std::{sync::Arc, time::Instant};
 
-use baluarte_2d::{Terrain, TileCoord};
+use baluarte_2d::{ChunkCoord, Terrain, TileCoord, CHUNK_SIZE};
 use glam::Vec2;
 
 use benchmark::{
-    BenchmarkContext, BenchmarkSceneInfo, BenchmarkWindowInfo, FrameSample, RenderBenchmark,
+    BenchmarkContext, BenchmarkSceneInfo, BenchmarkSuite, BenchmarkWindowInfo, FrameSample,
+    RenderBenchmark, SuiteStageConfig,
 };
 use build_menu::{BuildMenu, BuildMenuAction};
 use day_night::{DayNightCycle, NightGroupSpawn, NightWaveDirector};
@@ -62,6 +63,7 @@ struct App {
     last_title_zombie_count: Option<usize>,
     last_title_benchmark_status: Option<String>,
     render_benchmark: RenderBenchmark,
+    benchmark_suite: BenchmarkSuite,
     last_frame: Instant,
 }
 
@@ -91,26 +93,18 @@ impl Default for App {
             last_title_zombie_count: None,
             last_title_benchmark_status: None,
             render_benchmark: RenderBenchmark::default(),
+            benchmark_suite: BenchmarkSuite::default(),
             last_frame: Instant::now(),
         }
     }
 }
 
 impl App {
-    fn toggle_render_benchmark(&mut self, window: &Window, fast: bool) {
-        if self.render_benchmark.is_active() {
-            match self.render_benchmark.finish() {
-                Ok(path) => log::info!("Rendering benchmark saved to '{}'.", path.display()),
-                Err(error) => log::error!("Could not finish rendering benchmark: {error}"),
-            }
-            return;
-        }
-
-        let Some(renderer) = self.renderer.as_ref() else {
-            log::warn!("Rendering benchmark cannot start before the renderer is initialized.");
-            return;
-        };
-
+    fn benchmark_context(&self, window: &Window) -> Result<BenchmarkContext, String> {
+        let renderer = self
+            .renderer
+            .as_ref()
+            .ok_or_else(|| "O renderer ainda não foi inicializado.".to_owned())?;
         let performance = self.performance.snapshot();
         let size = window.inner_size();
         let monitor = window.current_monitor();
@@ -127,7 +121,7 @@ impl App {
                 )
             });
         let diagnostics = self.zombies.diagnostics();
-        let context = BenchmarkContext {
+        Ok(BenchmarkContext {
             system: performance.system.as_ref().into(),
             graphics: renderer.graphics_info(),
             window_at_start: BenchmarkWindowInfo {
@@ -155,8 +149,29 @@ impl App {
                 natural_spawning_suspended: true,
                 paused_at_start: self.pause_menu.is_paused(),
             },
-        };
+        })
+    }
 
+    fn toggle_render_benchmark(&mut self, window: &Window, fast: bool) {
+        if self.benchmark_suite.is_active() {
+            log::warn!("F6/F7 cannot be used while an automated benchmark suite is running.");
+            return;
+        }
+        if self.render_benchmark.is_active() {
+            match self.render_benchmark.finish() {
+                Ok(path) => log::info!("Rendering benchmark saved to '{}'.", path.display()),
+                Err(error) => log::error!("Could not finish rendering benchmark: {error}"),
+            }
+            return;
+        }
+
+        let context = match self.benchmark_context(window) {
+            Ok(context) => context,
+            Err(error) => {
+                log::warn!("Rendering benchmark cannot start: {error}");
+                return;
+            }
+        };
         match self.render_benchmark.start(context, fast) {
             Ok(()) => {
                 if fast {
@@ -166,6 +181,147 @@ impl App {
                 }
             }
             Err(error) => log::error!("Could not start rendering benchmark: {error}"),
+        }
+    }
+
+    fn toggle_benchmark_suite(&mut self, window: &Window, fast: bool) {
+        if self.benchmark_suite.is_active() {
+            log::warn!("An automated benchmark suite is already running; F8/F9 will not start another one.");
+            return;
+        }
+        if self.render_benchmark.is_active() {
+            log::warn!("Finish the manual F6/F7 capture before starting an automated suite.");
+            return;
+        }
+        if self.pause_menu.is_paused() {
+            log::warn!("Resume the game before starting the automated benchmark suite.");
+            return;
+        }
+        if self.renderer.is_none() {
+            log::warn!("The automated benchmark suite cannot start before the renderer is initialized.");
+            return;
+        }
+
+        self.stop_manual_mining();
+        self.build_menu.cancel();
+        self.input.reset();
+        self.simulation_accumulator = 0.0;
+        self.zombies.clear();
+        self.render_positions.clear();
+
+        match self.benchmark_suite.start(fast, self.player.position()) {
+            Ok(()) => log::info!(
+                "{} automated benchmark suite started. The player will explore a square route, preload terrain chunks, return to the origin and then run the population scenarios.",
+                if fast { "F8" } else { "F9" }
+            ),
+            Err(error) => log::error!("Could not start automated benchmark suite: {error}"),
+        }
+        window.request_redraw();
+    }
+
+    fn preload_benchmark_chunks(&mut self) {
+        const TILE_WORLD_UNITS: f32 = 32.0;
+        let chunk_world_units = CHUNK_SIZE as f32 * TILE_WORLD_UNITS;
+        let position = self.player.position();
+        let center = ChunkCoord::new(
+            (position.x / chunk_world_units).floor() as i32,
+            (position.y / chunk_world_units).floor() as i32,
+        );
+        for y in (center.y - 1)..=(center.y + 1) {
+            for x in (center.x - 1)..=(center.x + 1) {
+                self.terrain.ensure_chunk(ChunkCoord::new(x, y));
+            }
+        }
+    }
+
+    fn start_suite_stage(&mut self, window: &Window, stage: SuiteStageConfig) {
+        match self.set_zombie_count(stage.population) {
+            Ok(actual) if actual == stage.population => {}
+            Ok(actual) => {
+                let error = format!(
+                    "O cenário solicitou {} zumbis, mas apenas {} foram preparados.",
+                    stage.population, actual
+                );
+                log::error!("{error}");
+                if let Err(manifest_error) = self.benchmark_suite.abort(error) {
+                    log::error!("Could not save the partial suite manifest: {manifest_error}");
+                }
+                self.zombies.clear();
+                self.render_positions.clear();
+                return;
+            }
+            Err(error) => {
+                log::error!("Could not prepare suite population {}: {error}", stage.population);
+                if let Err(manifest_error) = self.benchmark_suite.abort(format!(
+                    "Falha ao preparar {} zumbis: {error}",
+                    stage.population
+                )) {
+                    log::error!("Could not save the partial suite manifest: {manifest_error}");
+                }
+                self.zombies.clear();
+                self.render_positions.clear();
+                return;
+            }
+        }
+
+        self.simulation_accumulator = 0.0;
+        let context = match self.benchmark_context(window) {
+            Ok(context) => context,
+            Err(error) => {
+                log::error!("Could not create suite benchmark context: {error}");
+                if let Err(manifest_error) = self.benchmark_suite.abort(error) {
+                    log::error!("Could not save the partial suite manifest: {manifest_error}");
+                }
+                return;
+            }
+        };
+        match self.render_benchmark.start_suite_stage(context, stage) {
+            Ok(()) => log::info!(
+                "{} scenario {}/{} started: {} zombies, {:.0}s warm-up + {:.0}s measurement.",
+                stage.trigger,
+                stage.index,
+                stage.total,
+                stage.population,
+                stage.warmup_seconds,
+                stage.measurement_seconds
+            ),
+            Err(error) => {
+                log::error!("Could not start automated benchmark scenario: {error}");
+                if let Err(manifest_error) = self.benchmark_suite.abort(error) {
+                    log::error!("Could not save the partial suite manifest: {manifest_error}");
+                }
+            }
+        }
+    }
+
+    fn on_suite_scenario_completed(&mut self, window: &Window, report_path: std::path::PathBuf) {
+        match self.benchmark_suite.complete_scenario(report_path.clone()) {
+            Ok(Some(manifest_path)) => {
+                log::info!(
+                    "Automated benchmark suite completed. Manifest saved to '{}'.",
+                    manifest_path.display()
+                );
+            }
+            Ok(None) => {
+                log::info!(
+                    "Benchmark scenario report saved to '{}'.",
+                    report_path.display()
+                );
+                if let Some(stage) = self.benchmark_suite.take_next_stage() {
+                    self.start_suite_stage(window, stage);
+                } else {
+                    log::error!("The next automated benchmark scenario could not be scheduled.");
+                    if let Err(error) = self.benchmark_suite.abort("Falha ao agendar o próximo cenário.") {
+                        log::error!("Could not save the partial suite manifest: {error}");
+                    }
+                }
+            }
+            Err(error) => {
+                log::error!("Could not advance automated benchmark suite: {error}");
+                if let Err(manifest_error) = self.benchmark_suite.abort(error) {
+                    log::error!("Could not save the partial suite manifest: {manifest_error}");
+                }
+            }
         }
     }
 
@@ -454,7 +610,19 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => {
-                if self.render_benchmark.is_active() {
+                if self.benchmark_suite.is_active() {
+                    if self.render_benchmark.is_active() {
+                        match self.render_benchmark.finish() {
+                            Ok(path) => log::info!("Partial suite scenario saved to '{}'.", path.display()),
+                            Err(error) => log::warn!("Could not save partial suite scenario: {error}"),
+                        }
+                    }
+                    match self.benchmark_suite.abort("O jogo foi fechado antes do fim da bateria.") {
+                        Ok(Some(path)) => log::info!("Partial benchmark suite manifest saved to '{}'.", path.display()),
+                        Ok(None) => {}
+                        Err(error) => log::warn!("Could not save partial suite manifest: {error}"),
+                    }
+                } else if self.render_benchmark.is_active() {
                     match self.render_benchmark.finish() {
                         Ok(path) => log::info!(
                             "Partial rendering benchmark saved before exit to '{}'.",
@@ -477,6 +645,15 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     let pressed = event.state == ElementState::Pressed;
+
+                    if (key == KeyCode::F8 || key == KeyCode::F9) && pressed && !event.repeat {
+                        self.toggle_benchmark_suite(&window, key == KeyCode::F8);
+                        return;
+                    }
+
+                    if self.benchmark_suite.is_active() {
+                        return;
+                    }
 
                     if key == KeyCode::Escape && pressed && !event.repeat {
                         self.stop_manual_mining();
@@ -541,6 +718,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
+                if self.benchmark_suite.is_active() {
+                    return;
+                }
                 let cursor = Vec2::new(position.x as f32, position.y as f32);
                 self.pause_menu.set_cursor_position(cursor);
                 self.build_menu.set_cursor_position(cursor);
@@ -550,6 +730,9 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } => {
+                if self.benchmark_suite.is_active() {
+                    return;
+                }
                 let size = window.inner_size();
                 let viewport = Vec2::new(size.width as f32, size.height as f32);
                 self.mouse_left_held = true;
@@ -572,13 +755,17 @@ impl ApplicationHandler for App {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
-            } => self.stop_manual_mining(),
+            } => {
+                if !self.benchmark_suite.is_active() {
+                    self.stop_manual_mining();
+                }
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
             } => {
-                if !self.pause_menu.is_paused() {
+                if !self.benchmark_suite.is_active() && !self.pause_menu.is_paused() {
                     let size = window.inner_size();
                     let viewport = Vec2::new(size.width as f32, size.height as f32);
                     let action = self.build_menu.right_click(viewport, &self.camera);
@@ -586,7 +773,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if !self.pause_menu.is_paused() {
+                if !self.benchmark_suite.is_active() && !self.pause_menu.is_paused() {
                     let amount = match delta {
                         MouseScrollDelta::LineDelta(_, vertical) => vertical,
                         MouseScrollDelta::PixelDelta(position) => position.y as f32 / 100.0,
@@ -601,6 +788,8 @@ impl ApplicationHandler for App {
             WindowEvent::Occluded(false) => window.request_redraw(),
             WindowEvent::RedrawRequested => {
                 let benchmark_active = self.render_benchmark.is_active();
+                let suite_active = self.benchmark_suite.is_active();
+                let benchmark_locked = benchmark_active || suite_active;
                 let frame_started = benchmark_active.then(Instant::now);
                 let now = Instant::now();
                 // Keep both actual redraw intervals and clamped simulation delta:
@@ -627,12 +816,32 @@ impl ApplicationHandler for App {
 
                 if !self.pause_menu.is_paused() {
                     let player_started = benchmark_active.then(Instant::now);
-                    self.player.update(self.input.direction(), frame_delta);
+                    if self.benchmark_suite.is_preloading() {
+                        let next_position = self.benchmark_suite.advance_preload_route(
+                            self.player.position(),
+                            frame_delta,
+                        );
+                        self.player.set_position(next_position);
+                        self.preload_benchmark_chunks();
+                        if self.benchmark_suite.is_settling() {
+                            self.benchmark_suite
+                                .set_preload_chunk_count(self.terrain.chunk_count());
+                        }
+                    } else if !suite_active {
+                        self.player.update(self.input.direction(), frame_delta);
+                    }
                     self.camera.follow(self.player.position());
                     frame_sample.player_camera_ms = elapsed_ms(player_started);
 
+                    if self.benchmark_suite.is_settling() {
+                        self.benchmark_suite.advance_settling(frame_delta);
+                    }
+                    if let Some(stage) = self.benchmark_suite.take_next_stage() {
+                        self.start_suite_stage(&window, stage);
+                    }
+
                     let clock_started = benchmark_active.then(Instant::now);
-                    if !benchmark_active {
+                    if !benchmark_locked {
                         self.day_night.update(elapsed_seconds as f32);
                         let night_groups = self.night_wave_director.update(
                             frame_delta,
@@ -730,7 +939,14 @@ impl ApplicationHandler for App {
 
                 let current_minute = self.day_night.time_of_day_minutes();
                 let zombie_count = self.zombies.len();
-                let benchmark_status = self.render_benchmark.status_text();
+                let benchmark_status = match (
+                    self.benchmark_suite.status_text(),
+                    self.render_benchmark.status_text(),
+                ) {
+                    (Some(suite), Some(capture)) => Some(format!("{suite} | {capture}")),
+                    (Some(suite), None) => Some(suite),
+                    (None, capture) => capture,
+                };
                 if self.last_title_minute != Some(current_minute)
                     || self.last_title_zombie_count != Some(zombie_count)
                     || self.last_title_benchmark_status != benchmark_status
@@ -741,7 +957,7 @@ impl ApplicationHandler for App {
                         .map(|status| format!(" | {status}"))
                         .unwrap_or_default();
                     window.set_title(&format!(
-                        "Baluarte 2D | {} | {} | Zumbis: {} | E: construir | Z: +1000 | X: limpar | F6: completo | F7: rápido{}",
+                        "Baluarte 2D | {} | {} | Zumbis: {} | E: construir | Z: +1000 | X: limpar | F6: completo | F7: rápido | F8: bateria rápida | F9: bateria completa{}",
                         self.day_night.time_string(),
                         self.day_night.period().label(),
                         zombie_count,
@@ -834,12 +1050,23 @@ impl ApplicationHandler for App {
                         render_metrics.gpu_timing,
                     ) {
                         match result {
-                            Ok(path) => log::info!(
-                                "Rendering benchmark completed and saved to '{}'.",
-                                path.display()
-                            ),
+                            Ok(path) => {
+                                if self.benchmark_suite.is_active() {
+                                    self.on_suite_scenario_completed(&window, path);
+                                } else {
+                                    log::info!(
+                                        "Rendering benchmark completed and saved to '{}'.",
+                                        path.display()
+                                    );
+                                }
+                            }
                             Err(error) => {
-                                log::error!("Rendering benchmark report failed: {error}")
+                                log::error!("Rendering benchmark report failed: {error}");
+                                if self.benchmark_suite.is_active() {
+                                    if let Err(manifest_error) = self.benchmark_suite.abort(error) {
+                                        log::error!("Could not save partial suite manifest: {manifest_error}");
+                                    }
+                                }
                             }
                         }
                     }

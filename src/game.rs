@@ -64,6 +64,11 @@ impl Player {
         self.position
     }
 
+    /// Sets the world position for deterministic scripted movement (benchmark setup).
+    pub fn set_position(&mut self, position: Vec2) {
+        self.position = position;
+    }
+
     pub fn size(&self) -> f32 {
         self.size
     }
