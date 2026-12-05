@@ -15,8 +15,8 @@ use baluarte_2d::{ChunkCoord, Terrain, TileCoord, CHUNK_SIZE};
 use glam::Vec2;
 
 use benchmark::{
-    write_standalone_report, BenchmarkContext, BenchmarkReport, BenchmarkSceneInfo,
-    BenchmarkSuite, BenchmarkWindowInfo, FrameSample, RenderBenchmark, SuiteStageConfig,
+    write_standalone_report, BenchmarkContext, BenchmarkReport, BenchmarkSceneInfo, BenchmarkSuite,
+    BenchmarkWindowInfo, FrameSample, RenderBenchmark, SuiteStageConfig,
 };
 use build_menu::{BuildMenu, BuildMenuAction};
 use day_night::{DayNightCycle, NightGroupSpawn, NightWaveDirector};

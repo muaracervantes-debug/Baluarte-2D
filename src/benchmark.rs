@@ -276,7 +276,9 @@ impl BenchmarkSuite {
                 || report.capture.scenario_index != Some(expected_index)
                 || report.capture.scenario_population != Some(expected_population)
             {
-                return Err("O relatório recebido não corresponde ao cenário atual da bateria.".to_owned());
+                return Err(
+                    "O relatório recebido não corresponde ao cenário atual da bateria.".to_owned(),
+                );
             }
 
             session.scenarios.push(SuiteScenarioRecord {
@@ -1026,7 +1028,10 @@ fn build_report(session: BenchmarkSession) -> BenchmarkReport {
 pub fn write_standalone_report(report: BenchmarkReport) -> Result<PathBuf, String> {
     let mode = report.capture.mode;
     if mode.starts_with("suite-") {
-        return Err("Relatórios das baterias F8/F9 devem ser salvos no JSON unificado da bateria.".to_owned());
+        return Err(
+            "Relatórios das baterias F8/F9 devem ser salvos no JSON unificado da bateria."
+                .to_owned(),
+        );
     }
 
     let base = env::current_exe()
@@ -1494,16 +1499,14 @@ mod tests {
                 current["completed"],
                 index + 1 == FAST_SUITE_POPULATIONS.len()
             );
-            assert_eq!(
-                current["scenarios"][index]["zombie_population"],
-                population
-            );
+            assert_eq!(current["scenarios"][index]["zombie_population"], population);
             assert_eq!(
                 current["scenarios"][index]["benchmark_report"]["capture"]["scenario_index"],
                 index + 1
             );
             assert_eq!(
-                current["scenarios"][index]["benchmark_report"]["frame_samples"][0]["zombie_population"],
+                current["scenarios"][index]["benchmark_report"]["frame_samples"][0]
+                    ["zombie_population"],
                 population
             );
 
