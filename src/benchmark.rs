@@ -488,7 +488,7 @@ fn summarize(
         TimingStatistics::from_values(frames.iter().map(select))
     };
     let mut timings = BTreeMap::new();
-    for (name, select) in [
+    let stages: [(&str, fn(&FrameSample) -> f64); 30] = [
         ("frame_delta_ms", |f: &FrameSample| f.frame_delta_ms),
         ("frame_cpu_ms", |f: &FrameSample| f.frame_cpu_ms),
         ("player_camera_ms", |f: &FrameSample| f.player_camera_ms),
@@ -519,7 +519,8 @@ fn summarize(
         ("buffer_upload_ms", |f: &FrameSample| f.buffer_upload_ms),
         ("command_encode_submit_ms", |f: &FrameSample| f.command_encode_submit_ms),
         ("present_call_ms", |f: &FrameSample| f.present_call_ms),
-    ] {
+    ];
+    for (name, select) in stages {{
         timings.insert(name.to_owned(), collect(select));
     }
     timings.insert(
