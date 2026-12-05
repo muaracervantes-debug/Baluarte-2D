@@ -641,8 +641,10 @@ impl ApplicationHandler for App {
                 if self.benchmark_suite.is_active() {
                     if self.render_benchmark.is_active() {
                         match self.render_benchmark.finish() {
-                            Ok(path) => {
-                                log::info!("Partial suite scenario saved to '{}'.", path.display())
+                            Ok(_report) => {
+                                log::info!(
+                                    "Partial suite scenario capture stopped; completed scenarios remain in the suite manifest."
+                                )
                             }
                             Err(error) => {
                                 log::warn!("Could not save partial suite scenario: {error}")
@@ -662,10 +664,15 @@ impl ApplicationHandler for App {
                     }
                 } else if self.render_benchmark.is_active() {
                     match self.render_benchmark.finish() {
-                        Ok(path) => log::info!(
-                            "Partial rendering benchmark saved before exit to '{}'.",
-                            path.display()
-                        ),
+                        Ok(report) => match write_standalone_report(report) {
+                            Ok(path) => log::info!(
+                                "Partial rendering benchmark saved before exit to '{}'.",
+                                path.display()
+                            ),
+                            Err(error) => log::warn!(
+                                "Could not save the rendering benchmark before exit: {error}"
+                            ),
+                        },
                         Err(error) => log::warn!(
                             "Could not save the rendering benchmark before exit: {error}"
                         ),
