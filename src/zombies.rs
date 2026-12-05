@@ -945,14 +945,9 @@ impl ZombieCrowd {
         self.alive[index] = 0;
         self.alive_count = self.alive_count.saturating_sub(1);
 
-        let bucket_cell = Self::spatial_cell(killed_position);
-        if let Some(bucket) = self.spatial_buckets.get_mut(&bucket_cell) {
-            bucket.retain(|&other_index| other_index != index);
-        }
-
-        // Do not relocate zombie arrays while a turret is iterating over
-        // multiple projectile hits in this simulation step. Compaction is
-        // deferred to the beginning of the next crowd update.
+        // Keep the spatial hash and dense arrays untouched during turret
+        // projectile processing. Queries already skip dead slots via alive[];
+        // the next normal crowd update rebuilds the hash and compacts safely.
         killed_position
     }
 
@@ -2450,10 +2445,15 @@ mod tests {
         );
 
         // Turret projectile processing can safely continue: storage indices
-        // remain stable until the crowd reaches its next update boundary.
+        // and the spatial hash remain stable until the next update boundary.
         assert_eq!(crowd.len(), 0);
         assert_eq!(crowd.positions.len(), 1);
         assert_eq!(crowd.alive[0], 0);
+        assert_eq!(
+            crowd.kill_zombie_intersecting_segment(target, target, 1.0),
+            None,
+            "a projectile must not hit the already-dead zombie again"
+        );
 
         crowd.update(0.05, Vec2::ZERO);
 
