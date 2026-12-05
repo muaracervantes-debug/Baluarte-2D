@@ -15,7 +15,7 @@ use baluarte_2d::{Terrain, TileCoord};
 use glam::Vec2;
 
 use benchmark::{
-    BenchmarkContext, BenchmarkGameInfo, BenchmarkWindowInfo, FrameSample, RenderBenchmark,
+    BenchmarkContext, BenchmarkSceneInfo, BenchmarkWindowInfo, FrameSample, RenderBenchmark,
 };
 use build_menu::{BuildMenu, BuildMenuAction};
 use day_night::{DayNightCycle, NightGroupSpawn, NightWaveDirector};
@@ -140,7 +140,7 @@ impl App {
                 monitor_height,
                 monitor_refresh_hz,
             },
-            scene_at_start: BenchmarkGameInfo {
+            scene_at_start: BenchmarkSceneInfo {
                 zombie_population: self.zombies.len(),
                 horde_count: self.zombies.horde_count(),
                 spatial_bucket_count: diagnostics.spatial_bucket_count,
