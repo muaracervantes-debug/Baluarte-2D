@@ -126,6 +126,10 @@ impl NavigationGrid {
         self.blocked.is_empty() || !self.blocked.contains(&cell)
     }
 
+    fn has_obstacles(&self) -> bool {
+        !self.blocked.is_empty()
+    }
+
     /// Checks the navigation cells between two points using integer Bresenham.
     /// Direct steering is allowed only when no solid cell lies along the segment.
     fn has_clear_line(&self, start: NavCell, end: NavCell) -> bool {
@@ -1307,32 +1311,43 @@ impl ZombieCrowd {
         let mut diagnostics = ZombieFrameDiagnostics::default();
         let target_cell = NavCell::from_world(target);
         let flow_anchor = target_cell.flow_anchor();
+        let has_navigation_obstacles = self.navigation.has_obstacles();
 
-        // Keep a tiny LRU cache of destination fields. Player movement inside a
-        // 2x2-cell sector reuses the current field; revisiting a recent sector
-        // restores its field without running reverse Dijkstra again.
-        let flow_started = Instant::now();
-        if let Some(cached_index) = self
-            .flow_fields
-            .iter()
-            .position(|field| !field.is_stale(flow_anchor, &self.navigation))
-        {
-            diagnostics.flow_field_cache_hit = true;
-            if cached_index != 0 {
-                let cached = self
-                    .flow_fields
-                    .remove(cached_index)
-                    .expect("cache index exists");
-                self.flow_fields.push_front(cached);
+        // On an open map the shortest path is always the direct segment to the
+        // current target. Building grid gradients and hierarchical routes in
+        // this case creates artificial lanes and sends zombies toward the
+        // coarse flow-field anchor instead of the actual player position.
+        if has_navigation_obstacles {
+            // Keep a tiny LRU cache of destination fields. Player movement
+            // inside the target sector reuses the current field.
+            let flow_started = Instant::now();
+            if let Some(cached_index) = self
+                .flow_fields
+                .iter()
+                .position(|field| !field.is_stale(flow_anchor, &self.navigation))
+            {
+                diagnostics.flow_field_cache_hit = true;
+                if cached_index != 0 {
+                    let cached = self
+                        .flow_fields
+                        .remove(cached_index)
+                        .expect("cache index exists");
+                    self.flow_fields.push_front(cached);
+                }
+            } else {
+                self.flow_fields
+                    .push_front(FlowField::build(flow_anchor, &self.navigation));
+                while self.flow_fields.len() > FLOW_FIELD_CACHE_CAPACITY {
+                    self.flow_fields.pop_back();
+                }
             }
+            diagnostics.flow_field_ms = flow_started.elapsed().as_secs_f64() * 1_000.0;
         } else {
-            self.flow_fields
-                .push_front(FlowField::build(flow_anchor, &self.navigation));
-            while self.flow_fields.len() > FLOW_FIELD_CACHE_CAPACITY {
-                self.flow_fields.pop_back();
-            }
+            // There is no obstacle to route around, so do not keep or rebuild
+            // pathfinding data that the steering pass cannot use.
+            self.flow_fields.clear();
+            self.portal_flow_fields.clear();
         }
-        diagnostics.flow_field_ms = flow_started.elapsed().as_secs_f64() * 1_000.0;
 
         let tick = self.simulation_tick;
         self.simulation_tick = self.simulation_tick.wrapping_add(1);
@@ -1346,110 +1361,106 @@ impl ZombieCrowd {
         self.collision_due.resize(zombie_count, 0);
         // Invalidate topology-dependent caches before borrowing the active field.
         self.invalidate_navigation_caches();
-        // Only zombies outside the detailed field need hierarchical routing.
-        // Zombies sharing a connected sector component reuse the same next portal.
-        let main_field_origin = self
-            .flow_fields
-            .front()
-            .expect("flow field cache was initialized")
-            .origin;
-        let route_started = Instant::now();
-        let goal_cell = self
-            .flow_fields
-            .front()
-            .expect("flow field cache was initialized")
-            .goal_cell
-            .unwrap_or(flow_anchor);
-        let goal_node = self
-            .sector_navigator
-            .node_for_cell(goal_cell, &self.navigation);
-        let mut source_nodes = Vec::with_capacity(zombie_count);
-        let mut route_waypoints: HashMap<SectorNode, Option<Vec2>> = HashMap::new();
 
-        for (index, position) in self.positions.iter().enumerate() {
-            if self.alive[index] == 0 {
-                source_nodes.push(None);
-                continue;
-            }
-            let source_cell = NavCell::from_world(*position);
-            if FlowField::index_in(main_field_origin, source_cell).is_some() {
-                source_nodes.push(None);
-                continue;
-            }
-            let source_node = self
-                .sector_navigator
-                .node_for_cell(source_cell, &self.navigation);
-            if let (Some(source_node), Some(goal_node)) = (source_node, goal_node) {
-                if !route_waypoints.contains_key(&source_node) {
-                    let key = (source_node, goal_node);
-                    let waypoint = if let Some(cached) = self.sector_route_cache.get(&key) {
-                        diagnostics.route_cache_hits += 1;
-                        *cached
-                    } else {
-                        diagnostics.route_cache_misses += 1;
-                        let calculated = self.sector_navigator.route_waypoint(
-                            source_node,
-                            goal_node,
-                            goal_cell,
-                            &self.navigation,
-                        );
-                        if self.sector_route_cache.len() >= SECTOR_ROUTE_CACHE_CAPACITY {
-                            self.sector_route_cache.clear();
-                        }
-                        self.sector_route_cache.insert(key, calculated);
-                        calculated
-                    };
-                    route_waypoints.insert(source_node, waypoint);
-                }
-            }
-            source_nodes.push(source_node);
-        }
-        diagnostics.route_planning_ms = route_started.elapsed().as_secs_f64() * 1_000.0;
-        diagnostics.source_sector_count = route_waypoints.len();
-        for source_node in source_nodes.iter().flatten() {
-            if route_waypoints
-                .get(source_node)
-                .copied()
-                .flatten()
-                .is_none()
-            {
-                diagnostics.unresolved_source_zombies += 1;
-            }
-        }
-
-        // Build/reuse one local flow field per distinct next portal. This lets
-        // distant zombies follow obstacle-aware gradients instead of steering
-        // in a straight line through walls toward the portal.
-        let portal_started = Instant::now();
+        let mut source_nodes = vec![None; zombie_count];
         let mut portal_targets: HashMap<SectorNode, NavCell> = HashMap::new();
-        for (&source_node, waypoint) in &route_waypoints {
-            if let Some(waypoint) = waypoint {
-                let portal_cell = NavCell::from_world(*waypoint);
-                portal_targets.insert(source_node, portal_cell);
-                if self.ensure_portal_flow_field(portal_cell) {
-                    diagnostics.portal_cache_hits += 1;
-                } else {
-                    diagnostics.portal_cache_misses += 1;
+
+        if has_navigation_obstacles {
+            // Only zombies outside the detailed field need hierarchical routing.
+            // Zombies sharing a connected sector component reuse the same portal.
+            let main_field_origin = self
+                .flow_fields
+                .front()
+                .expect("obstacle navigation requires a destination flow field")
+                .origin;
+            let route_started = Instant::now();
+            let goal_cell = self
+                .flow_fields
+                .front()
+                .expect("obstacle navigation requires a destination flow field")
+                .goal_cell
+                .unwrap_or(flow_anchor);
+            let goal_node = self
+                .sector_navigator
+                .node_for_cell(goal_cell, &self.navigation);
+            let mut route_waypoints: HashMap<SectorNode, Option<Vec2>> = HashMap::new();
+
+            for (index, position) in self.positions.iter().enumerate() {
+                if self.alive[index] == 0 {
+                    continue;
+                }
+                let source_cell = NavCell::from_world(*position);
+                if FlowField::index_in(main_field_origin, source_cell).is_some() {
+                    continue;
+                }
+                let source_node = self
+                    .sector_navigator
+                    .node_for_cell(source_cell, &self.navigation);
+                if let (Some(source_node), Some(goal_node)) = (source_node, goal_node) {
+                    if !route_waypoints.contains_key(&source_node) {
+                        let key = (source_node, goal_node);
+                        let waypoint = if let Some(cached) = self.sector_route_cache.get(&key) {
+                            diagnostics.route_cache_hits += 1;
+                            *cached
+                        } else {
+                            diagnostics.route_cache_misses += 1;
+                            let calculated = self.sector_navigator.route_waypoint(
+                                source_node,
+                                goal_node,
+                                goal_cell,
+                                &self.navigation,
+                            );
+                            if self.sector_route_cache.len() >= SECTOR_ROUTE_CACHE_CAPACITY {
+                                self.sector_route_cache.clear();
+                            }
+                            self.sector_route_cache.insert(key, calculated);
+                            calculated
+                        };
+                        route_waypoints.insert(source_node, waypoint);
+                    }
+                }
+                source_nodes[index] = source_node;
+            }
+            diagnostics.route_planning_ms = route_started.elapsed().as_secs_f64() * 1_000.0;
+            diagnostics.source_sector_count = route_waypoints.len();
+            for source_node in source_nodes.iter().flatten() {
+                if route_waypoints
+                    .get(source_node)
+                    .copied()
+                    .flatten()
+                    .is_none()
+                {
+                    diagnostics.unresolved_source_zombies += 1;
                 }
             }
+
+            // Build/reuse one local flow field per distinct next portal so
+            // distant zombies follow obstacle-aware gradients.
+            let portal_started = Instant::now();
+            for (&source_node, waypoint) in &route_waypoints {
+                if let Some(waypoint) = waypoint {
+                    let portal_cell = NavCell::from_world(*waypoint);
+                    portal_targets.insert(source_node, portal_cell);
+                    if self.ensure_portal_flow_field(portal_cell) {
+                        diagnostics.portal_cache_hits += 1;
+                    } else {
+                        diagnostics.portal_cache_misses += 1;
+                    }
+                }
+            }
+            diagnostics.portal_flow_build_ms = portal_started.elapsed().as_secs_f64() * 1_000.0;
+            diagnostics.distinct_portal_count = portal_targets.len();
         }
-        diagnostics.portal_flow_build_ms = portal_started.elapsed().as_secs_f64() * 1_000.0;
-        diagnostics.distinct_portal_count = portal_targets.len();
 
         // Steering decisions are staggered across ticks by stable zombie index.
-        // Rayon reuses a persistent worker pool; no operating-system threads are
-        // created on every simulation tick. Workers read immutable snapshots and
-        // write only to disjoint output slices.
+        // Rayon reuses a persistent worker pool; workers write disjoint slices.
         let parallel = zombie_count >= PARALLEL_MIN_ZOMBIES;
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
         let structure_targets = &self.structure_targets;
         let spatial_buckets = &self.spatial_buckets;
-        let flow_field = self
-            .flow_fields
-            .front()
-            .expect("flow field cache was initialized");
+        let flow_field = self.flow_fields.front();
         let portal_flow_fields = &self.portal_flow_fields;
         let navigation = &self.navigation;
 
@@ -1485,29 +1496,29 @@ impl ZombieCrowd {
                             continue;
                         }
 
-                        let mut desired = if special_target {
+                        let mut desired = if special_target || !has_navigation_obstacles {
                             to_target.normalize_or_zero()
-                        } else if FlowField::index_in(
-                            flow_field.origin,
-                            NavCell::from_world(position),
-                        )
-                        .is_some()
-                        {
-                            flow_field.sample_direction(position)
                         } else {
-                            source_nodes[index]
-                                .and_then(|node| portal_targets.get(&node).copied())
-                                .map(|portal| {
-                                    portal_flow_fields
-                                        .iter()
-                                        .find(|field| field.target_cell == portal)
-                                        .map(|field| field.sample_direction(position))
-                                        .unwrap_or_else(|| {
-                                            (SectorNavigator::cell_center(portal) - position)
-                                                .normalize_or_zero()
-                                        })
-                                })
-                                .unwrap_or(Vec2::ZERO)
+                            let field = flow_field.expect("obstacle navigation has a flow field");
+                            if FlowField::index_in(field.origin, NavCell::from_world(position))
+                                .is_some()
+                            {
+                                field.sample_direction(position)
+                            } else {
+                                source_nodes[index]
+                                    .and_then(|node| portal_targets.get(&node).copied())
+                                    .map(|portal| {
+                                        portal_flow_fields
+                                            .iter()
+                                            .find(|field| field.target_cell == portal)
+                                            .map(|field| field.sample_direction(position))
+                                            .unwrap_or_else(|| {
+                                                (SectorNavigator::cell_center(portal) - position)
+                                                    .normalize_or_zero()
+                                            })
+                                    })
+                                    .unwrap_or_else(|| to_target.normalize_or_zero())
+                            }
                         };
                         if !special_target
                             && (NavCell::from_world(position) == target_cell
@@ -1549,26 +1560,27 @@ impl ZombieCrowd {
                     continue;
                 }
 
-                let mut desired = if special_target {
+                let mut desired = if special_target || !has_navigation_obstacles {
                     to_target.normalize_or_zero()
-                } else if FlowField::index_in(flow_field.origin, NavCell::from_world(position))
-                    .is_some()
-                {
-                    flow_field.sample_direction(position)
                 } else {
-                    source_nodes[index]
-                        .and_then(|node| portal_targets.get(&node).copied())
-                        .map(|portal| {
-                            portal_flow_fields
-                                .iter()
-                                .find(|field| field.target_cell == portal)
-                                .map(|field| field.sample_direction(position))
-                                .unwrap_or_else(|| {
-                                    (SectorNavigator::cell_center(portal) - position)
-                                        .normalize_or_zero()
-                                })
-                        })
-                        .unwrap_or(Vec2::ZERO)
+                    let field = flow_field.expect("obstacle navigation has a flow field");
+                    if FlowField::index_in(field.origin, NavCell::from_world(position)).is_some() {
+                        field.sample_direction(position)
+                    } else {
+                        source_nodes[index]
+                            .and_then(|node| portal_targets.get(&node).copied())
+                            .map(|portal| {
+                                portal_flow_fields
+                                    .iter()
+                                    .find(|field| field.target_cell == portal)
+                                    .map(|field| field.sample_direction(position))
+                                    .unwrap_or_else(|| {
+                                        (SectorNavigator::cell_center(portal) - position)
+                                            .normalize_or_zero()
+                                    })
+                            })
+                            .unwrap_or_else(|| to_target.normalize_or_zero())
+                    }
                 };
                 if !special_target
                     && (NavCell::from_world(position) == target_cell
@@ -2276,6 +2288,31 @@ mod tests {
 
         assert!(after_first_tick < 2_000.0);
         assert!(crowd.positions[0].x < after_first_tick);
+    }
+
+    #[test]
+    fn open_navigation_steers_directly_to_the_actual_target() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+
+        // This target shares an 8x8-cell cache sector with its anchor, but is
+        // deliberately far from the anchor's center.
+        let start = Vec2::new(700.0, 600.0);
+        let target = Vec2::new(255.0, 10.0);
+        crowd.positions[0] = start;
+        crowd.previous_positions[0] = start;
+        crowd.rebuild_spatial_hash();
+
+        crowd.update(0.05, target);
+
+        let expected = (target - start).normalize();
+        let actual = crowd.velocities[0].normalize();
+        assert!(
+            actual.dot(expected) > 0.9999,
+            "open-map steering should point at the actual target; expected {expected:?}, got {actual:?}"
+        );
+        assert!(crowd.flow_fields.is_empty());
+        assert!(crowd.portal_flow_fields.is_empty());
     }
 
     #[test]
