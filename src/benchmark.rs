@@ -1239,10 +1239,7 @@ mod tests {
     #[test]
     fn automated_suite_population_lists_and_capture_durations_are_fixed() {
         assert_eq!(FAST_SUITE_POPULATIONS, &[0, 1_000, 10_000, 100_000]);
-        assert_eq!(
-            FULL_SUITE_POPULATIONS,
-            &[0, 1_000, 10_000, 50_000, 100_000]
-        );
+        assert_eq!(FULL_SUITE_POPULATIONS, &[0, 1_000, 10_000, 50_000, 100_000]);
         assert_eq!(FAST_SUITE_WARMUP_SECONDS, 5.0);
         assert_eq!(FAST_SUITE_MEASURE_SECONDS, 15.0);
         assert_eq!(FULL_SUITE_WARMUP_SECONDS, 10.0);
