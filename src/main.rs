@@ -15,8 +15,8 @@ use baluarte_2d::{ChunkCoord, Terrain, TileCoord, CHUNK_SIZE};
 use glam::Vec2;
 
 use benchmark::{
-    BenchmarkContext, BenchmarkSceneInfo, BenchmarkSuite, BenchmarkWindowInfo, FrameSample,
-    RenderBenchmark, SuiteStageConfig,
+    write_standalone_report, BenchmarkContext, BenchmarkReport, BenchmarkSceneInfo,
+    BenchmarkSuite, BenchmarkWindowInfo, FrameSample, RenderBenchmark, SuiteStageConfig,
 };
 use build_menu::{BuildMenu, BuildMenuAction};
 use day_night::{DayNightCycle, NightGroupSpawn, NightWaveDirector};
@@ -159,7 +159,12 @@ impl App {
         }
         if self.render_benchmark.is_active() {
             match self.render_benchmark.finish() {
-                Ok(path) => log::info!("Rendering benchmark saved to '{}'.", path.display()),
+                Ok(report) => match write_standalone_report(report) {
+                    Ok(path) => {
+                        log::info!("Rendering benchmark saved to '{}'.", path.display())
+                    }
+                    Err(error) => log::error!("Could not save rendering benchmark: {error}"),
+                },
                 Err(error) => log::error!("Could not finish rendering benchmark: {error}"),
             }
             return;
@@ -313,11 +318,11 @@ impl App {
         self.simulation_accumulator = 0.0;
     }
 
-    fn on_suite_scenario_completed(&mut self, window: &Window, report_path: std::path::PathBuf) {
+    fn on_suite_scenario_completed(&mut self, window: &Window, report: BenchmarkReport) {
         // Every finished population is removed before the next one starts.
         // After the last scenario this leaves the game screen completely clear.
         self.clear_benchmark_zombies();
-        match self.benchmark_suite.complete_scenario(report_path.clone()) {
+        match self.benchmark_suite.complete_scenario(report) {
             Ok(Some(manifest_path)) => {
                 log::info!(
                     "Automated benchmark suite completed. Manifest saved to '{}'.",
@@ -325,10 +330,7 @@ impl App {
                 );
             }
             Ok(None) => {
-                log::info!(
-                    "Benchmark scenario report saved to '{}'.",
-                    report_path.display()
-                );
+                log::info!("Benchmark scenario metrics embedded in the unified suite JSON.");
                 if let Some(stage) = self.benchmark_suite.take_next_stage() {
                     self.start_suite_stage(window, stage);
                 } else {
@@ -1091,14 +1093,19 @@ impl ApplicationHandler for App {
                         render_metrics.gpu_timing,
                     ) {
                         match result {
-                            Ok(path) => {
+                            Ok(report) => {
                                 if self.benchmark_suite.is_active() {
-                                    self.on_suite_scenario_completed(&window, path);
+                                    self.on_suite_scenario_completed(&window, report);
                                 } else {
-                                    log::info!(
-                                        "Rendering benchmark completed and saved to '{}'.",
-                                        path.display()
-                                    );
+                                    match write_standalone_report(report) {
+                                        Ok(path) => log::info!(
+                                            "Rendering benchmark completed and saved to '{}'.",
+                                            path.display()
+                                        ),
+                                        Err(error) => log::error!(
+                                            "Could not save rendering benchmark: {error}"
+                                        ),
+                                    }
                                 }
                             }
                             Err(error) => {

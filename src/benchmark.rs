@@ -74,17 +74,18 @@ enum SuitePhase {
     Capturing,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 struct SuiteScenarioRecord {
     index: usize,
-    population: usize,
+    scenario_name: String,
+    zombie_population: usize,
     status: &'static str,
-    report_file: Option<String>,
+    benchmark_report: Option<BenchmarkReport>,
     error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
-struct BenchmarkSuiteManifest {
+struct BenchmarkSuiteManifest<'a> {
     schema_version: u32,
     project: &'static str,
     suite_id: u128,
@@ -93,13 +94,16 @@ struct BenchmarkSuiteManifest {
     started_at_unix_ms: u128,
     finished_at_unix_ms: u128,
     completed: bool,
+    scenario_count_expected: usize,
+    scenario_count_completed: usize,
+    report_layout: &'static str,
     warmup_seconds_per_scenario: f64,
     measurement_seconds_per_scenario: f64,
     populations: Vec<usize>,
     preload_route_side_world_units: f32,
     settle_seconds_before_first_scenario: f32,
     loaded_chunks_after_preload: Option<usize>,
-    scenarios: Vec<SuiteScenarioRecord>,
+    scenarios: &'a [SuiteScenarioRecord],
     error: Option<String>,
 }
 
@@ -252,38 +256,56 @@ impl BenchmarkSuite {
         })
     }
 
-    /// Records a completed scenario. Returns the manifest path after the last one.
-    pub fn complete_scenario(&mut self, report_path: PathBuf) -> Result<Option<PathBuf>, String> {
-        let session = self
-            .session
-            .as_mut()
-            .ok_or_else(|| "A bateria automatizada não está ativa.".to_owned())?;
-        if session.phase != SuitePhase::Capturing {
-            return Err("A bateria não estava aguardando um cenário.".to_owned());
+    /// Embeds a completed scenario's full metrics in the suite JSON.
+    pub fn complete_scenario(
+        &mut self,
+        report: BenchmarkReport,
+    ) -> Result<Option<PathBuf>, String> {
+        let (is_final, manifest_path) = {
+            let session = self
+                .session
+                .as_mut()
+                .ok_or_else(|| "A bateria automatizada não está ativa.".to_owned())?;
+            if session.phase != SuitePhase::Capturing {
+                return Err("A bateria não estava aguardando um cenário.".to_owned());
+            }
+
+            let expected_index = session.stage_index + 1;
+            let expected_population = session.populations[session.stage_index];
+            if report.capture.suite_id != Some(session.suite_id)
+                || report.capture.scenario_index != Some(expected_index)
+                || report.capture.scenario_population != Some(expected_population)
+            {
+                return Err("O relatório recebido não corresponde ao cenário atual da bateria.".to_owned());
+            }
+
+            session.scenarios.push(SuiteScenarioRecord {
+                index: expected_index,
+                scenario_name: format!("Cenário {expected_index} — {expected_population} zumbis"),
+                zombie_population: expected_population,
+                status: "completed",
+                benchmark_report: Some(report),
+                error: None,
+            });
+            session.stage_index += 1;
+
+            let is_final = session.stage_index >= session.populations.len();
+            if !is_final {
+                session.phase = SuitePhase::Ready;
+            }
+
+            // Persist progress after every population. The same file contains
+            // the complete report object for every finished scenario.
+            let path = write_suite_manifest(session, is_final, None)?;
+            (is_final, path)
+        };
+
+        if is_final {
+            self.session = None;
+            Ok(Some(manifest_path))
+        } else {
+            Ok(None)
         }
-
-        let population = session.populations[session.stage_index];
-        session.scenarios.push(SuiteScenarioRecord {
-            index: session.stage_index + 1,
-            population,
-            status: "completed",
-            report_file: report_path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned()),
-            error: None,
-        });
-        session.stage_index += 1;
-
-        if session.stage_index < session.populations.len() {
-            session.phase = SuitePhase::Ready;
-            // Persist progress after each scenario. The file already exists from
-            // suite start, so even an interrupted final run leaves a usable JSON.
-            write_suite_manifest(session, false, None)?;
-            return Ok(None);
-        }
-
-        let finished = self.session.take().expect("suite session exists");
-        write_suite_manifest(&finished, true, None).map(Some)
     }
 
     /// Saves a partial manifest and stops the suite after an allocation or runtime error.
@@ -296,9 +318,14 @@ impl BenchmarkSuite {
             let population = session.populations[session.stage_index];
             session.scenarios.push(SuiteScenarioRecord {
                 index: session.stage_index + 1,
-                population,
+                scenario_name: format!(
+                    "Cenário {} — {} zumbis",
+                    session.stage_index + 1,
+                    population
+                ),
+                zombie_population: population,
                 status: "failed",
-                report_file: None,
+                benchmark_report: None,
                 error: Some(error.clone()),
             });
         }
@@ -354,7 +381,7 @@ fn write_suite_manifest(
     error: Option<String>,
 ) -> Result<PathBuf, String> {
     let manifest = BenchmarkSuiteManifest {
-        schema_version: 1,
+        schema_version: 2,
         project: "Baluarte 2D",
         suite_id: session.suite_id,
         trigger: session.trigger,
@@ -362,27 +389,52 @@ fn write_suite_manifest(
         started_at_unix_ms: session.started_at_unix_ms,
         finished_at_unix_ms: unix_time_ms(),
         completed,
+        scenario_count_expected: session.populations.len(),
+        scenario_count_completed: session
+            .scenarios
+            .iter()
+            .filter(|scenario| scenario.status == "completed")
+            .count(),
+        report_layout: "Cada item de scenarios contém o relatório completo do cenário em benchmark_report: contexto, resumo, amostras de recursos, tempos de GPU e métricas de cada frame.",
         warmup_seconds_per_scenario: session.warmup_seconds,
         measurement_seconds_per_scenario: session.measurement_seconds,
         populations: session.populations.clone(),
         preload_route_side_world_units: SUITE_PRELOAD_SIDE_WORLD_UNITS,
         settle_seconds_before_first_scenario: SUITE_SETTLE_SECONDS,
         loaded_chunks_after_preload: session.preload_chunk_count,
-        scenarios: session.scenarios.clone(),
+        scenarios: &session.scenarios,
         error,
     };
     let output_path = suite_manifest_path(session)?;
-    let json = serde_json::to_vec_pretty(&manifest)
-        .map_err(|error| format!("Não foi possível gerar o JSON da bateria: {error}"))?;
 
-    // Prepare a complete replacement first to avoid truncated manifests.
+    // Stream to a temporary file so large per-frame datasets do not require
+    // another full-size JSON byte buffer in memory.
     let temporary_path = output_path.with_extension("json.tmp");
-    fs::write(&temporary_path, json).map_err(|error| {
+    let file = fs::File::create(&temporary_path).map_err(|error| {
         format!(
-            "Não foi possível salvar '{}': {error}",
+            "Não foi possível criar '{}': {error}",
             temporary_path.display()
         )
     })?;
+    let mut writer = std::io::BufWriter::new(file);
+    serde_json::to_writer_pretty(&mut writer, &manifest)
+        .map_err(|error| format!("Não foi possível gerar o JSON da bateria: {error}"))?;
+    use std::io::Write;
+    writer.flush().map_err(|error| {
+        format!(
+            "Não foi possível finalizar a gravação de '{}': {error}",
+            temporary_path.display()
+        )
+    })?;
+    writer.get_ref().sync_all().map_err(|error| {
+        format!(
+            "Não foi possível sincronizar '{}': {error}",
+            temporary_path.display()
+        )
+    })?;
+    drop(writer);
+
+    // Replace the previous valid manifest only after the complete JSON is ready.
     if output_path.exists() {
         fs::remove_file(&output_path).map_err(|error| {
             format!(
@@ -685,7 +737,7 @@ pub struct ResourceSummary {
 }
 
 #[derive(Debug, Serialize)]
-struct BenchmarkReport {
+pub struct BenchmarkReport {
     schema_version: u32,
     generated_at_unix_ms: u128,
     started_at_unix_ms: u128,
@@ -729,7 +781,6 @@ struct BenchmarkSession {
     suite_id: Option<u128>,
     scenario_index: Option<usize>,
     scenario_population: Option<usize>,
-    file_tag: Option<String>,
     total_elapsed_ms: f64,
     measured_elapsed_ms: f64,
     next_resource_sample_ms: f64,
@@ -787,7 +838,6 @@ impl RenderBenchmark {
             None,
             None,
             None,
-            None,
         )
     }
 
@@ -805,7 +855,6 @@ impl RenderBenchmark {
             Some(stage.suite_id),
             Some(stage.index),
             Some(stage.population),
-            Some(format!("{}-{}-zombies", stage.suite_id, stage.population)),
         )
     }
 
@@ -820,7 +869,6 @@ impl RenderBenchmark {
         suite_id: Option<u128>,
         scenario_index: Option<usize>,
         scenario_population: Option<usize>,
-        file_tag: Option<String>,
     ) -> Result<(), String> {
         if self.session.is_some() {
             return Err("Já existe um benchmark em andamento.".to_owned());
@@ -836,7 +884,6 @@ impl RenderBenchmark {
             suite_id,
             scenario_index,
             scenario_population,
-            file_tag,
             total_elapsed_ms: 0.0,
             measured_elapsed_ms: 0.0,
             next_resource_sample_ms: 0.0,
@@ -855,7 +902,7 @@ impl RenderBenchmark {
         mut frame: FrameSample,
         telemetry: &SystemTelemetry,
         gpu_sample: Option<GpuTimingSample>,
-    ) -> Option<Result<PathBuf, String>> {
+    ) -> Option<Result<BenchmarkReport, String>> {
         let session = self.session.as_mut()?;
         let delta_ms = frame.frame_delta_ms.max(0.0);
         let elapsed_before = session.total_elapsed_ms;
@@ -901,7 +948,7 @@ impl RenderBenchmark {
     }
 
     /// Manually stops and saves the current run. F6 starts a new run or stops this one.
-    pub fn finish(&mut self) -> Result<PathBuf, String> {
+    pub fn finish(&mut self) -> Result<BenchmarkReport, String> {
         let session = self
             .session
             .take()
@@ -909,7 +956,7 @@ impl RenderBenchmark {
         if session.frames.is_empty() {
             return Err("O benchmark foi encerrado antes de terminar o aquecimento.".to_owned());
         }
-        write_report(session)
+        Ok(build_report(session))
     }
 }
 
@@ -919,16 +966,14 @@ fn unix_time_ms() -> u128 {
         .map_or(0, |duration| duration.as_millis())
 }
 
-fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
-    let mode = session.mode;
-    let file_tag = session.file_tag.clone();
+fn build_report(session: BenchmarkSession) -> BenchmarkReport {
     let summary = summarize(
         &session.frames,
         &session.gpu_samples,
         session.measured_elapsed_ms,
     );
     let resources = summarize_resources(&session.resources);
-    let report = BenchmarkReport {
+    BenchmarkReport {
         schema_version: 1,
         generated_at_unix_ms: unix_time_ms(),
         started_at_unix_ms: session.started_at_unix_ms,
@@ -974,7 +1019,15 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
             "Visible terrain counts come from the same camera bounds and tile loop used to create terrain geometry; structures and projectiles are counted only when their visuals are appended.",
             "No gameplay, camera, population, resolution, or simulation settings are changed by benchmark capture.",
         ],
-    };
+    }
+}
+
+/// Saves a standalone report used by the manual F6/F7 benchmarks.
+pub fn write_standalone_report(report: BenchmarkReport) -> Result<PathBuf, String> {
+    let mode = report.capture.mode;
+    if mode.starts_with("suite-") {
+        return Err("Relatórios das baterias F8/F9 devem ser salvos no JSON unificado da bateria.".to_owned());
+    }
 
     let base = env::current_exe()
         .ok()
@@ -984,18 +1037,10 @@ fn write_report(session: BenchmarkSession) -> Result<PathBuf, String> {
     let output_dir = base.join("benchmark-results");
     fs::create_dir_all(&output_dir)
         .map_err(|error| format!("Não foi possível criar '{}': {error}", output_dir.display()))?;
-    let file_name = if let Some(tag) = file_tag {
-        format!(
-            "rendering-benchmark-{}-{}-{}.json",
-            mode, tag, report.generated_at_unix_ms
-        )
-    } else {
-        format!(
-            "rendering-benchmark-{}-{}.json",
-            mode, report.generated_at_unix_ms
-        )
-    };
-    let output_path = output_dir.join(file_name);
+    let output_path = output_dir.join(format!(
+        "rendering-benchmark-{}-{}.json",
+        mode, report.generated_at_unix_ms
+    ));
     let json = serde_json::to_vec_pretty(&report)
         .map_err(|error| format!("Não foi possível gerar o JSON do benchmark: {error}"))?;
     fs::write(&output_path, json).map_err(|error| {
@@ -1332,6 +1377,91 @@ mod tests {
         assert_eq!(first.measurement_seconds, 60.0);
     }
 
+    fn test_suite_report(suite_id: u128, index: usize, population: usize) -> BenchmarkReport {
+        BenchmarkReport {
+            schema_version: 1,
+            generated_at_unix_ms: index as u128,
+            started_at_unix_ms: index as u128,
+            project: "Baluarte 2D".to_owned(),
+            project_version: "test".to_owned(),
+            git_commit: None,
+            build_profile: "test",
+            capture: CaptureConfiguration {
+                trigger: "F8",
+                mode: "suite-fast",
+                warmup_seconds: FAST_SUITE_WARMUP_SECONDS,
+                target_measurement_seconds: FAST_SUITE_MEASURE_SECONDS,
+                measured_seconds: FAST_SUITE_MEASURE_SECONDS,
+                completed_automatically: true,
+                suite_id: Some(suite_id),
+                scenario_index: Some(index),
+                scenario_population: Some(population),
+            },
+            context: BenchmarkContext {
+                system: BenchmarkSystemInfo {
+                    operating_system: None,
+                    os_version: None,
+                    kernel_version: None,
+                    host_name: None,
+                    cpu_brand: None,
+                    logical_cpu_threads: 0,
+                    physical_cpu_cores: None,
+                    total_ram_bytes: 0,
+                },
+                graphics: GraphicsInfo {
+                    adapter_name: "test".to_owned(),
+                    adapter_driver: "test".to_owned(),
+                    adapter_driver_info: "test".to_owned(),
+                    vendor_id: 0,
+                    device_id: 0,
+                    device_type: "test".to_owned(),
+                    backend: "test".to_owned(),
+                    surface_format: "test".to_owned(),
+                    present_mode: "test".to_owned(),
+                    desired_maximum_frame_latency: 1,
+                    max_buffer_size_bytes: 0,
+                    gpu_timestamp_queries_supported: false,
+                    gpu_timestamp_period_ns: None,
+                },
+                window_at_start: BenchmarkWindowInfo {
+                    width: 1280,
+                    height: 720,
+                    scale_factor: 1.0,
+                    maximized: false,
+                    monitor_name: None,
+                    monitor_width: None,
+                    monitor_height: None,
+                    monitor_refresh_hz: None,
+                },
+                scene_at_start: BenchmarkSceneInfo {
+                    zombie_population: population,
+                    horde_count: 0,
+                    spatial_bucket_count: 0,
+                    loaded_terrain_chunks: 9,
+                    placed_structures: 0,
+                    active_projectiles: 0,
+                    player_world: [0.0, 0.0],
+                    camera_world: [0.0, 0.0],
+                    camera_zoom: 1.0,
+                    day_time: "12:00".to_owned(),
+                    day_period: "day".to_owned(),
+                    natural_spawning_suspended: true,
+                    paused_at_start: false,
+                },
+            },
+            summary: BenchmarkSummary::default(),
+            resources: ResourceSummary::default(),
+            resource_samples: Vec::new(),
+            gpu_samples: Vec::new(),
+            frame_samples: vec![FrameSample {
+                zombie_population: population,
+                frame_cpu_ms: index as f64,
+                ..FrameSample::default()
+            }],
+            measurement_notes: vec!["synthetic unit-test report"],
+        }
+    }
+
     #[test]
     fn suite_manifest_is_created_immediately_and_updated_after_each_scenario() {
         let mut suite = BenchmarkSuite::default();
@@ -1349,12 +1479,13 @@ mod tests {
         }
         assert!(suite.advance_settling(SUITE_SETTLE_SECONDS));
 
+        let suite_id = suite.session.as_ref().unwrap().suite_id;
         for (index, population) in FAST_SUITE_POPULATIONS.iter().copied().enumerate() {
             let stage = suite.take_next_stage().unwrap();
             assert_eq!(stage.index, index + 1);
             assert_eq!(stage.population, population);
-            let fake_report = manifest_path.with_file_name(format!("scenario-{index}.json"));
-            let result = suite.complete_scenario(fake_report).unwrap();
+            let report = test_suite_report(suite_id, index + 1, population);
+            let result = suite.complete_scenario(report).unwrap();
 
             let current: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
@@ -1362,6 +1493,18 @@ mod tests {
             assert_eq!(
                 current["completed"],
                 index + 1 == FAST_SUITE_POPULATIONS.len()
+            );
+            assert_eq!(
+                current["scenarios"][index]["zombie_population"],
+                population
+            );
+            assert_eq!(
+                current["scenarios"][index]["benchmark_report"]["capture"]["scenario_index"],
+                index + 1
+            );
+            assert_eq!(
+                current["scenarios"][index]["benchmark_report"]["frame_samples"][0]["zombie_population"],
+                population
             );
 
             if index + 1 == FAST_SUITE_POPULATIONS.len() {
@@ -1377,6 +1520,14 @@ mod tests {
         assert_eq!(
             final_manifest["scenarios"].as_array().unwrap().len(),
             FAST_SUITE_POPULATIONS.len()
+        );
+        assert_eq!(
+            final_manifest["scenario_count_completed"],
+            FAST_SUITE_POPULATIONS.len()
+        );
+        assert_eq!(
+            final_manifest["scenarios"][3]["benchmark_report"]["capture"]["scenario_population"],
+            100_000
         );
         std::fs::remove_file(manifest_path).unwrap();
     }
