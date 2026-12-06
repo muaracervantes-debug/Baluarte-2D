@@ -1270,7 +1270,7 @@ fn build_terrain_chunk_mesh(terrain: &Terrain, coord: ChunkCoord) -> (Vec<Terrai
                 Tile::Stone => 3,
                 Tile::Water => 4,
             };
-            tile_kinds.push(tile_kind);
+            tile_kinds.push(tile_kind as u8);
 
             let min_x = tile_x as f32 * WORLD_TILE_SIZE;
             let min_y = tile_y as f32 * WORLD_TILE_SIZE;
