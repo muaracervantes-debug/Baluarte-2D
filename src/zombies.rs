@@ -75,9 +75,16 @@ pub enum CrowdSolver {
     Sph,
     PbdSph,
     OrcaInspired,
+    OrcaRvo2,
     DensityPressure,
     AggregateDynamics,
     ContinuumCongestion,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct OrcaLine {
+    point: Vec2,
+    direction: Vec2,
 }
 
 /// Runtime-tunable local crowd behavior. Production defaults preserve the existing
@@ -2224,6 +2231,18 @@ impl ZombieCrowd {
                                     behavior_config,
                                 );
                             }
+                            CrowdSolver::OrcaRvo2 => {
+                                computed_velocity = Self::orca_rvo2_velocity_from(
+                                    positions,
+                                    velocities,
+                                    spatial_buckets,
+                                    index,
+                                    position,
+                                    computed_velocity,
+                                    delta_seconds,
+                                    behavior_config,
+                                );
+                            }
                             CrowdSolver::AggregateDynamics => {
                                 let (local_flow, pressure) = Self::aggregate_crowd_response_from(
                                     positions,
@@ -2358,6 +2377,18 @@ impl ZombieCrowd {
                             index,
                             position,
                             computed_velocity,
+                            behavior_config,
+                        );
+                    }
+                    CrowdSolver::OrcaRvo2 => {
+                        computed_velocity = Self::orca_rvo2_velocity_from(
+                            &self.positions,
+                            &self.velocities,
+                            &self.spatial_buckets,
+                            index,
+                            position,
+                            computed_velocity,
+                            delta_seconds,
                             behavior_config,
                         );
                     }
@@ -2854,6 +2885,272 @@ impl ZombieCrowd {
             }
         }
         separation.normalize_or_zero()
+    }
+
+    fn orca_rvo2_velocity_from(
+        positions: &[Vec2],
+        velocities: &[Vec2],
+        spatial_buckets: &HashMap<NavCell, Vec<usize>>,
+        index: usize,
+        position: Vec2,
+        preferred_velocity: Vec2,
+        delta_seconds: f32,
+        config: CrowdBehaviorConfig,
+    ) -> Vec2 {
+        // Reciprocal Velocity Obstacles: construct one half-plane constraint per
+        // nearby agent, then solve the closest feasible velocity inside max speed.
+        const MAX_NEIGHBORS: usize = MAX_BEHAVIOR_NEIGHBORS;
+        let horizon = config.orca_horizon_seconds.max(0.1);
+        let radius = config.collision_diameter * 0.5;
+        let combined_radius = radius * 2.0;
+        let search_radius = ((ZOMBIE_SPEED * horizon + combined_radius)
+            / SPATIAL_CELL_SIZE)
+            .ceil()
+            .clamp(1.0, 8.0) as i32;
+        let cell = Self::spatial_cell(position);
+        let mut nearest = [(f32::MAX, usize::MAX); MAX_NEIGHBORS];
+
+        for offset_y in -search_radius..=search_radius {
+            for offset_x in -search_radius..=search_radius {
+                let neighbor_cell = NavCell {
+                    x: cell.x + offset_x,
+                    y: cell.y + offset_y,
+                };
+                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else {
+                    continue;
+                };
+                if bucket.is_empty() {
+                    continue;
+                }
+                let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                let start =
+                    Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                for candidate in 0..count {
+                    let other = bucket[(start + candidate * bucket.len() / count) % bucket.len()];
+                    if other == index {
+                        continue;
+                    }
+                    let distance_squared = position.distance_squared(positions[other]);
+                    if distance_squared > (ZOMBIE_SPEED * horizon + combined_radius).powi(2) {
+                        continue;
+                    }
+                    let mut insertion = MAX_NEIGHBORS;
+                    for slot in 0..MAX_NEIGHBORS {
+                        if distance_squared < nearest[slot].0 {
+                            insertion = slot;
+                            break;
+                        }
+                    }
+                    if insertion < MAX_NEIGHBORS {
+                        for slot in (insertion + 1..MAX_NEIGHBORS).rev() {
+                            nearest[slot] = nearest[slot - 1];
+                        }
+                        nearest[insertion] = (distance_squared, other);
+                    }
+                }
+            }
+        }
+
+        let inverse_horizon = 1.0 / horizon;
+        let inverse_step = 1.0 / delta_seconds.max(0.001);
+        let mut lines = Vec::with_capacity(MAX_NEIGHBORS);
+        for &(_, other) in &nearest {
+            if other == usize::MAX {
+                continue;
+            }
+            let relative_position = positions[other] - position;
+            let relative_velocity = velocities[index] - velocities[other];
+            let distance_squared = relative_position.length_squared();
+            let combined_radius_squared = combined_radius * combined_radius;
+            let (direction, correction) = if distance_squared > combined_radius_squared {
+                let w = relative_velocity - relative_position * inverse_horizon;
+                let w_length_squared = w.length_squared();
+                let dot_product = w.dot(relative_position);
+                if dot_product < 0.0
+                    && dot_product * dot_product > combined_radius_squared * w_length_squared
+                {
+                    let w_length = w_length_squared.sqrt().max(0.0001);
+                    let unit_w = w / w_length;
+                    let direction = Vec2::new(unit_w.y, -unit_w.x);
+                    let correction = unit_w * (combined_radius * inverse_horizon - w_length);
+                    (direction, correction)
+                } else {
+                    let distance = distance_squared.sqrt().max(0.0001);
+                    let leg = (distance_squared - combined_radius_squared).max(0.0).sqrt();
+                    let direction = if relative_position.perp_dot(w) > 0.0 {
+                        Vec2::new(
+                            relative_position.x * leg - relative_position.y * combined_radius,
+                            relative_position.x * combined_radius + relative_position.y * leg,
+                        ) / distance_squared
+                    } else {
+                        -Vec2::new(
+                            relative_position.x * leg + relative_position.y * combined_radius,
+                            -relative_position.x * combined_radius + relative_position.y * leg,
+                        ) / distance_squared
+                    };
+                    let correction = direction * relative_velocity.dot(direction) - relative_velocity;
+                    let _ = distance;
+                    (direction.normalize_or_zero(), correction)
+                }
+            } else {
+                // Already overlapping: resolve over one simulation step rather
+                // than the longer time horizon to avoid an arbitrarily weak push.
+                let w = relative_velocity - relative_position * inverse_step;
+                let w_length = w.length().max(0.0001);
+                let unit_w = w / w_length;
+                let direction = Vec2::new(unit_w.y, -unit_w.x);
+                let correction = unit_w * (combined_radius * inverse_step - w_length);
+                (direction, correction)
+            };
+            if direction.length_squared() > 0.5 {
+                lines.push(OrcaLine {
+                    point: velocities[index] + correction * 0.5,
+                    direction,
+                });
+            }
+        }
+
+        let mut result = Vec2::ZERO;
+        let failed = Self::orca_linear_program_2(
+            &lines,
+            ZOMBIE_SPEED,
+            preferred_velocity,
+            false,
+            &mut result,
+        );
+        if failed < lines.len() {
+            Self::orca_linear_program_3(&lines, failed, ZOMBIE_SPEED, &mut result);
+        }
+        result.clamp_length_max(ZOMBIE_SPEED)
+    }
+
+    fn orca_linear_program_1(
+        lines: &[OrcaLine],
+        line_number: usize,
+        radius: f32,
+        optimum: Vec2,
+        direction_optimum: bool,
+        result: &mut Vec2,
+    ) -> bool {
+        let line = lines[line_number];
+        let dot = line.point.dot(line.direction);
+        let discriminant = dot * dot + radius * radius - line.point.length_squared();
+        if discriminant < 0.0 {
+            return false;
+        }
+        let root = discriminant.sqrt();
+        let mut left = -dot - root;
+        let mut right = -dot + root;
+        for other in lines.iter().take(line_number) {
+            let denominator = line.direction.perp_dot(other.direction);
+            let numerator = other.direction.perp_dot(line.point - other.point);
+            if denominator.abs() <= 1.0e-6 {
+                if numerator < 0.0 {
+                    return false;
+                }
+                continue;
+            }
+            let t = numerator / denominator;
+            if denominator >= 0.0 {
+                right = right.min(t);
+            } else {
+                left = left.max(t);
+            }
+            if left > right {
+                return false;
+            }
+        }
+        let t = if direction_optimum {
+            if optimum.dot(line.direction) > 0.0 { right } else { left }
+        } else {
+            (line.direction.dot(optimum - line.point)).clamp(left, right)
+        };
+        *result = line.point + line.direction * t;
+        true
+    }
+
+    fn orca_linear_program_2(
+        lines: &[OrcaLine],
+        radius: f32,
+        optimum: Vec2,
+        direction_optimum: bool,
+        result: &mut Vec2,
+    ) -> usize {
+        *result = if direction_optimum {
+            optimum.normalize_or_zero() * radius
+        } else {
+            optimum.clamp_length_max(radius)
+        };
+        for (index, line) in lines.iter().enumerate() {
+            if line.direction.perp_dot(line.point - *result) > 1.0e-5 {
+                let previous = *result;
+                if !Self::orca_linear_program_1(
+                    lines,
+                    index,
+                    radius,
+                    optimum,
+                    direction_optimum,
+                    result,
+                ) {
+                    *result = previous;
+                    return index;
+                }
+            }
+        }
+        lines.len()
+    }
+
+    fn orca_linear_program_3(
+        lines: &[OrcaLine],
+        begin: usize,
+        radius: f32,
+        result: &mut Vec2,
+    ) {
+        let mut distance = 0.0_f32;
+        for index in begin..lines.len() {
+            let violation = lines[index].direction.perp_dot(lines[index].point - *result);
+            if violation <= distance {
+                continue;
+            }
+            let mut projected = Vec::with_capacity(index + 1);
+            projected.extend_from_slice(&lines[..index]);
+            for previous in &lines[..index] {
+                let determinant = lines[index].direction.perp_dot(previous.direction);
+                let point = if determinant.abs() <= 1.0e-6 {
+                    if lines[index].direction.dot(previous.direction) > 0.0 {
+                        continue;
+                    }
+                    (lines[index].point + previous.point) * 0.5
+                } else {
+                    lines[index].point
+                        + lines[index].direction
+                            * (previous.direction.perp_dot(
+                                lines[index].point - previous.point,
+                            ) / determinant)
+                };
+                let direction = (previous.direction - lines[index].direction)
+                    .normalize_or_zero();
+                projected.push(OrcaLine { point, direction });
+            }
+            let previous_result = *result;
+            let perpendicular = Vec2::new(
+                -lines[index].direction.y,
+                lines[index].direction.x,
+            );
+            let failed = Self::orca_linear_program_2(
+                &projected,
+                radius,
+                perpendicular,
+                true,
+                result,
+            );
+            if failed < projected.len() {
+                *result = previous_result;
+            }
+            distance = lines[index]
+                .direction
+                .perp_dot(lines[index].point - *result);
+        }
     }
 
     fn aggregate_crowd_response_from(
