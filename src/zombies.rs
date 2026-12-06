@@ -2402,7 +2402,7 @@ impl ZombieCrowd {
                             .normalize_or_zero()
                             * ZOMBIE_SPEED;
                     }
-                    CrowdSolver::Pbd => {}
+                    CrowdSolver::Pbd | CrowdSolver::HardBody => {}
                     CrowdSolver::Sph | CrowdSolver::PbdSph => {
                         let (pressure, viscosity) = Self::sph_crowd_response_from(
                             &self.positions,
