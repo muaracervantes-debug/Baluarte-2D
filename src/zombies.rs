@@ -3248,10 +3248,22 @@ impl ZombieCrowd {
             self.aggregate_uic_scratch.clear();
             for (&cell, data) in &self.aggregate_uic_grid {
                 let neighbor_pressure = [
-                    NavCell { x: cell.x - 1, y: cell.y },
-                    NavCell { x: cell.x + 1, y: cell.y },
-                    NavCell { x: cell.x, y: cell.y - 1 },
-                    NavCell { x: cell.x, y: cell.y + 1 },
+                    NavCell {
+                        x: cell.x - 1,
+                        y: cell.y,
+                    },
+                    NavCell {
+                        x: cell.x + 1,
+                        y: cell.y,
+                    },
+                    NavCell {
+                        x: cell.x,
+                        y: cell.y - 1,
+                    },
+                    NavCell {
+                        x: cell.x,
+                        y: cell.y + 1,
+                    },
                 ]
                 .iter()
                 .map(|neighbor| {
@@ -3260,8 +3272,7 @@ impl ZombieCrowd {
                         .map_or(0.0, |neighbor| neighbor.pressure)
                 })
                 .sum::<f32>();
-                let pressure =
-                    (data.pressure_source + neighbor_pressure * 0.18).clamp(0.0, 64.0);
+                let pressure = (data.pressure_source + neighbor_pressure * 0.18).clamp(0.0, 64.0);
                 self.aggregate_uic_scratch.push((cell, pressure));
             }
             for &(cell, pressure) in &self.aggregate_uic_scratch {
@@ -4620,9 +4631,18 @@ mod tests {
             ..CrowdBehaviorConfig::default()
         });
         crowd.rebuild_aggregate_uic_grid();
-        assert!(crowd.aggregate_uic_grid.values().any(|cell| cell.pressure > 0.0));
-        assert!(crowd.aggregate_uic_grid.values().all(|cell| cell.pressure >= 0.0));
-        assert!(crowd.aggregate_uic_grid.values().all(|cell| cell.pressure_gradient.is_finite()));
+        assert!(crowd
+            .aggregate_uic_grid
+            .values()
+            .any(|cell| cell.pressure > 0.0));
+        assert!(crowd
+            .aggregate_uic_grid
+            .values()
+            .all(|cell| cell.pressure >= 0.0));
+        assert!(crowd
+            .aggregate_uic_grid
+            .values()
+            .all(|cell| cell.pressure_gradient.is_finite()));
     }
 
     #[test]
