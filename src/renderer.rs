@@ -11,9 +11,9 @@ use std::{
 use serde::Serialize;
 
 use baluarte_2d::{ChunkCoord, Terrain, Tile, TileCoord, CHUNK_SIZE};
-use wgpu::util::DeviceExt;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
+use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
@@ -485,7 +485,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         default: { return uniforms.grass; }
     }
 }
-"#
+"#,
             )),
         });
         let terrain_bind_group_layout =
@@ -551,12 +551,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             stone: [0.52, 0.54, 0.56, 1.0],
             water: [0.08, 0.35, 0.62, 1.0],
         };
-        let terrain_uniform_buffer =
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Baluarte 2D terrain camera and lighting uniforms"),
-                contents: bytemuck::bytes_of(&initial_terrain_uniform),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            });
+        let terrain_uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Baluarte 2D terrain camera and lighting uniforms"),
+            contents: bytemuck::bytes_of(&initial_terrain_uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         let terrain_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Baluarte 2D terrain uniform bind group"),
             layout: &terrain_bind_group_layout,
@@ -1128,9 +1127,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 }
 
                 let coord = ChunkCoord::new(chunk_x as i32, chunk_y as i32);
-                let revision = terrain
-                    .get_chunk(coord)
-                    .map_or(0, |chunk| chunk.revision());
+                let revision = terrain.get_chunk(coord).map_or(0, |chunk| chunk.revision());
                 let needs_rebuild = self
                     .terrain_chunk_cache
                     .get(&coord)
@@ -1254,10 +1251,7 @@ fn create_zombie_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu
     })
 }
 
-fn build_terrain_chunk_mesh(
-    terrain: &Terrain,
-    coord: ChunkCoord,
-) -> (Vec<TerrainVertex>, Vec<u8>) {
+fn build_terrain_chunk_mesh(terrain: &Terrain, coord: ChunkCoord) -> (Vec<TerrainVertex>, Vec<u8>) {
     let chunk_tile_count = (CHUNK_SIZE * CHUNK_SIZE) as usize;
     let mut vertices = Vec::with_capacity(chunk_tile_count * 6);
     let mut tile_kinds = Vec::with_capacity(chunk_tile_count);
