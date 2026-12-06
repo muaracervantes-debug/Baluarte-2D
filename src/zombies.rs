@@ -2152,7 +2152,7 @@ impl ZombieCrowd {
                         // remain identical across benchmark variants.
                         let mut computed_velocity = desired * ZOMBIE_SPEED;
                         match behavior_config.solver {
-                            CrowdSolver::Steering | CrowdSolver::Pbd => {
+                            CrowdSolver::Steering => {
                                 let separation = Self::separation_direction_from(
                                     positions,
                                     spatial_buckets,
@@ -2263,7 +2263,7 @@ impl ZombieCrowd {
                 }
                 let mut computed_velocity = desired * ZOMBIE_SPEED;
                 match behavior_config.solver {
-                    CrowdSolver::Steering | CrowdSolver::Pbd => {
+                    CrowdSolver::Steering => {
                         let separation = Self::separation_direction_from(
                             &self.positions,
                             &self.spatial_buckets,
