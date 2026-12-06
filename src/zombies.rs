@@ -184,6 +184,9 @@ struct SectorData {
     // Direct indexing makes cell-to-component lookup O(1).
     component_ids: [i16; (NAV_SECTOR_SIZE * NAV_SECTOR_SIZE) as usize],
     components: Vec<Vec<NavCell>>,
+    // Only boundary cells can connect this component to another sector.
+    // Keeping this list avoids cloning and scanning all 1,024 cells during A*.
+    component_boundaries: Vec<Vec<NavCell>>,
 }
 
 #[derive(Debug, Default)]
@@ -209,6 +212,7 @@ impl SectorNavigator {
             let mut data = SectorData {
                 component_ids: [-1; (NAV_SECTOR_SIZE * NAV_SECTOR_SIZE) as usize],
                 components: Vec::new(),
+                component_boundaries: Vec::new(),
             };
             for local_y in 0..NAV_SECTOR_SIZE {
                 for local_x in 0..NAV_SECTOR_SIZE {
@@ -253,7 +257,20 @@ impl SectorNavigator {
                             queue.push_back(next);
                         }
                     }
+                    let boundary_cells = component
+                        .iter()
+                        .copied()
+                        .filter(|cell| {
+                            let local_x = cell.x.rem_euclid(NAV_SECTOR_SIZE);
+                            let local_y = cell.y.rem_euclid(NAV_SECTOR_SIZE);
+                            local_x == 0
+                                || local_x == NAV_SECTOR_SIZE - 1
+                                || local_y == 0
+                                || local_y == NAV_SECTOR_SIZE - 1
+                        })
+                        .collect();
                     data.components.push(component);
+                    data.component_boundaries.push(boundary_cells);
                 }
             }
             data
@@ -315,12 +332,12 @@ impl SectorNavigator {
                 return None;
             }
 
-            let cells = self
+            let boundary_cells = self
                 .sector_data((current.x, current.y), navigation)
-                .components
+                .component_boundaries
                 .get(current.component)?
                 .clone();
-            for cell in cells {
+            for cell in boundary_cells {
                 let lx = cell.x.rem_euclid(NAV_SECTOR_SIZE);
                 let ly = cell.y.rem_euclid(NAV_SECTOR_SIZE);
                 let edges = [
@@ -621,6 +638,213 @@ pub struct ZombieFrameDiagnostics {
     pub total_update_ms: f64,
 }
 
+
+/// Compact reverse-Dijkstra field for one source-sector component and its
+/// selected exit portal. Unlike the general player field (97x97 cells), this
+/// field covers only the source sector (32x32 cells), which is all its zombies
+/// need before crossing into the next sector.
+#[derive(Debug)]
+struct PortalFlowField {
+    source_node: SectorNode,
+    target_cell: NavCell,
+    origin: NavCell,
+    distances: Vec<u32>,
+    directions: Vec<Vec2>,
+    navigation_revision: u64,
+}
+
+impl PortalFlowField {
+    const WIDTH: usize = NAV_SECTOR_SIZE as usize;
+    const AREA: usize = Self::WIDTH * Self::WIDTH;
+
+    fn index_in(origin: NavCell, cell: NavCell) -> Option<usize> {
+        let x = cell.x - origin.x;
+        let y = cell.y - origin.y;
+        if !(0..Self::WIDTH as i32).contains(&x) || !(0..Self::WIDTH as i32).contains(&y) {
+            return None;
+        }
+        Some(x as usize + y as usize * Self::WIDTH)
+    }
+
+    fn cell_from_index(origin: NavCell, index: usize) -> NavCell {
+        NavCell {
+            x: origin.x + (index % Self::WIDTH) as i32,
+            y: origin.y + (index / Self::WIDTH) as i32,
+        }
+    }
+
+    fn build(source_node: SectorNode, target_cell: NavCell, navigation: &NavigationGrid) -> Self {
+        let origin = NavCell {
+            x: source_node.x * NAV_SECTOR_SIZE,
+            y: source_node.y * NAV_SECTOR_SIZE,
+        };
+        let mut distances = vec![u32::MAX; Self::AREA];
+        let mut directions = vec![Vec2::ZERO; Self::AREA];
+        let mut open = BinaryHeap::new();
+
+        // The portal lies just outside the source sector. Seed every walkable
+        // neighbor inside the sector with its exact cardinal/diagonal cost.
+        if navigation.is_walkable(target_cell) {
+            for (dx, dy, step_cost) in NEIGHBORS {
+                let cell = NavCell {
+                    x: target_cell.x + dx,
+                    y: target_cell.y + dy,
+                };
+                let Some(index) = Self::index_in(origin, cell) else {
+                    continue;
+                };
+                if !navigation.is_walkable(cell) {
+                    continue;
+                }
+                if dx != 0
+                    && dy != 0
+                    && (!navigation.is_walkable(NavCell {
+                        x: target_cell.x + dx,
+                        y: target_cell.y,
+                    }) || !navigation.is_walkable(NavCell {
+                        x: target_cell.x,
+                        y: target_cell.y + dy,
+                    }))
+                {
+                    continue;
+                }
+                if step_cost < distances[index] {
+                    distances[index] = step_cost;
+                    open.push(Reverse((step_cost, index)));
+                }
+            }
+        }
+
+        while let Some(Reverse((cost, index))) = open.pop() {
+            if cost != distances[index] {
+                continue;
+            }
+            let current = Self::cell_from_index(origin, index);
+            for (dx, dy, step_cost) in NEIGHBORS {
+                let next = NavCell {
+                    x: current.x + dx,
+                    y: current.y + dy,
+                };
+                let Some(next_index) = Self::index_in(origin, next) else {
+                    continue;
+                };
+                if !navigation.is_walkable(next) {
+                    continue;
+                }
+                if dx != 0
+                    && dy != 0
+                    && (!navigation.is_walkable(NavCell {
+                        x: current.x + dx,
+                        y: current.y,
+                    }) || !navigation.is_walkable(NavCell {
+                        x: current.x,
+                        y: current.y + dy,
+                    }))
+                {
+                    continue;
+                }
+                let next_cost = cost.saturating_add(step_cost);
+                if next_cost < distances[next_index] {
+                    distances[next_index] = next_cost;
+                    open.push(Reverse((next_cost, next_index)));
+                }
+            }
+        }
+
+        // Store a downhill direction for each reachable cell. Sampling then
+        // costs O(1) per zombie and performs no path search.
+        for index in 0..Self::AREA {
+            let current_cost = distances[index];
+            if current_cost == u32::MAX {
+                continue;
+            }
+            let current = Self::cell_from_index(origin, index);
+            let mut best_cost = current_cost;
+            let mut best_direction = Vec2::ZERO;
+            for (dx, dy, _) in NEIGHBORS {
+                let next = NavCell {
+                    x: current.x + dx,
+                    y: current.y + dy,
+                };
+                let Some(next_index) = Self::index_in(origin, next) else {
+                    continue;
+                };
+                if !navigation.is_walkable(next) {
+                    continue;
+                }
+                if dx != 0
+                    && dy != 0
+                    && (!navigation.is_walkable(NavCell {
+                        x: current.x + dx,
+                        y: current.y,
+                    }) || !navigation.is_walkable(NavCell {
+                        x: current.x,
+                        y: current.y + dy,
+                    }))
+                {
+                    continue;
+                }
+                if distances[next_index] < best_cost {
+                    best_cost = distances[next_index];
+                    best_direction = Vec2::new(dx as f32, dy as f32).normalize_or_zero();
+                }
+            }
+            directions[index] = best_direction;
+        }
+
+        Self {
+            source_node,
+            target_cell,
+            origin,
+            distances,
+            directions,
+            navigation_revision: navigation.revision,
+        }
+    }
+
+    fn is_stale(
+        &self,
+        source_node: SectorNode,
+        target_cell: NavCell,
+        navigation: &NavigationGrid,
+    ) -> bool {
+        self.source_node != source_node
+            || self.target_cell != target_cell
+            || self.navigation_revision != navigation.revision
+    }
+
+    fn sample_direction(&self, world_position: Vec2) -> Vec2 {
+        let world_cell = NavCell::from_world(world_position);
+        if Self::index_in(self.origin, world_cell).is_none() {
+            let target = Vec2::new(
+                (self.target_cell.x as f32 + 0.5) * NAV_CELL_SIZE,
+                (self.target_cell.y as f32 + 0.5) * NAV_CELL_SIZE,
+            );
+            return (target - world_position).normalize_or_zero();
+        }
+
+        let grid_x = world_position.x / NAV_CELL_SIZE - self.origin.x as f32 - 0.5;
+        let grid_y = world_position.y / NAV_CELL_SIZE - self.origin.y as f32 - 0.5;
+        let x0 = grid_x.floor() as i32;
+        let y0 = grid_y.floor() as i32;
+        let tx = (grid_x - x0 as f32).clamp(0.0, 1.0);
+        let ty = (grid_y - y0 as f32).clamp(0.0, 1.0);
+        let sample = |x: i32, y: i32| {
+            let x = x.clamp(0, Self::WIDTH as i32 - 1);
+            let y = y.clamp(0, Self::WIDTH as i32 - 1);
+            self.directions[x as usize + y as usize * Self::WIDTH]
+        };
+        let top = sample(x0, y0).lerp(sample(x0 + 1, y0), tx);
+        let bottom = sample(x0, y0 + 1).lerp(sample(x0 + 1, y0 + 1), tx);
+        top.lerp(bottom, ty).normalize_or_zero()
+    }
+
+    #[cfg(test)]
+    fn distance_at_world_cell(&self, cell: NavCell) -> Option<u32> {
+        Self::index_in(self.origin, cell).map(|index| self.distances[index])
+    }
+}
+
 /// Data-oriented crowd storage. Positions are contiguous and hordes are ranges
 /// into those arrays, keeping iteration cache-friendly and avoiding one heap
 /// allocation per zombie.
@@ -640,13 +864,13 @@ pub struct ZombieCrowd {
     hordes: Vec<Horde>,
     spatial_buckets: HashMap<NavCell, Vec<usize>>,
     // Reused scratch storage for the parallel spatial-hash rebuild. Avoids
-    // allocating and dropping a  (cell, zombie-index) vector every simulation tick.
+    // allocating and dropping a (cell, zombie-index) vector every simulation tick.
     spatial_entries: Vec<(NavCell, usize)>,
     // None uses the production default; benchmarks can force serial or Rayon.
     parallel_min_zombies_override: Option<usize>,
     navigation: NavigationGrid,
     flow_fields: VecDeque<FlowField>,
-    portal_flow_fields: VecDeque<FlowField>,
+    portal_flow_fields: VecDeque<PortalFlowField>,
     // Reused only when obstacle-aware hierarchical routing is needed.
     source_nodes: Vec<Option<SectorNode>>,
     // None preserves the production default; benchmarks may override it per crowd.
@@ -1466,7 +1690,7 @@ impl ZombieCrowd {
                 if let Some(waypoint) = waypoint {
                     let portal_cell = NavCell::from_world(*waypoint);
                     portal_targets.insert(source_node, portal_cell);
-                    if self.ensure_portal_flow_field(portal_cell) {
+                    if self.ensure_portal_flow_field(source_node, portal_cell) {
                         diagnostics.portal_cache_hits += 1;
                     } else {
                         diagnostics.portal_cache_misses += 1;
@@ -1537,7 +1761,7 @@ impl ZombieCrowd {
                                     .map(|portal| {
                                         portal_flow_fields
                                             .iter()
-                                            .find(|field| field.target_cell == portal)
+                                            .find(|field| field.source_node == node)
                                             .map(|field| field.sample_direction(position))
                                             .unwrap_or_else(|| {
                                                 (SectorNavigator::cell_center(portal) - position)
@@ -1599,7 +1823,7 @@ impl ZombieCrowd {
                             .map(|portal| {
                                 portal_flow_fields
                                     .iter()
-                                    .find(|field| field.target_cell == portal)
+                                    .find(|field| field.source_node == node)
                                     .map(|field| field.sample_direction(position))
                                     .unwrap_or_else(|| {
                                         (SectorNavigator::cell_center(portal) - position)
@@ -1850,12 +2074,14 @@ impl ZombieCrowd {
         }
     }
 
-    fn ensure_portal_flow_field(&mut self, portal_cell: NavCell) -> bool {
-        if let Some(index) = self
-            .portal_flow_fields
-            .iter()
-            .position(|field| !field.is_stale(portal_cell, &self.navigation))
-        {
+    fn ensure_portal_flow_field(
+        &mut self,
+        source_node: SectorNode,
+        portal_cell: NavCell,
+    ) -> bool {
+        if let Some(index) = self.portal_flow_fields.iter().position(|field| {
+            !field.is_stale(source_node, portal_cell, &self.navigation)
+        }) {
             if index != 0 {
                 let cached = self
                     .portal_flow_fields
@@ -1866,8 +2092,11 @@ impl ZombieCrowd {
             return true;
         }
 
-        self.portal_flow_fields
-            .push_front(FlowField::build(portal_cell, &self.navigation));
+        self.portal_flow_fields.push_front(PortalFlowField::build(
+            source_node,
+            portal_cell,
+            &self.navigation,
+        ));
         let capacity = self
             .portal_flow_cache_capacity_override
             .unwrap_or(PORTAL_FLOW_FIELD_CACHE_CAPACITY);
@@ -2487,21 +2716,26 @@ mod tests {
     #[test]
     fn portal_flow_field_cache_is_reused_and_invalidated() {
         let mut crowd = ZombieCrowd::default();
-        let portal = NavCell { x: 8, y: 3 };
+        let source = SectorNode {
+            x: 0,
+            y: 0,
+            component: 0,
+        };
+        let portal = NavCell { x: NAV_SECTOR_SIZE, y: 3 };
 
-        crowd.ensure_portal_flow_field(portal);
+        crowd.ensure_portal_flow_field(source, portal);
         assert_eq!(crowd.portal_flow_fields.len(), 1);
-        let cached_ptr = crowd.portal_flow_fields.front().unwrap() as *const FlowField;
+        let cached_ptr = crowd.portal_flow_fields.front().unwrap() as *const PortalFlowField;
 
-        crowd.ensure_portal_flow_field(portal);
-        let cached_ptr_after = crowd.portal_flow_fields.front().unwrap() as *const FlowField;
+        crowd.ensure_portal_flow_field(source, portal);
+        let cached_ptr_after = crowd.portal_flow_fields.front().unwrap() as *const PortalFlowField;
         assert_eq!(cached_ptr, cached_ptr_after);
 
         crowd.navigation.set_blocked(7, 3, true);
         crowd.invalidate_navigation_caches();
         assert!(crowd.portal_flow_fields.is_empty());
 
-        crowd.ensure_portal_flow_field(portal);
+        crowd.ensure_portal_flow_field(source, portal);
         assert_eq!(crowd.portal_flow_fields.len(), 1);
         assert_eq!(
             crowd
