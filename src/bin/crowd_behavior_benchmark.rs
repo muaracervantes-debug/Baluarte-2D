@@ -167,6 +167,16 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     continuum_congestion.separation_mode = SeparationMode::Disabled;
     continuum_congestion.collision_enabled = false;
 
+    // Primary UIC case is a realistic hybrid: current separation and collision remain enabled.
+    let mut aggregate_uic_hybrid = baseline;
+    aggregate_uic_hybrid.solver = CrowdSolver::AggregateUic;
+    let mut aggregate_uic_no_separation = aggregate_uic_hybrid;
+    aggregate_uic_no_separation.separation_mode = SeparationMode::Disabled;
+    let mut aggregate_uic_no_collision = aggregate_uic_no_separation;
+    aggregate_uic_no_collision.collision_enabled = false;
+    let mut aggregate_uic_four_iterations = aggregate_uic_hybrid;
+    aggregate_uic_four_iterations.uic_pressure_iterations = 4;
+
     vec![
         BehaviorCase {
             id: "baseline_current",
@@ -293,6 +303,30 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Continuum-inspired — gradiente de congestionamento",
             purpose: "Usa gradiente de densidade local para desviar de regiões comprimidas; não é um solver completo de Continuum Crowds com campo global de custo.",
             config: continuum_congestion,
+        },
+        BehaviorCase {
+            id: "aggregate_uic_hybrid",
+            name: "Aggregate UIC — híbrido",
+            purpose: "Grade coletiva 32x32 com pressão unilateral relaxada por Jacobi; mantém separação e colisão do sistema atual.",
+            config: aggregate_uic_hybrid,
+        },
+        BehaviorCase {
+            id: "aggregate_uic_no_separation",
+            name: "Aggregate UIC — sem separação",
+            purpose: "Isola a pressão coletiva mantendo a correção posicional de colisões.",
+            config: aggregate_uic_no_separation,
+        },
+        BehaviorCase {
+            id: "aggregate_uic_no_collision",
+            name: "Aggregate UIC — sem colisão",
+            purpose: "Controle para medir a contribuição da grade coletiva sem separação nem correção posicional.",
+            config: aggregate_uic_no_collision,
+        },
+        BehaviorCase {
+            id: "aggregate_uic_four_iterations",
+            name: "Aggregate UIC — 4 iterações",
+            purpose: "Compara quatro passagens de relaxamento com a configuração híbrida padrão de seis.",
+            config: aggregate_uic_four_iterations,
         },
     ]
 }
