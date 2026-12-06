@@ -1759,7 +1759,10 @@ impl ZombieCrowd {
                             } else {
                                 source_nodes[index]
                                     .and_then(|node| {
-                                        portal_targets.get(&node).copied().map(|portal| (node, portal))
+                                        portal_targets
+                                            .get(&node)
+                                            .copied()
+                                            .map(|portal| (node, portal))
                                     })
                                     .map(|(node, portal)| {
                                         portal_flow_fields
@@ -1826,7 +1829,10 @@ impl ZombieCrowd {
                     } else {
                         source_nodes[index]
                             .and_then(|node| {
-                                portal_targets.get(&node).copied().map(|portal| (node, portal))
+                                portal_targets
+                                    .get(&node)
+                                    .copied()
+                                    .map(|portal| (node, portal))
                             })
                             .map(|(node, portal)| {
                                 portal_flow_fields
