@@ -116,6 +116,11 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     let mut separation_cap_4 = baseline;
     separation_cap_4.max_separation_neighbors = 4;
 
+    // Diagnostic variant: keep the same Steering parameters but inspect every
+    // entity in nearby buckets instead of sampling at most 8 per bucket.
+    let mut steering_exhaustive_neighbors = baseline;
+    steering_exhaustive_neighbors.exhaustive_separation_search = true;
+
     let mut collision_off = baseline;
     collision_off.collision_enabled = false;
 
@@ -235,6 +240,12 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Até 4 vizinhos na separação",
             purpose: "Considera no máximo os 4 vizinhos mais próximos para steering, em vez de 12.",
             config: separation_cap_4,
+        },
+        BehaviorCase {
+            id: "steering_exhaustive_neighbors",
+            name: "Steering — busca exaustiva de vizinhos",
+            purpose: "Mantém todos os parâmetros do sistema atual, mas examina todos os candidatos nas 9 células próximas em vez de amostrar no máximo 8 por célula. Teste diagnóstico, com risco de custo quadrático em aglomerações densas.",
+            config: steering_exhaustive_neighbors,
         },
         BehaviorCase {
             id: "collision_resolution_disabled",
