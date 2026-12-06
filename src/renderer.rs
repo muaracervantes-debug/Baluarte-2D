@@ -2,6 +2,7 @@
 
 use std::{
     borrow::Cow,
+    collections::HashMap,
     mem::size_of,
     sync::{mpsc, Arc},
     time::Instant,
@@ -9,7 +10,8 @@ use std::{
 
 use serde::Serialize;
 
-use baluarte_2d::{Terrain, Tile, TileCoord, CHUNK_SIZE};
+use baluarte_2d::{ChunkCoord, Terrain, Tile, TileCoord, CHUNK_SIZE};
+use wgpu::util::DeviceExt;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 use winit::{dpi::PhysicalSize, window::Window};
@@ -135,6 +137,54 @@ impl Vertex {
     }
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct TerrainVertex {
+    world_position: [f32; 2],
+    tile_kind: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct TerrainUniform {
+    camera: [f32; 4],
+    viewport: [f32; 4],
+    grass: [f32; 4],
+    coal: [f32; 4],
+    iron: [f32; 4],
+    stone: [f32; 4],
+    water: [f32; 4],
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct TerrainTileCounts {
+    grass: usize,
+    coal: usize,
+    iron: usize,
+    stone: usize,
+    water: usize,
+}
+
+impl TerrainTileCounts {
+    fn add_to_metrics(self, metrics: &mut RenderMetrics) {
+        metrics.terrain_grass_tiles += self.grass;
+        metrics.terrain_coal_tiles += self.coal;
+        metrics.terrain_iron_tiles += self.iron;
+        metrics.terrain_stone_tiles += self.stone;
+        metrics.terrain_water_tiles += self.water;
+    }
+}
+
+struct CachedTerrainChunk {
+    vertex_buffer: wgpu::Buffer,
+    vertex_count: u32,
+    tile_kinds: Vec<u8>,
+    revision: u64,
+    last_used_frame: u64,
+}
+
+const MAX_TERRAIN_CHUNK_CACHE: usize = 128;
+
 pub struct Renderer {
     _instance: wgpu::Instance,
     window: Arc<Window>,
@@ -143,6 +193,12 @@ pub struct Renderer {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
+    terrain_pipeline: wgpu::RenderPipeline,
+    terrain_bind_group: wgpu::BindGroup,
+    terrain_uniform_buffer: wgpu::Buffer,
+    terrain_chunk_cache: HashMap<ChunkCoord, CachedTerrainChunk>,
+    visible_terrain_chunks: Vec<ChunkCoord>,
+    terrain_cache_frame: u64,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
     vertices: Vec<Vertex>,
@@ -379,6 +435,137 @@ impl Renderer {
             cache: None,
         });
 
+        // Static terrain meshes stay in GPU memory. Camera and day/night palette
+        // changes are supplied through one small uniform buffer each frame.
+        let terrain_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Baluarte 2D cached terrain shader"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(
+                r#"
+struct TerrainUniforms {
+    camera: vec4<f32>,
+    viewport: vec4<f32>,
+    grass: vec4<f32>,
+    coal: vec4<f32>,
+    iron: vec4<f32>,
+    stone: vec4<f32>,
+    water: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> uniforms: TerrainUniforms;
+
+struct VertexInput {
+    @location(0) world_position: vec2<f32>,
+    @location(1) tile_kind: u32,
+};
+
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) @interpolate(flat) tile_kind: u32,
+};
+
+@vertex
+fn vs_main(input: VertexInput) -> VertexOutput {
+    var output: VertexOutput;
+    let ndc = (input.world_position - uniforms.camera.xy)
+        * uniforms.camera.z * 2.0 / uniforms.viewport.xy;
+    output.clip_position = vec4<f32>(ndc, 0.0, 1.0);
+    output.tile_kind = input.tile_kind;
+    return output;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    switch input.tile_kind {
+        case 0u: { return uniforms.grass; }
+        case 1u: { return uniforms.coal; }
+        case 2u: { return uniforms.iron; }
+        case 3u: { return uniforms.stone; }
+        case 4u: { return uniforms.water; }
+        default: { return uniforms.grass; }
+    }
+}
+"#
+            )),
+        });
+        let terrain_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Baluarte 2D terrain uniform layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+        let terrain_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Baluarte 2D cached terrain pipeline layout"),
+                bind_group_layouts: &[Some(&terrain_bind_group_layout)],
+                immediate_size: 0,
+            });
+        let terrain_vertex_attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32];
+        let terrain_vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<TerrainVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &terrain_vertex_attributes,
+        };
+        let terrain_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Baluarte 2D cached terrain pipeline"),
+            layout: Some(&terrain_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &terrain_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(terrain_vertex_layout)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &terrain_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let initial_terrain_uniform = TerrainUniform {
+            camera: [0.0, 0.0, 1.0, 0.0],
+            viewport: [1.0, 1.0, 0.0, 0.0],
+            grass: [0.22, 0.46, 0.19, 1.0],
+            coal: [0.24, 0.25, 0.25, 1.0],
+            iron: [0.67, 0.69, 0.70, 1.0],
+            stone: [0.52, 0.54, 0.56, 1.0],
+            water: [0.08, 0.35, 0.62, 1.0],
+        };
+        let terrain_uniform_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Baluarte 2D terrain camera and lighting uniforms"),
+                contents: bytemuck::bytes_of(&initial_terrain_uniform),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let terrain_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Baluarte 2D terrain uniform bind group"),
+            layout: &terrain_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: terrain_uniform_buffer.as_entire_binding(),
+            }],
+        });
+
         let vertex_capacity = INITIAL_VERTEX_CAPACITY;
         let vertex_buffer = create_vertex_buffer(&device, vertex_capacity);
 
@@ -488,6 +675,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             queue,
             config,
             pipeline,
+            terrain_pipeline,
+            terrain_bind_group,
+            terrain_uniform_buffer,
+            terrain_chunk_cache: HashMap::new(),
+            visible_terrain_chunks: Vec::new(),
+            terrain_cache_frame: 0,
             vertex_buffer,
             vertex_capacity,
             vertices: Vec::with_capacity(INITIAL_VERTEX_CAPACITY),
@@ -628,9 +821,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let lighting = WorldLighting::from_daylight(daylight_factor);
         self.vertices.clear();
         self.zombie_instances.clear();
+        self.visible_terrain_chunks.clear();
 
         let world_vertex_count;
+        let terrain_vertex_count;
         if let Some(menu) = pause_menu {
+            terrain_vertex_count = 0;
             let ui_started = capture_metrics.then(Instant::now);
             append_pause_menu(&mut self.vertices, viewport, zombie_count, menu);
             metrics.pause_menu_drawn = true;
@@ -638,14 +834,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             world_vertex_count = 0;
         } else {
             let terrain_started = capture_metrics.then(Instant::now);
-            metrics.terrain_tiles_drawn = build_world_vertices(
-                &mut self.vertices,
-                camera,
-                viewport,
-                lighting,
-                terrain,
-                &mut metrics,
-            );
+            terrain_vertex_count =
+                self.prepare_terrain_chunks(camera, viewport, terrain, &mut metrics);
+            metrics.terrain_tiles_drawn =
+                build_world_vertices(&mut self.vertices, camera, viewport, lighting);
             metrics.terrain_build_ms = elapsed_ms(terrain_started);
 
             let structures_started = capture_metrics.then(Instant::now);
@@ -729,6 +921,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         self.ensure_vertex_capacity(required_vertices);
         self.ensure_zombie_instance_capacity(self.zombie_instances.len());
 
+        let terrain_uniform = TerrainUniform {
+            camera: [camera.position().x, camera.position().y, camera.zoom(), 0.0],
+            viewport: [viewport.x.max(1.0), viewport.y.max(1.0), 0.0, 0.0],
+            grass: lighting.grass,
+            coal: lighting.coal,
+            iron: lighting.iron,
+            stone: lighting.stone,
+            water: lighting.water,
+        };
+        self.queue.write_buffer(
+            &self.terrain_uniform_buffer,
+            0,
+            bytemuck::bytes_of(&terrain_uniform),
+        );
+
         let upload_started = capture_metrics.then(Instant::now);
         if required_vertices > 0 {
             self.queue.write_buffer(
@@ -754,9 +961,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         metrics.uploaded_zombie_instance_bytes =
             self.zombie_instances.len() * size_of::<ZombieInstance>();
         metrics.buffer_upload_ms = elapsed_ms(upload_started);
-        metrics.world_vertices = world_vertex_count;
+        metrics.world_vertices = world_vertex_count + terrain_vertex_count;
         metrics.ui_vertices = required_vertices.saturating_sub(world_vertex_count);
-        metrics.total_vertices = required_vertices;
+        metrics.total_vertices = required_vertices + terrain_vertex_count;
 
         let timestamp_slot_index = if capture_metrics && self.gpu_timestamp_query_set.is_some() {
             self.gpu_timestamp_slots.iter().position(|slot| !slot.busy)
@@ -808,6 +1015,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+
+            if !self.visible_terrain_chunks.is_empty() {
+                render_pass.set_pipeline(&self.terrain_pipeline);
+                render_pass.set_bind_group(0, &self.terrain_bind_group, &[]);
+                for coord in &self.visible_terrain_chunks {
+                    if let Some(chunk) = self.terrain_chunk_cache.get(coord) {
+                        render_pass.set_vertex_buffer(0, chunk.vertex_buffer.slice(..));
+                        render_pass.draw(0..chunk.vertex_count, 0..1);
+                        metrics.draw_calls += 1;
+                    }
+                }
+            }
 
             render_pass.set_pipeline(&self.pipeline);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
@@ -872,6 +1091,127 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         metrics
     }
 
+    fn prepare_terrain_chunks(
+        &mut self,
+        camera: &Camera,
+        viewport: Vec2,
+        terrain: &Terrain,
+        metrics: &mut RenderMetrics,
+    ) -> usize {
+        let half_view = camera.half_view_size(viewport);
+        let min_world = camera.position() - half_view;
+        let max_world = camera.position() + half_view;
+        let first_tile_x = (min_world.x / WORLD_TILE_SIZE).floor() as i64;
+        let last_tile_x = (max_world.x / WORLD_TILE_SIZE).ceil() as i64;
+        let first_tile_y = (min_world.y / WORLD_TILE_SIZE).floor() as i64;
+        let last_tile_y = (max_world.y / WORLD_TILE_SIZE).ceil() as i64;
+
+        if last_tile_x <= first_tile_x || last_tile_y <= first_tile_y {
+            return 0;
+        }
+
+        let first_chunk_x = first_tile_x.div_euclid(CHUNK_SIZE as i64);
+        let last_chunk_x = (last_tile_x - 1).div_euclid(CHUNK_SIZE as i64);
+        let first_chunk_y = first_tile_y.div_euclid(CHUNK_SIZE as i64);
+        let last_chunk_y = (last_tile_y - 1).div_euclid(CHUNK_SIZE as i64);
+        let frame = self.terrain_cache_frame;
+        let mut visible_vertex_count = 0usize;
+
+        for chunk_y in first_chunk_y..=last_chunk_y {
+            for chunk_x in first_chunk_x..=last_chunk_x {
+                if chunk_x < i32::MIN as i64
+                    || chunk_x > i32::MAX as i64
+                    || chunk_y < i32::MIN as i64
+                    || chunk_y > i32::MAX as i64
+                {
+                    continue;
+                }
+
+                let coord = ChunkCoord::new(chunk_x as i32, chunk_y as i32);
+                let revision = terrain
+                    .get_chunk(coord)
+                    .map_or(0, |chunk| chunk.revision());
+                let needs_rebuild = self
+                    .terrain_chunk_cache
+                    .get(&coord)
+                    .map_or(true, |cached| cached.revision != revision);
+
+                if needs_rebuild {
+                    let (vertices, tile_kinds) = build_terrain_chunk_mesh(terrain, coord);
+                    let vertex_buffer =
+                        self.device
+                            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                label: Some("Baluarte 2D immutable terrain chunk mesh"),
+                                contents: bytemuck::cast_slice(vertices.as_slice()),
+                                usage: wgpu::BufferUsages::VERTEX,
+                            });
+                    let cached = CachedTerrainChunk {
+                        vertex_buffer,
+                        vertex_count: vertices.len() as u32,
+                        tile_kinds,
+                        revision,
+                        last_used_frame: frame,
+                    };
+                    self.terrain_chunk_cache.insert(coord, cached);
+                }
+
+                if let Some(cached) = self.terrain_chunk_cache.get_mut(&coord) {
+                    cached.last_used_frame = frame;
+                    visible_vertex_count += cached.vertex_count as usize;
+                    self.visible_terrain_chunks.push(coord);
+
+                    // Count only cells inside the viewport for comparable
+                    // benchmark metrics; the GPU mesh covers the complete chunk.
+                    let chunk_origin_x = chunk_x * CHUNK_SIZE as i64;
+                    let chunk_origin_y = chunk_y * CHUNK_SIZE as i64;
+                    let visible_min_x = first_tile_x.max(chunk_origin_x);
+                    let visible_max_x = last_tile_x.min(chunk_origin_x + CHUNK_SIZE as i64);
+                    let visible_min_y = first_tile_y.max(chunk_origin_y);
+                    let visible_max_y = last_tile_y.min(chunk_origin_y + CHUNK_SIZE as i64);
+
+                    let mut counts = TerrainTileCounts::default();
+                    for tile_y in visible_min_y..visible_max_y {
+                        for tile_x in visible_min_x..visible_max_x {
+                            let local_x = (tile_x - chunk_origin_x) as usize;
+                            let local_y = (tile_y - chunk_origin_y) as usize;
+                            let index = local_x + local_y * CHUNK_SIZE as usize;
+                            match cached.tile_kinds[index] {
+                                0 => counts.grass += 1,
+                                1 => counts.coal += 1,
+                                2 => counts.iron += 1,
+                                3 => counts.stone += 1,
+                                4 => counts.water += 1,
+                                _ => {}
+                            }
+                        }
+                    }
+                    counts.add_to_metrics(metrics);
+                }
+            }
+        }
+
+        self.terrain_cache_frame = self.terrain_cache_frame.wrapping_add(1);
+
+        // Keep GPU memory bounded, but never evict a chunk currently in view.
+        if self.terrain_chunk_cache.len() > MAX_TERRAIN_CHUNK_CACHE {
+            let mut eviction_candidates: Vec<(ChunkCoord, u64)> = self
+                .terrain_chunk_cache
+                .iter()
+                .filter(|(_, chunk)| chunk.last_used_frame != frame)
+                .map(|(coord, chunk)| (*coord, chunk.last_used_frame))
+                .collect();
+            eviction_candidates.sort_unstable_by_key(|(_, last_used)| *last_used);
+            for (coord, _) in eviction_candidates {
+                if self.terrain_chunk_cache.len() <= MAX_TERRAIN_CHUNK_CACHE {
+                    break;
+                }
+                self.terrain_chunk_cache.remove(&coord);
+            }
+        }
+
+        visible_vertex_count
+    }
+
     fn ensure_vertex_capacity(&mut self, required: usize) {
         if required <= self.vertex_capacity {
             return;
@@ -912,6 +1252,52 @@ fn create_zombie_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
+}
+
+fn build_terrain_chunk_mesh(
+    terrain: &Terrain,
+    coord: ChunkCoord,
+) -> (Vec<TerrainVertex>, Vec<u8>) {
+    let chunk_tile_count = (CHUNK_SIZE * CHUNK_SIZE) as usize;
+    let mut vertices = Vec::with_capacity(chunk_tile_count * 6);
+    let mut tile_kinds = Vec::with_capacity(chunk_tile_count);
+    let origin_x = coord.x.saturating_mul(CHUNK_SIZE);
+    let origin_y = coord.y.saturating_mul(CHUNK_SIZE);
+
+    for local_y in 0..CHUNK_SIZE {
+        for local_x in 0..CHUNK_SIZE {
+            let tile_x = origin_x.saturating_add(local_x);
+            let tile_y = origin_y.saturating_add(local_y);
+            let tile = terrain.get_tile(TileCoord::new(tile_x, tile_y));
+            let tile_kind = match tile {
+                Tile::Empty | Tile::Grass => 0,
+                Tile::Coal => 1,
+                Tile::Iron => 2,
+                Tile::Stone => 3,
+                Tile::Water => 4,
+            };
+            tile_kinds.push(tile_kind);
+
+            let min_x = tile_x as f32 * WORLD_TILE_SIZE;
+            let min_y = tile_y as f32 * WORLD_TILE_SIZE;
+            let max_x = min_x + WORLD_TILE_SIZE;
+            let max_y = min_y + WORLD_TILE_SIZE;
+            let vertex = |x, y| TerrainVertex {
+                world_position: [x, y],
+                tile_kind,
+            };
+            vertices.extend_from_slice(&[
+                vertex(min_x, min_y),
+                vertex(max_x, min_y),
+                vertex(max_x, max_y),
+                vertex(min_x, min_y),
+                vertex(max_x, max_y),
+                vertex(min_x, max_y),
+            ]);
+        }
+    }
+
+    (vertices, tile_kinds)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1002,8 +1388,6 @@ fn build_world_vertices(
     camera: &Camera,
     viewport: Vec2,
     lighting: WorldLighting,
-    terrain: &Terrain,
-    metrics: &mut RenderMetrics,
 ) -> usize {
     let half_view = camera.half_view_size(viewport);
     let min_world = camera.position() - half_view;
@@ -1013,47 +1397,6 @@ fn build_world_vertices(
     let last_x = (max_world.x / WORLD_TILE_SIZE).ceil() as i64;
     let first_y = (min_world.y / WORLD_TILE_SIZE).floor() as i64;
     let last_y = (max_world.y / WORLD_TILE_SIZE).ceil() as i64;
-
-    // Fill only visible cells; reads from unallocated terrain are generated
-    // deterministically and never allocate chunks.
-    for tile_y in first_y..last_y {
-        for tile_x in first_x..last_x {
-            let tile = terrain.get_tile(TileCoord::new(tile_x as i32, tile_y as i32));
-            let color = match tile {
-                Tile::Empty | Tile::Grass => {
-                    metrics.terrain_grass_tiles += 1;
-                    lighting.grass
-                }
-                Tile::Coal => {
-                    metrics.terrain_coal_tiles += 1;
-                    lighting.coal
-                }
-                Tile::Iron => {
-                    metrics.terrain_iron_tiles += 1;
-                    lighting.iron
-                }
-                Tile::Stone => {
-                    metrics.terrain_stone_tiles += 1;
-                    lighting.stone
-                }
-                Tile::Water => {
-                    metrics.terrain_water_tiles += 1;
-                    lighting.water
-                }
-            };
-            append_world_rect(
-                vertices,
-                camera,
-                viewport,
-                Vec2::new(
-                    (tile_x as f32 + 0.5) * WORLD_TILE_SIZE,
-                    (tile_y as f32 + 0.5) * WORLD_TILE_SIZE,
-                ),
-                Vec2::splat(WORLD_TILE_SIZE),
-                color,
-            );
-        }
-    }
 
     for tile_x in first_x..=last_x {
         let is_chunk_edge = tile_x.rem_euclid(CHUNK_SIZE as i64) == 0;
