@@ -2145,8 +2145,26 @@ impl ZombieCrowd {
             );
             self.spatial_entries
                 .par_sort_unstable_by_key(|(cell, index)| (cell.x, cell.y, *index));
-            for &(cell, index) in &self.spatial_entries {
-                self.spatial_buckets.entry(cell).or_default().push(index);
+
+            // Sorted entries for one cell are contiguous. Resolve the HashMap
+            // bucket once per occupied cell instead of once per zombie.
+            let mut group_start = 0;
+            while group_start < self.spatial_entries.len() {
+                let cell = self.spatial_entries[group_start].0;
+                let mut group_end = group_start + 1;
+                while group_end < self.spatial_entries.len()
+                    && self.spatial_entries[group_end].0 == cell
+                {
+                    group_end += 1;
+                }
+
+                let bucket = self.spatial_buckets.entry(cell).or_default();
+                bucket.extend(
+                    self.spatial_entries[group_start..group_end]
+                        .iter()
+                        .map(|(_, index)| *index),
+                );
+                group_start = group_end;
             }
         } else {
             self.spatial_entries.clear();
