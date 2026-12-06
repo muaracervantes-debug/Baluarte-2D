@@ -260,10 +260,23 @@ impl Renderer {
                 "The graphics adapter does not support this window surface.".to_owned()
             })?;
 
-        // The default latency of two was observed to allow unnecessary ~600 FPS
-        // on the tested 60 Hz Intel/DX12 setup. Three images yielded ~180 FPS
-        // and substantially lower GPU utilization, so keep this as the cap.
-        config.desired_maximum_frame_latency = 3;
+        // Mailbox/Immediate presentation can render continuously without waiting
+        // for the monitor refresh, wasting GPU time when the scene is cheap.
+        // Prefer FIFO (VSync) so redraws are paced by the display refresh instead
+        // of relying on swapchain frame latency as an FPS limiter.
+        let surface_capabilities = surface.get_capabilities(&adapter);
+        if !surface_capabilities
+            .present_modes
+            .contains(&wgpu::PresentMode::Fifo)
+        {
+            log::error!("The graphics surface does not support FIFO presentation.");
+            return Err(
+                "The graphics surface does not support VSync (FIFO presentation).".to_owned(),
+            );
+        }
+        config.present_mode = wgpu::PresentMode::Fifo;
+        // This controls queued frames/input latency, not the FPS cap.
+        config.desired_maximum_frame_latency = 2;
         log::info!(
             "Surface configured: {}x{}, format: {:?}, present mode: {:?}, desired maximum frame latency: {}.",
             config.width,
