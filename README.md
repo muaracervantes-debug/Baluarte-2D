@@ -365,3 +365,6 @@ O benchmark independente também compara:
 - **ORCA-inspired:** permanece uma aproximação preditiva e não deve ser confundida com a implementação canônica RVO2/ORCA.
 
 Essas variantes são exclusivas do executável de benchmark. O solver padrão do jogo continua sendo o sistema atual. Os resultados devem ser avaliados em conjunto com progresso até o alvo, sobreposição, velocidade, congestionamento e custo de CPU; reduzir sobreposição isoladamente não é necessariamente desejável para zumbis, que precisam conseguir comprimir e pressionar barreiras.
+
+
+O benchmark inclui também uma variante **ORCA/RVO2** separada da aproximação `ORCA-inspired`. Ela constrói restrições recíprocas de velocidade para os vizinhos próximos e usa programação linear 2D para selecionar a velocidade permitida mais próxima da desejada. Para manter custo limitado, considera até 16 vizinhos próximos, com candidatos obtidos pela grade espacial. Essa limitação deve ser considerada ao comparar com a implementação de referência completa do RVO2.
