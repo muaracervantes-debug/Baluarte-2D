@@ -354,3 +354,14 @@ Scripts de teste e benchmark:
 scripts/run_navigation_benchmark.bat     # Windows: cargo test + benchmark
 scripts/run_navigation_benchmark.ps1      # PowerShell: cargo test + benchmark
 ```
+
+
+### Experimentos adicionais de comportamento de multidão
+
+O benchmark independente também compara:
+
+- **Aggregate Dynamics (inspirado em UIC):** combina atração pelo alvo, alinhamento com a velocidade média local e resposta à pressão de densidade. Não substitui a navegação por flow field.
+- **Continuum-inspired congestion:** calcula um gradiente local de densidade e usa esse gradiente para desviar de regiões comprimidas. É uma aproximação local; não implementa o modelo completo de Continuum Crowds com campo global de custo/velocidade.
+- **ORCA-inspired:** permanece uma aproximação preditiva e não deve ser confundida com a implementação canônica RVO2/ORCA.
+
+Essas variantes são exclusivas do executável de benchmark. O solver padrão do jogo continua sendo o sistema atual. Os resultados devem ser avaliados em conjunto com progresso até o alvo, sobreposição, velocidade, congestionamento e custo de CPU; reduzir sobreposição isoladamente não é necessariamente desejável para zumbis, que precisam conseguir comprimir e pressionar barreiras.
