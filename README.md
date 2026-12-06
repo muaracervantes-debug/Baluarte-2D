@@ -146,6 +146,10 @@ Por padrão, o programa cria uma multidão nova de **100.000 zumbis para cada co
 13. Híbrido PBD + SPH.
 14. ORCA-inspired: desvio preditivo recíproco por aproximação temporal (não é a implementação oficial RVO2).
 15. Pressão local baseada em densidade, inspirada em Continuum Crowds.
+16. Aggregate UIC experimental: grade esparsa 32x32 alinhada ao Spatial Hash, densidade e velocidade média por célula, pressão unilateral não negativa com relaxamento Jacobi e gradiente de pressão aplicado ao movimento individual.
+17. Quatro controles UIC: híbrido com separação/colisão atuais, sem separação, sem colisão e quatro iterações de pressão.
+
+O Aggregate UIC é uma aproximação experimental inspirada na restrição de incompressibilidade unilateral de Aggregate Dynamics; não é uma reprodução integral do solver acadêmico. A pressão é calculada uma vez por atualização sobre as células ocupadas, compartilhada em leitura entre os workers e não altera o solver padrão do jogo. O benchmark híbrido mantém separação e correção posicional ativadas.
 
 As variantes PBD usam o mesmo Spatial Hash e corrigem posições em iterações Jacobi, reconstruindo o índice entre iterações. SPH usa um kernel local de suporte compacto para estimar densidade, pressão e suavização de velocidade; nesta comparação, a variante SPH pura não usa a etapa de colisão posicional. A variante ORCA-inspired calcula a aproximação mais próxima prevista entre pares e divide a correção de desvio, mas não implementa o solver de programação linear do RVO2/ORCA completo. Ela é um protótipo de comparação, não deve ser tratada como ORCA canônico. A variante de pressão por densidade isola o efeito de compressão local. Nenhuma dessas configurações altera os padrões do jogo: elas só são ativadas no benchmark independente.
 
