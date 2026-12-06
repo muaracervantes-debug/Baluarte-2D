@@ -177,6 +177,16 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     let mut aggregate_uic_four_iterations = aggregate_uic_hybrid;
     aggregate_uic_four_iterations.uic_pressure_iterations = 4;
 
+    // HardBody deliberately disables all steering separation. Contacts alone
+    // constrain positions; exhaustive bucket queries and eight Jacobi passes
+    // make this a distinct solid-body experiment rather than the sampled PBD case.
+    let mut hard_body = baseline;
+    hard_body.solver = CrowdSolver::HardBody;
+    hard_body.separation_mode = SeparationMode::Disabled;
+    hard_body.collision_enabled = true;
+    hard_body.max_collision_neighbors = 16;
+    hard_body.max_collision_correction = 32.0;
+
     vec![
         BehaviorCase {
             id: "baseline_current",
@@ -321,6 +331,12 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Aggregate UIC — sem colisão",
             purpose: "Controle para medir a contribuição da grade coletiva sem separação nem correção posicional.",
             config: aggregate_uic_no_collision,
+        },
+        BehaviorCase {
+            id: "hard_body_solid_contacts",
+            name: "HardBody — corpos sólidos",
+            purpose: "Sem força de repulsão/steering: somente contatos posicionais iterativos. Consulta todos os candidatos nos buckets, considera até 16 contatos e executa 8 iterações para reduzir penetração.",
+            config: hard_body,
         },
         BehaviorCase {
             id: "aggregate_uic_four_iterations",
