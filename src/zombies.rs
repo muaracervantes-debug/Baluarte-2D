@@ -637,6 +637,9 @@ pub struct ZombieCrowd {
     structure_targets: Vec<(Vec2, f32, u8)>,
     hordes: Vec<Horde>,
     spatial_buckets: HashMap<NavCell, Vec<usize>>,
+    // Reused scratch storage for the parallel spatial-hash rebuild. Avoids
+    // allocating and dropping a  (cell, zombie-index) vector every simulation tick.
+    spatial_entries: Vec<(NavCell, usize)>,
     navigation: NavigationGrid,
     flow_fields: VecDeque<FlowField>,
     portal_flow_fields: VecDeque<FlowField>,
@@ -1283,6 +1286,7 @@ impl ZombieCrowd {
         self.alive.clear();
         self.custom_targets.clear();
         self.structure_targets.clear();
+        self.spatial_entries.clear();
         self.alive_count = 0;
         self.hordes.clear();
         for bucket in self.spatial_buckets.values_mut() {
@@ -1870,35 +1874,35 @@ impl ZombieCrowd {
         }
 
         if self.positions.len() >= PARALLEL_MIN_ZOMBIES {
-            // Build the flat cell/index list in parallel, then sort it so each
-            // bucket can be rebuilt in one contiguous pass. This avoids
-            // concurrent writes/locks on the shared HashMap.
-            let mut entries: Vec<(NavCell, usize)> = self
-                .positions
-                .par_iter()
-                .zip(self.alive.par_iter())
-                .enumerate()
-                .filter_map(|(index, (position, &is_alive))| {
-                    if is_alive == 0 {
-                        return None;
-                    }
-                    Some((index, position))
-                })
-                .map(|(index, position)| {
-                    (
-                        NavCell {
-                            x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
-                            y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
-                        },
-                        index,
-                    )
-                })
-                .collect();
-            entries.par_sort_unstable_by_key(|(cell, index)| (cell.x, cell.y, *index));
-            for (cell, index) in entries {
+            // Keep the parallel cell/index scratch vector between ticks. The
+            // old implementation collected into a fresh Vec every update,
+            // creating allocator traffic proportional to the zombie population.
+            self.spatial_entries.clear();
+            self.spatial_entries.par_extend(
+                self.positions
+                    .par_iter()
+                    .zip(self.alive.par_iter())
+                    .enumerate()
+                    .filter_map(|(index, (position, &is_alive))| {
+                        if is_alive == 0 {
+                            return None;
+                        }
+                        Some((
+                            NavCell {
+                                x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
+                                y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
+                            },
+                            index,
+                        ))
+                    }),
+            );
+            self.spatial_entries
+                .par_sort_unstable_by_key(|(cell, index)| (cell.x, cell.y, *index));
+            for &(cell, index) in &self.spatial_entries {
                 self.spatial_buckets.entry(cell).or_default().push(index);
             }
         } else {
+            self.spatial_entries.clear();
             for (index, position) in self.positions.iter().enumerate() {
                 if self.alive[index] == 0 {
                     continue;
