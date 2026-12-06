@@ -79,12 +79,24 @@ pub enum CrowdSolver {
     DensityPressure,
     AggregateDynamics,
     ContinuumCongestion,
+    AggregateUic,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct OrcaLine {
     point: Vec2,
     direction: Vec2,
+}
+
+/// One occupied cell in the coarse aggregate crowd grid. Pressure is unilateral:
+/// it can resist compression, but never attracts agents. This is a UIC-inspired
+/// grid projection, not a full reproduction of the original academic solver.
+#[derive(Debug, Clone, Copy, Default)]
+struct AggregateUicCell {
+    mean_velocity: Vec2,
+    pressure_source: f32,
+    pressure: f32,
+    pressure_gradient: Vec2,
 }
 
 /// Runtime-tunable local crowd behavior. Production defaults preserve the existing
@@ -100,6 +112,12 @@ pub struct CrowdBehaviorConfig {
     pub aggregate_alignment: f32,
     pub aggregate_pressure: f32,
     pub continuum_density_weight: f32,
+    /// Maximum zombies per 32x32 aggregate cell before pressure is generated.
+    pub uic_max_density: f32,
+    /// Jacobi relaxation passes for the unilateral aggregate pressure field.
+    pub uic_pressure_iterations: usize,
+    /// Converts the pressure gradient into a velocity correction.
+    pub uic_pressure_strength: f32,
     pub separation_mode: SeparationMode,
     pub separation_radius: f32,
     pub separation_weight: f32,
@@ -121,6 +139,9 @@ impl Default for CrowdBehaviorConfig {
             aggregate_alignment: 0.35,
             aggregate_pressure: 0.45,
             continuum_density_weight: 0.8,
+            uic_max_density: 2.0,
+            uic_pressure_iterations: 6,
+            uic_pressure_strength: 1.25,
             separation_mode: SeparationMode::Continuous,
             separation_radius: SEPARATION_RADIUS,
             separation_weight: SEPARATION_WEIGHT,
@@ -154,6 +175,12 @@ impl CrowdBehaviorConfig {
         if !self.continuum_density_weight.is_finite() {
             self.continuum_density_weight = defaults.continuum_density_weight;
         }
+        if !self.uic_max_density.is_finite() {
+            self.uic_max_density = defaults.uic_max_density;
+        }
+        if !self.uic_pressure_strength.is_finite() {
+            self.uic_pressure_strength = defaults.uic_pressure_strength;
+        }
         if !self.separation_radius.is_finite() {
             self.separation_radius = defaults.separation_radius;
         }
@@ -174,6 +201,9 @@ impl CrowdBehaviorConfig {
         self.aggregate_alignment = self.aggregate_alignment.clamp(0.0, 2.0);
         self.aggregate_pressure = self.aggregate_pressure.clamp(0.0, 2.0);
         self.continuum_density_weight = self.continuum_density_weight.clamp(0.0, 3.0);
+        self.uic_max_density = self.uic_max_density.clamp(0.25, 32.0);
+        self.uic_pressure_iterations = self.uic_pressure_iterations.clamp(1, 16);
+        self.uic_pressure_strength = self.uic_pressure_strength.clamp(0.0, 8.0);
         self.separation_radius = self.separation_radius.clamp(1.0, 128.0);
         self.separation_weight = self.separation_weight.clamp(0.0, 8.0);
         self.max_separation_neighbors = self
@@ -1065,6 +1095,10 @@ pub struct ZombieCrowd {
     // None preserves the production default; benchmarks may override it per crowd.
     portal_flow_cache_capacity_override: Option<usize>,
     behavior_config: CrowdBehaviorConfig,
+    // Reused sparse aggregate grid; cells align with the 32x32 Spatial Hash.
+    aggregate_uic_grid: HashMap<NavCell, AggregateUicCell>,
+    aggregate_uic_scratch: Vec<(NavCell, f32)>,
+    aggregate_uic_gradient_scratch: Vec<(NavCell, Vec2)>,
     simulation_tick: u64,
     sector_route_cache: HashMap<(SectorNode, SectorNode), Option<Vec2>>,
     sector_cache_revision: u64,
@@ -1917,6 +1951,9 @@ impl ZombieCrowd {
         self.flow_fields.clear();
         self.portal_flow_fields.clear();
         self.source_nodes.clear();
+        self.aggregate_uic_grid.clear();
+        self.aggregate_uic_scratch.clear();
+        self.aggregate_uic_gradient_scratch.clear();
         self.last_diagnostics = ZombieFrameDiagnostics::default();
     }
 
@@ -1986,6 +2023,11 @@ impl ZombieCrowd {
         self.rebuild_spatial_hash();
         diagnostics.spatial_hash_ms += spatial_started.elapsed().as_secs_f64() * 1_000.0;
         let zombie_count = self.positions.len();
+        if self.behavior_config.solver == CrowdSolver::AggregateUic {
+            self.rebuild_aggregate_uic_grid();
+        } else {
+            self.aggregate_uic_grid.clear();
+        }
         self.next_velocities.resize(zombie_count, Vec2::ZERO);
         self.collision_due.resize(zombie_count, 0);
         // Invalidate topology-dependent caches before borrowing the active field.
@@ -2089,6 +2131,7 @@ impl ZombieCrowd {
         let parallel = zombie_count >= self.parallel_min_zombies();
         diagnostics.parallel_execution = parallel;
         let behavior_config = self.behavior_config;
+        let aggregate_uic_grid = &self.aggregate_uic_grid;
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
@@ -2257,6 +2300,14 @@ impl ZombieCrowd {
                                     .normalize_or_zero()
                                     * ZOMBIE_SPEED;
                             }
+                            CrowdSolver::AggregateUic => {
+                                computed_velocity = Self::aggregate_uic_velocity_from(
+                                    aggregate_uic_grid,
+                                    position,
+                                    desired,
+                                    behavior_config,
+                                );
+                            }
                             CrowdSolver::ContinuumCongestion => {
                                 let (_, density_gradient) = Self::aggregate_crowd_response_from(
                                     positions,
@@ -2405,6 +2456,14 @@ impl ZombieCrowd {
                             + pressure * behavior_config.aggregate_pressure)
                             .normalize_or_zero()
                             * ZOMBIE_SPEED;
+                    }
+                    CrowdSolver::AggregateUic => {
+                        computed_velocity = Self::aggregate_uic_velocity_from(
+                            &self.aggregate_uic_grid,
+                            position,
+                            desired,
+                            behavior_config,
+                        );
                     }
                     CrowdSolver::ContinuumCongestion => {
                         let (_, density_gradient) = Self::aggregate_crowd_response_from(
@@ -3144,6 +3203,112 @@ impl ZombieCrowd {
                 .direction
                 .perp_dot(lines[index].point - *result);
         }
+    }
+
+    /// Rebuilds a sparse aggregate grid from the current Spatial Hash.
+    /// Density and mean velocity are accumulated once per occupied 32x32 cell.
+    /// A bounded Jacobi relaxation projects a non-negative pressure field from
+    /// density excess; its gradient is then sampled by each individual zombie.
+    fn rebuild_aggregate_uic_grid(&mut self) {
+        self.aggregate_uic_grid.clear();
+        self.aggregate_uic_grid.reserve(self.spatial_buckets.len());
+
+        for (&cell, bucket) in &self.spatial_buckets {
+            let mut count = 0usize;
+            let mut velocity_sum = Vec2::ZERO;
+            for &index in bucket {
+                if self.alive[index] == 0 {
+                    continue;
+                }
+                count += 1;
+                velocity_sum += self.velocities[index];
+            }
+            if count == 0 {
+                continue;
+            }
+
+            let density = count as f32;
+            let pressure_source = ((density - self.behavior_config.uic_max_density)
+                / self.behavior_config.uic_max_density)
+                .max(0.0);
+            self.aggregate_uic_grid.insert(
+                cell,
+                AggregateUicCell {
+                    mean_velocity: velocity_sum / count as f32,
+                    pressure_source,
+                    pressure: pressure_source,
+                    pressure_gradient: Vec2::ZERO,
+                },
+            );
+        }
+
+        // Missing cells are empty space (zero pressure). The unilateral clamp
+        // prevents negative pressure; the 0.18 neighbor factor is contractive.
+        for _ in 0..self.behavior_config.uic_pressure_iterations {
+            self.aggregate_uic_scratch.clear();
+            for (&cell, data) in &self.aggregate_uic_grid {
+                let neighbor_pressure = [
+                    NavCell { x: cell.x - 1, y: cell.y },
+                    NavCell { x: cell.x + 1, y: cell.y },
+                    NavCell { x: cell.x, y: cell.y - 1 },
+                    NavCell { x: cell.x, y: cell.y + 1 },
+                ]
+                .iter()
+                .map(|neighbor| {
+                    self.aggregate_uic_grid
+                        .get(neighbor)
+                        .map_or(0.0, |neighbor| neighbor.pressure)
+                })
+                .sum::<f32>();
+                let pressure =
+                    (data.pressure_source + neighbor_pressure * 0.18).clamp(0.0, 64.0);
+                self.aggregate_uic_scratch.push((cell, pressure));
+            }
+            for &(cell, pressure) in &self.aggregate_uic_scratch {
+                if let Some(data) = self.aggregate_uic_grid.get_mut(&cell) {
+                    data.pressure = pressure;
+                }
+            }
+        }
+
+        // Compute gradients separately to avoid aliasing the sparse map.
+        self.aggregate_uic_gradient_scratch.clear();
+        for &cell in self.aggregate_uic_grid.keys() {
+            let pressure_at = |x: i32, y: i32| {
+                self.aggregate_uic_grid
+                    .get(&NavCell { x, y })
+                    .map_or(0.0, |neighbor| neighbor.pressure)
+            };
+            let left = pressure_at(cell.x - 1, cell.y);
+            let right = pressure_at(cell.x + 1, cell.y);
+            let down = pressure_at(cell.x, cell.y - 1);
+            let up = pressure_at(cell.x, cell.y + 1);
+            self.aggregate_uic_gradient_scratch
+                .push((cell, Vec2::new(right - left, up - down) * 0.5));
+        }
+        for &(cell, gradient) in &self.aggregate_uic_gradient_scratch {
+            if let Some(data) = self.aggregate_uic_grid.get_mut(&cell) {
+                data.pressure_gradient = gradient;
+            }
+        }
+    }
+
+    fn aggregate_uic_velocity_from(
+        aggregate_grid: &HashMap<NavCell, AggregateUicCell>,
+        position: Vec2,
+        desired: Vec2,
+        config: CrowdBehaviorConfig,
+    ) -> Vec2 {
+        let Some(cell) = aggregate_grid.get(&Self::spatial_cell(position)) else {
+            return desired * ZOMBIE_SPEED;
+        };
+        let mean_flow = (cell.mean_velocity / ZOMBIE_SPEED).clamp_length_max(1.0);
+        let pressure_response =
+            -cell.pressure_gradient * (config.uic_pressure_strength * ZOMBIE_SPEED);
+        (desired * ZOMBIE_SPEED
+            + mean_flow * (config.aggregate_alignment * ZOMBIE_SPEED)
+            + pressure_response)
+            .clamp_length_max(ZOMBIE_SPEED)
     }
 
     fn aggregate_crowd_response_from(
@@ -4435,6 +4600,29 @@ mod tests {
         assert_eq!(config.collision_diameter, COLLISION_DIAMETER);
         assert_eq!(config.max_collision_neighbors, MAX_COLLISION_NEIGHBORS);
         assert_eq!(config.max_collision_correction, MAX_COLLISION_CORRECTION);
+    }
+
+    #[test]
+    fn aggregate_uic_generates_non_attractive_pressure_around_a_dense_cell() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 8).unwrap();
+        for index in 0..crowd.positions.len() {
+            crowd.positions[index] = if index < 6 {
+                Vec2::new(100.0 + index as f32, 100.0)
+            } else {
+                Vec2::new(132.0 + index as f32, 100.0)
+            };
+        }
+        crowd.rebuild_spatial_hash();
+        crowd.set_behavior_config(CrowdBehaviorConfig {
+            solver: CrowdSolver::AggregateUic,
+            uic_max_density: 2.0,
+            ..CrowdBehaviorConfig::default()
+        });
+        crowd.rebuild_aggregate_uic_grid();
+        assert!(crowd.aggregate_uic_grid.values().any(|cell| cell.pressure > 0.0));
+        assert!(crowd.aggregate_uic_grid.values().all(|cell| cell.pressure >= 0.0));
+        assert!(crowd.aggregate_uic_grid.values().all(|cell| cell.pressure_gradient.is_finite()));
     }
 
     #[test]
