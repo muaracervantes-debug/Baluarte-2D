@@ -1787,7 +1787,8 @@ impl ZombieCrowd {
                                             })
                                             .or_else(|| {
                                                 portal_targets.get(&node).map(|portal| {
-                                                    (SectorNavigator::cell_center(*portal) - position)
+                                                    (SectorNavigator::cell_center(*portal)
+                                                        - position)
                                                         .normalize_or_zero()
                                                 })
                                             })
