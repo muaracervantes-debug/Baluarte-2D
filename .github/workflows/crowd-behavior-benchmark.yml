@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   benchmark:
-    name: 100k zombies - 26 solvers x 2 scenarios
+    name: 100k zombies - 26 cases x 2 scenarios + overlap controls
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -49,7 +49,7 @@ jobs:
         env:
           BALUARTE_GIT_COMMIT: ${{ github.sha }}
         run: |
-          cargo run --release --bin crowd_behavior_benchmark -- --tests-passed --zombies 100000 --scenario both --warmup-seconds 3 --measure-seconds 20 --threads 8 --output benchmark-results/crowd-behavior-benchmark.json
+          cargo run --release --bin crowd_behavior_benchmark -- --tests-passed --zombies 100000 --scenario all --warmup-seconds 3 --measure-seconds 20 --threads 8 --output benchmark-results/crowd-behavior-benchmark.json
 
       - name: Publish benchmark artifact
         if: always()
