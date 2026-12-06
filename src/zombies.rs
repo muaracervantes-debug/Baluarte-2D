@@ -65,11 +65,29 @@ pub enum SeparationMode {
     Disabled,
 }
 
+/// Experimental crowd solvers used only by the independent behavior benchmark.
+/// The production default remains the original steering + positional correction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrowdSolver {
+    Steering,
+    Pbd,
+    Sph,
+    PbdSph,
+    OrcaInspired,
+    DensityPressure,
+}
+
 /// Runtime-tunable local crowd behavior. Production defaults preserve the existing
 /// movement constants; the independent crowd-behavior benchmark overrides these
 /// values per fresh simulation without changing the game's F6-F9 benchmarks.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct CrowdBehaviorConfig {
+    pub solver: CrowdSolver,
+    pub pbd_iterations: usize,
+    pub sph_pressure: f32,
+    pub sph_viscosity: f32,
+    pub orca_horizon_seconds: f32,
     pub separation_mode: SeparationMode,
     pub separation_radius: f32,
     pub separation_weight: f32,
@@ -83,6 +101,11 @@ pub struct CrowdBehaviorConfig {
 impl Default for CrowdBehaviorConfig {
     fn default() -> Self {
         Self {
+            solver: CrowdSolver::Steering,
+            pbd_iterations: 2,
+            sph_pressure: 0.35,
+            sph_viscosity: 0.25,
+            orca_horizon_seconds: 1.0,
             separation_mode: SeparationMode::Continuous,
             separation_radius: SEPARATION_RADIUS,
             separation_weight: SEPARATION_WEIGHT,
@@ -98,6 +121,15 @@ impl Default for CrowdBehaviorConfig {
 impl CrowdBehaviorConfig {
     fn sanitized(mut self) -> Self {
         let defaults = Self::default();
+        if !self.sph_pressure.is_finite() {
+            self.sph_pressure = defaults.sph_pressure;
+        }
+        if !self.sph_viscosity.is_finite() {
+            self.sph_viscosity = defaults.sph_viscosity;
+        }
+        if !self.orca_horizon_seconds.is_finite() {
+            self.orca_horizon_seconds = defaults.orca_horizon_seconds;
+        }
         if !self.separation_radius.is_finite() {
             self.separation_radius = defaults.separation_radius;
         }
@@ -111,6 +143,10 @@ impl CrowdBehaviorConfig {
             self.max_collision_correction = defaults.max_collision_correction;
         }
 
+        self.pbd_iterations = self.pbd_iterations.clamp(1, 8);
+        self.sph_pressure = self.sph_pressure.clamp(0.0, 4.0);
+        self.sph_viscosity = self.sph_viscosity.clamp(0.0, 2.0);
+        self.orca_horizon_seconds = self.orca_horizon_seconds.clamp(0.1, 5.0);
         self.separation_radius = self.separation_radius.clamp(1.0, 128.0);
         self.separation_weight = self.separation_weight.clamp(0.0, 8.0);
         self.max_separation_neighbors = self
@@ -2111,20 +2147,48 @@ impl ZombieCrowd {
                         {
                             desired = to_target.normalize_or_zero();
                         }
-                        let separation = Self::separation_direction_from(
-                            positions,
-                            spatial_buckets,
-                            index,
-                            position,
-                            behavior_config,
-                        );
-                        // Keep target attraction active even when a zombie is close to
-                        // the player. A fixed arrival radius creates an invisible
-                        // ring: the front row stops and the crowd behind it compresses.
-                        desired = (desired + separation * behavior_config.separation_weight)
-                            .normalize_or_zero();
+                        // Keep target attraction active in every solver. Experimental
+                        // responses modify only local motion; pathfinding and target choice
+                        // remain identical across benchmark variants.
+                        let mut next_velocity = desired * ZOMBIE_SPEED;
+                        match behavior_config.solver {
+                            CrowdSolver::Steering | CrowdSolver::Pbd => {
+                                let separation = Self::separation_direction_from(
+                                    positions, spatial_buckets, index, position, behavior_config,
+                                );
+                                next_velocity = (desired
+                                    + separation * behavior_config.separation_weight)
+                                    .normalize_or_zero()
+                                    * ZOMBIE_SPEED;
+                            }
+                            CrowdSolver::Sph | CrowdSolver::PbdSph => {
+                                let (pressure, viscosity) = Self::sph_crowd_response_from(
+                                    positions, velocities, spatial_buckets, index, position,
+                                );
+                                next_velocity = (desired
+                                    + pressure * behavior_config.sph_pressure
+                                    + viscosity * behavior_config.sph_viscosity)
+                                    .normalize_or_zero()
+                                    * ZOMBIE_SPEED;
+                            }
+                            CrowdSolver::DensityPressure => {
+                                let (pressure, _) = Self::sph_crowd_response_from(
+                                    positions, velocities, spatial_buckets, index, position,
+                                );
+                                next_velocity = (desired
+                                    + pressure * behavior_config.sph_pressure)
+                                    .normalize_or_zero()
+                                    * ZOMBIE_SPEED;
+                            }
+                            CrowdSolver::OrcaInspired => {
+                                next_velocity = Self::orca_inspired_velocity_from(
+                                    positions, velocities, spatial_buckets, index, position,
+                                    next_velocity, behavior_config,
+                                );
+                            }
+                        }
                         *due = 1;
-                        *next_velocity = desired * ZOMBIE_SPEED;
+                        *next_velocity = next_velocity;
                     }
                 });
         } else {
@@ -2179,20 +2243,45 @@ impl ZombieCrowd {
                 {
                     desired = to_target.normalize_or_zero();
                 }
-                let separation = Self::separation_direction_from(
-                    &self.positions,
-                    &self.spatial_buckets,
-                    index,
-                    position,
-                    behavior_config,
-                );
-                // Keep target attraction active even when a zombie is close to
-                // the player. A fixed arrival radius creates an invisible
-                // ring: the front row stops and the crowd behind it compresses.
-                desired =
-                    (desired + separation * behavior_config.separation_weight).normalize_or_zero();
+                let mut next_velocity = desired * ZOMBIE_SPEED;
+                match behavior_config.solver {
+                    CrowdSolver::Steering | CrowdSolver::Pbd => {
+                        let separation = Self::separation_direction_from(
+                            &self.positions, &self.spatial_buckets, index, position, behavior_config,
+                        );
+                        next_velocity = (desired
+                            + separation * behavior_config.separation_weight)
+                            .normalize_or_zero()
+                            * ZOMBIE_SPEED;
+                    }
+                    CrowdSolver::Sph | CrowdSolver::PbdSph => {
+                        let (pressure, viscosity) = Self::sph_crowd_response_from(
+                            &self.positions, &self.velocities, &self.spatial_buckets, index, position,
+                        );
+                        next_velocity = (desired
+                            + pressure * behavior_config.sph_pressure
+                            + viscosity * behavior_config.sph_viscosity)
+                            .normalize_or_zero()
+                            * ZOMBIE_SPEED;
+                    }
+                    CrowdSolver::DensityPressure => {
+                        let (pressure, _) = Self::sph_crowd_response_from(
+                            &self.positions, &self.velocities, &self.spatial_buckets, index, position,
+                        );
+                        next_velocity = (desired
+                            + pressure * behavior_config.sph_pressure)
+                            .normalize_or_zero()
+                            * ZOMBIE_SPEED;
+                    }
+                    CrowdSolver::OrcaInspired => {
+                        next_velocity = Self::orca_inspired_velocity_from(
+                            &self.positions, &self.velocities, &self.spatial_buckets, index,
+                            position, next_velocity, behavior_config,
+                        );
+                    }
+                }
                 self.collision_due[index] = 1;
-                self.next_velocities[index] = desired * ZOMBIE_SPEED;
+                self.next_velocities[index] = next_velocity;
             }
         }
 
@@ -2265,6 +2354,20 @@ impl ZombieCrowd {
         let alive = &self.alive;
         if behavior_config.collision_enabled {
             let collision_started = Instant::now();
+            let pbd_iterations = if matches!(
+                behavior_config.solver,
+                CrowdSolver::Pbd | CrowdSolver::PbdSph
+            ) {
+                behavior_config.pbd_iterations
+            } else {
+                1
+            };
+            for iteration in 0..pbd_iterations {
+                if iteration > 0 {
+                    let spatial_started = Instant::now();
+                    self.rebuild_spatial_hash();
+                    diagnostics.spatial_hash_ms += spatial_started.elapsed().as_secs_f64() * 1_000.0;
+                }
             let positions = &self.positions;
             let spatial_buckets = &self.spatial_buckets;
             let collision_due = &self.collision_due;
@@ -2332,6 +2435,7 @@ impl ZombieCrowd {
                 }
             }
 
+            }
             diagnostics.collision_ms = collision_started.elapsed().as_secs_f64() * 1_000.0;
         }
         diagnostics.zombie_count = self.alive_count;
@@ -2615,6 +2719,115 @@ impl ZombieCrowd {
             }
         }
         separation.normalize_or_zero()
+    }
+
+    fn sph_crowd_response_from(
+        positions: &[Vec2],
+        velocities: &[Vec2],
+        spatial_buckets: &HashMap<NavCell, Vec<usize>>,
+        index: usize,
+        position: Vec2,
+    ) -> (Vec2, Vec2) {
+        // Compact SPH-inspired local density response. The compact-support
+        // kernel keeps work local; the bounded bucket sampler caps worst-case cost.
+        const SMOOTHING_RADIUS: f32 = 48.0;
+        const REST_DENSITY: f32 = 3.0;
+        let cell = Self::spatial_cell(position);
+        let mut density = 0.0_f32;
+        let mut pressure_gradient = Vec2::ZERO;
+        let mut viscosity_sum = Vec2::ZERO;
+        let mut viscosity_weight = 0.0_f32;
+
+        for offset_y in -1..=1 {
+            for offset_x in -1..=1 {
+                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
+                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else { continue };
+                if bucket.is_empty() { continue; }
+                let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                for candidate in 0..count {
+                    let other = bucket[(start + candidate * bucket.len() / count) % bucket.len()];
+                    if other == index { continue; }
+                    let delta = positions[other] - position;
+                    let distance = delta.length();
+                    if distance <= 0.001 || distance >= SMOOTHING_RADIUS { continue; }
+                    let q = 1.0 - distance / SMOOTHING_RADIUS;
+                    let weight = q * q;
+                    density += weight;
+                    pressure_gradient -= delta / distance * weight;
+                    viscosity_sum += (velocities[other] - velocities[index]) * weight;
+                    viscosity_weight += weight;
+                }
+            }
+        }
+
+        let compression = ((density - REST_DENSITY) / REST_DENSITY).clamp(0.0, 4.0);
+        let pressure = pressure_gradient.normalize_or_zero() * compression;
+        let viscosity = if viscosity_weight > 0.0001 {
+            (viscosity_sum / viscosity_weight / ZOMBIE_SPEED).clamp_length_max(1.0)
+        } else {
+            Vec2::ZERO
+        };
+        (pressure, viscosity)
+    }
+
+    fn orca_inspired_velocity_from(
+        positions: &[Vec2],
+        velocities: &[Vec2],
+        spatial_buckets: &HashMap<NavCell, Vec<usize>>,
+        index: usize,
+        position: Vec2,
+        preferred_velocity: Vec2,
+        config: CrowdBehaviorConfig,
+    ) -> Vec2 {
+        // Reciprocal velocity-obstacle approximation: predict closest approach
+        // over a finite horizon and share the avoidance correction equally.
+        // This is deliberately labelled ORCA-inspired, not a full RVO2 LP solver.
+        let cell = Self::spatial_cell(position);
+        let horizon = config.orca_horizon_seconds;
+        let radius = config.collision_diameter;
+        let radius_squared = radius * radius;
+        let mut avoidance = Vec2::ZERO;
+        let mut used = 0usize;
+
+        'buckets: for offset_y in -1..=1 {
+            for offset_x in -1..=1 {
+                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
+                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else { continue };
+                if bucket.is_empty() { continue; }
+                let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                for candidate in 0..count {
+                    let other = bucket[(start + candidate * bucket.len() / count) % bucket.len()];
+                    if other == index { continue; }
+                    let relative_position = positions[other] - position;
+                    if relative_position.length_squared() > (radius * 3.0).powi(2) { continue; }
+                    let relative_velocity = preferred_velocity - velocities[other];
+                    let speed_squared = relative_velocity.length_squared();
+                    let time = if speed_squared > 0.0001 {
+                        (-relative_position.dot(relative_velocity) / speed_squared).clamp(0.0, horizon)
+                    } else { 0.0 };
+                    let closest = relative_position + relative_velocity * time;
+                    let distance_squared = closest.length_squared();
+                    if distance_squared < radius_squared {
+                        let distance = distance_squared.sqrt();
+                        let away = if distance > 0.001 {
+                            -closest / distance
+                        } else {
+                            Self::overlap_direction(index, other)
+                        };
+                        let urgency = 1.0 - time / horizon;
+                        avoidance += away * ((radius - distance) / radius).clamp(0.0, 1.0)
+                            * urgency * 0.5;
+                        used += 1;
+                        if used >= MAX_BEHAVIOR_NEIGHBORS { break 'buckets; }
+                    }
+                }
+            }
+        }
+
+        (preferred_velocity + avoidance * ZOMBIE_SPEED)
+            .clamp_length_max(ZOMBIE_SPEED)
     }
 
     fn collision_correction_from(
