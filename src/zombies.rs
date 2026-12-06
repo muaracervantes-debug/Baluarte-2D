@@ -2420,7 +2420,9 @@ impl ZombieCrowd {
                             let start = chunk_index * chunk_size;
                             for (offset, correction) in corrections.iter_mut().enumerate() {
                                 let index = start + offset;
-                                *correction = if alive[index] != 0 && (pbd_solver || collision_due[index] != 0) {
+                                *correction = if alive[index] != 0
+                                    && (pbd_solver || collision_due[index] != 0)
+                                {
                                     Self::collision_correction_from(
                                         positions,
                                         spatial_buckets,
@@ -2448,18 +2450,19 @@ impl ZombieCrowd {
                         });
                 } else {
                     for index in 0..zombie_count {
-                        self.next_velocities[index] =
-                            if self.alive[index] != 0 && (pbd_solver || self.collision_due[index] != 0) {
-                                Self::collision_correction_from(
-                                    &self.positions,
-                                    &self.spatial_buckets,
-                                    index,
-                                    self.positions[index],
-                                    behavior_config,
-                                )
-                            } else {
-                                Vec2::ZERO
-                            };
+                        self.next_velocities[index] = if self.alive[index] != 0
+                            && (pbd_solver || self.collision_due[index] != 0)
+                        {
+                            Self::collision_correction_from(
+                                &self.positions,
+                                &self.spatial_buckets,
+                                index,
+                                self.positions[index],
+                                behavior_config,
+                            )
+                        } else {
+                            Vec2::ZERO
+                        };
                     }
                     for index in 0..zombie_count {
                         if self.alive[index] == 0 {
@@ -2487,8 +2490,9 @@ impl ZombieCrowd {
                 } else {
                     for index in 0..zombie_count {
                         if self.alive[index] != 0 {
-                            self.velocities[index] =
-                                (self.positions[index] - self.previous_positions[index]) / delta_seconds;
+                            self.velocities[index] = (self.positions[index]
+                                - self.previous_positions[index])
+                                / delta_seconds;
                         }
                     }
                 }
