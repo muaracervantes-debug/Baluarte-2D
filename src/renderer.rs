@@ -617,7 +617,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     return input.color;
 }
-"#
+"#,
             )),
         });
         let zombie_bind_group_layout =
@@ -640,7 +640,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 bind_group_layouts: &[Some(&zombie_bind_group_layout)],
                 immediate_size: 0,
             });
-                let quad_attributes = wgpu::vertex_attr_array![0 => Float32x2];
+        let quad_attributes = wgpu::vertex_attr_array![0 => Float32x2];
         let quad_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<[f32; 2]>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -691,22 +691,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             [ZOMBIE_SIZE * 0.5, ZOMBIE_SIZE * 0.5],
             [-ZOMBIE_SIZE * 0.5, ZOMBIE_SIZE * 0.5],
         ];
-        let zombie_quad_buffer =
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Baluarte 2D immutable world-space zombie quad"),
-                contents: bytemuck::cast_slice(&zombie_quad),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
+        let zombie_quad_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Baluarte 2D immutable world-space zombie quad"),
+            contents: bytemuck::cast_slice(&zombie_quad),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         let initial_zombie_uniform = ZombieUniform {
             camera: [0.0, 0.0, 1.0, 0.0],
             viewport: [1.0, 1.0, 0.0, 0.0],
         };
-        let zombie_uniform_buffer =
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Baluarte 2D zombie camera uniforms"),
-                contents: bytemuck::bytes_of(&initial_zombie_uniform),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            });
+        let zombie_uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Baluarte 2D zombie camera uniforms"),
+            contents: bytemuck::bytes_of(&initial_zombie_uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         let zombie_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Baluarte 2D zombie camera bind group"),
             layout: &zombie_bind_group_layout,
