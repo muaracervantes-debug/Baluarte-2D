@@ -123,6 +123,13 @@ struct ZombieInstance {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct ZombieUniform {
+    camera: [f32; 4],
+    viewport: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct Vertex {
     position: [f32; 2],
     color: [f32; 4],
@@ -203,6 +210,8 @@ pub struct Renderer {
     vertex_capacity: usize,
     vertices: Vec<Vertex>,
     zombie_pipeline: wgpu::RenderPipeline,
+    zombie_bind_group: wgpu::BindGroup,
+    zombie_uniform_buffer: wgpu::Buffer,
     zombie_quad_buffer: wgpu::Buffer,
     zombie_instance_buffer: wgpu::Buffer,
     zombie_instance_capacity: usize,
@@ -572,9 +581,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // upload when the camera/viewport changes. Per-zombie instances contain
         // only the center position; size and color are shared by the whole batch.
         let zombie_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Baluarte 2D zombie instancing shader"),
+            label: Some("Baluarte 2D world-space zombie instancing shader"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(
                 r#"
+struct ZombieUniforms {
+    camera: vec4<f32>,
+    viewport: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> uniforms: ZombieUniforms;
+
 struct VertexInput {
     @location(0) local_position: vec2<f32>,
     @location(1) center: vec2<f32>,
@@ -588,7 +605,10 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.clip_position = vec4<f32>(input.center + input.local_position, 0.0, 1.0);
+    let world_position = input.center + input.local_position;
+    let ndc = (world_position - uniforms.camera.xy)
+        * uniforms.camera.z * 2.0 / uniforms.viewport.xy;
+    output.clip_position = vec4<f32>(ndc, 0.0, 1.0);
     output.color = vec4<f32>(0.86, 0.055, 0.075, 1.0);
     return output;
 }
@@ -597,16 +617,30 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     return input.color;
 }
-"#,
+"#
             )),
         });
+        let zombie_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Baluarte 2D zombie camera uniform layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
         let zombie_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Baluarte 2D zombie instancing pipeline layout"),
-                bind_group_layouts: &[],
+                bind_group_layouts: &[Some(&zombie_bind_group_layout)],
                 immediate_size: 0,
             });
-        let quad_attributes = wgpu::vertex_attr_array![0 => Float32x2];
+                let quad_attributes = wgpu::vertex_attr_array![0 => Float32x2];
         let quad_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<[f32; 2]>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -647,21 +681,40 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             cache: None,
         });
 
+        // Immutable quad in world units. The camera transform is evaluated
+        // by the vertex shader for all zombie instances.
         let zombie_quad: [[f32; 2]; 6] = [
-            [-0.5, -0.5],
-            [0.5, -0.5],
-            [0.5, 0.5],
-            [-0.5, -0.5],
-            [0.5, 0.5],
-            [-0.5, 0.5],
+            [-ZOMBIE_SIZE * 0.5, -ZOMBIE_SIZE * 0.5],
+            [ZOMBIE_SIZE * 0.5, -ZOMBIE_SIZE * 0.5],
+            [ZOMBIE_SIZE * 0.5, ZOMBIE_SIZE * 0.5],
+            [-ZOMBIE_SIZE * 0.5, -ZOMBIE_SIZE * 0.5],
+            [ZOMBIE_SIZE * 0.5, ZOMBIE_SIZE * 0.5],
+            [-ZOMBIE_SIZE * 0.5, ZOMBIE_SIZE * 0.5],
         ];
-        let zombie_quad_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Baluarte 2D shared zombie quad"),
-            size: size_of::<[[f32; 2]; 6]>() as wgpu::BufferAddress,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let zombie_quad_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Baluarte 2D immutable world-space zombie quad"),
+                contents: bytemuck::cast_slice(&zombie_quad),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let initial_zombie_uniform = ZombieUniform {
+            camera: [0.0, 0.0, 1.0, 0.0],
+            viewport: [1.0, 1.0, 0.0, 0.0],
+        };
+        let zombie_uniform_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Baluarte 2D zombie camera uniforms"),
+                contents: bytemuck::bytes_of(&initial_zombie_uniform),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let zombie_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Baluarte 2D zombie camera bind group"),
+            layout: &zombie_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: zombie_uniform_buffer.as_entire_binding(),
+            }],
         });
-        queue.write_buffer(&zombie_quad_buffer, 0, bytemuck::cast_slice(&zombie_quad));
         let zombie_instance_capacity = INITIAL_ZOMBIE_INSTANCE_CAPACITY;
         let zombie_instance_buffer =
             create_zombie_instance_buffer(&device, zombie_instance_capacity);
@@ -684,6 +737,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             vertex_capacity,
             vertices: Vec::with_capacity(INITIAL_VERTEX_CAPACITY),
             zombie_pipeline,
+            zombie_bind_group,
+            zombie_uniform_buffer,
             zombie_quad_buffer,
             zombie_instance_buffer,
             zombie_instance_capacity,
@@ -944,11 +999,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             );
         }
         if !self.zombie_instances.is_empty() {
-            let zombie_quad = build_zombie_quad(camera, viewport);
+            let zombie_uniform = ZombieUniform {
+                camera: [camera.position().x, camera.position().y, camera.zoom(), 0.0],
+                viewport: [viewport.x.max(1.0), viewport.y.max(1.0), 0.0, 0.0],
+            };
             self.queue.write_buffer(
-                &self.zombie_quad_buffer,
+                &self.zombie_uniform_buffer,
                 0,
-                bytemuck::cast_slice(&zombie_quad),
+                bytemuck::bytes_of(&zombie_uniform),
             );
             self.queue.write_buffer(
                 &self.zombie_instance_buffer,
@@ -1036,6 +1094,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
             if !self.zombie_instances.is_empty() {
                 render_pass.set_pipeline(&self.zombie_pipeline);
+                render_pass.set_bind_group(0, &self.zombie_bind_group, &[]);
                 render_pass.set_vertex_buffer(0, self.zombie_quad_buffer.slice(..));
                 render_pass.set_vertex_buffer(1, self.zombie_instance_buffer.slice(..));
                 render_pass.draw(0..6, 0..self.zombie_instances.len() as u32);
@@ -2086,25 +2145,9 @@ fn build_zombie_instances(
         }
 
         instances.push(ZombieInstance {
-            center: camera.world_to_ndc(position, viewport).to_array(),
+            center: position.to_array(),
         });
     }
-}
-
-/// Builds the shared quad in NDC coordinates. This is uploaded once per frame,
-/// regardless of the number of visible zombies.
-fn build_zombie_quad(camera: &Camera, viewport: Vec2) -> [[f32; 2]; 6] {
-    let half_size = Vec2::splat(ZOMBIE_SIZE * camera.zoom()) / viewport.max(Vec2::ONE);
-    let min = -half_size;
-    let max = half_size;
-    [
-        min.to_array(),
-        [max.x, min.y],
-        max.to_array(),
-        min.to_array(),
-        max.to_array(),
-        [min.x, max.y],
-    ]
 }
 
 const PAUSE_OVERLAY_COLOR: [f32; 4] = [0.008, 0.012, 0.022, 1.0];
