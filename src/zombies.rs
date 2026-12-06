@@ -4640,6 +4640,8 @@ mod tests {
         crowd.rebuild_spatial_hash();
         crowd.set_behavior_config(CrowdBehaviorConfig {
             solver: CrowdSolver::AggregateUic,
+            separation_mode: SeparationMode::Disabled,
+            aggregate_alignment: 0.0,
             uic_max_density: 2.0,
             ..CrowdBehaviorConfig::default()
         });
