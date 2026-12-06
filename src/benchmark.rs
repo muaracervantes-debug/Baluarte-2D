@@ -362,6 +362,15 @@ impl BenchmarkSuite {
 }
 
 fn suite_manifest_path(session: &BenchmarkSuiteSession) -> Result<PathBuf, String> {
+    // Test executables can live inside Cargo's temporary build-output folders.
+    // Those folders may be replaced or cleaned during the test run, so benchmark
+    // tests write to a stable, suite-specific directory under the OS temp folder.
+    #[cfg(test)]
+    let base = env::temp_dir().join(format!(
+        "baluarte-2d-benchmark-tests-{}",
+        session.suite_id
+    ));
+    #[cfg(not(test))]
     let base = env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(PathBuf::from))
@@ -1705,7 +1714,10 @@ mod tests {
             final_manifest["scenarios"][3]["benchmark_report"]["capture"]["scenario_population"],
             100_000
         );
-        std::fs::remove_file(manifest_path).unwrap();
+        std::fs::remove_file(&manifest_path).unwrap();
+        let output_dir = manifest_path.parent().unwrap();
+        std::fs::remove_dir(output_dir).unwrap();
+        std::fs::remove_dir(output_dir.parent().unwrap()).unwrap();
     }
 
     #[test]
