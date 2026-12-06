@@ -3740,12 +3740,16 @@ mod tests {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 2).unwrap();
         crowd.positions[0] = Vec2::new(1_000.0, 1_000.0);
+        crowd.positions[1] = Vec2::new(1_030.0, 1_000.0);
+        crowd.previous_positions.clone_from(&crowd.positions);
+        crowd.rebuild_spatial_hash();
+        // Move the second zombie into the first one's cell, leaving its former
+        // neighboring bucket allocated but empty in the reusable hash.
         crowd.positions[1] = Vec2::new(1_000.0, 1_000.0);
         crowd.previous_positions.clone_from(&crowd.positions);
         crowd.rebuild_spatial_hash();
 
-        // The original spawn cells remain allocated as empty reusable buckets.
-        // Neighbor queries must skip them before calculating a sample offset.
+        // Neighbor queries must skip the retained empty bucket before sampling.
         crowd.update(0.05, Vec2::new(1_500.0, 1_000.0));
         assert_eq!(crowd.len(), 2);
     }
