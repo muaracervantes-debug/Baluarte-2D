@@ -339,6 +339,12 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             config: hard_body,
         },
         BehaviorCase {
+            id: "hard_body_solid_contacts",
+            name: "HardBody — corpos sólidos",
+            purpose: "Sem força de repulsão/steering: somente contatos posicionais iterativos. Consulta todos os candidatos nos buckets, considera até 16 contatos e executa 8 iterações para reduzir penetração.",
+            config: hard_body,
+        },
+        BehaviorCase {
             id: "aggregate_uic_four_iterations",
             name: "Aggregate UIC — 4 iterações",
             purpose: "Compara quatro passagens de relaxamento com a configuração híbrida padrão de seis.",
