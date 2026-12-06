@@ -366,10 +366,7 @@ fn suite_manifest_path(session: &BenchmarkSuiteSession) -> Result<PathBuf, Strin
     // Those folders may be replaced or cleaned during the test run, so benchmark
     // tests write to a stable, suite-specific directory under the OS temp folder.
     #[cfg(test)]
-    let base = env::temp_dir().join(format!(
-        "baluarte-2d-benchmark-tests-{}",
-        session.suite_id
-    ));
+    let base = env::temp_dir().join(format!("baluarte-2d-benchmark-tests-{}", session.suite_id));
     #[cfg(not(test))]
     let base = env::current_exe()
         .ok()
