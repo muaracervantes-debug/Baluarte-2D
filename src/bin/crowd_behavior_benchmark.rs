@@ -21,6 +21,7 @@ use serde::Serialize;
 use sysinfo::{get_current_pid, ProcessesToUpdate, System};
 use zombies::{
     CrowdBehaviorConfig, SeparationMode, ZombieBehaviorMetrics, ZombieCrowd, ZombieFrameDiagnostics,
+    MAX_NEIGHBOR_CANDIDATES_PER_BUCKET,
 };
 
 const FIXED_STEP_SECONDS: f32 = 1.0 / 20.0;
@@ -205,6 +206,7 @@ struct ReportConfiguration {
     deterministic_spawn_layout: &'static str,
     spawn_spacing_world_units: f32,
     metric_sample_interval_simulation_seconds: usize,
+    max_neighbor_candidates_per_bucket: usize,
     scenarios: Vec<&'static str>,
     behavior_cases: Vec<&'static str>,
     rayon_worker_threads: usize,
@@ -479,6 +481,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             deterministic_spawn_layout: "centered_square_grid",
             spawn_spacing_world_units: SPAWN_SPACING_WORLD_UNITS,
             metric_sample_interval_simulation_seconds: 1,
+            max_neighbor_candidates_per_bucket: MAX_NEIGHBOR_CANDIDATES_PER_BUCKET,
             scenarios: options
                 .scenarios
                 .iter()
@@ -612,7 +615,7 @@ fn run_case(
 
         if (frame + 1) % METRIC_SAMPLE_INTERVAL_FRAMES == 0 || frame + 1 == measured_frames {
             let metric_started = Instant::now();
-            let crowd_metrics = crowd.behavior_metrics();
+            let crowd_metrics = crowd.behavior_metrics(target);
             let metric_collection_ms = metric_started.elapsed().as_secs_f64() * 1_000.0;
             diagnostic_sampling_ms += metric_collection_ms;
 

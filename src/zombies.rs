@@ -50,6 +50,8 @@ const MAX_COLLISION_CORRECTION: f32 = 8.0;
 const SEPARATION_WEIGHT: f32 = 2.0;
 
 const MAX_BEHAVIOR_NEIGHBORS: usize = 16;
+/// Hard upper bound on bucket entries inspected by each local crowd query.
+pub const MAX_NEIGHBOR_CANDIDATES_PER_BUCKET: usize = 8;
 
 /// Selects when local separation steering is allowed to influence movement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -729,8 +731,17 @@ pub struct ZombieBehaviorMetrics {
     pub sampled_mean_overlap_neighbors: f64,
     pub sampled_mean_penetration_depth: f64,
     pub sampled_max_penetration_depth: f64,
+    pub sampled_separation_candidates_examined_total: usize,
+    pub sampled_separation_candidates_examined_mean_per_zombie: f64,
+    pub sampled_separation_candidates_examined_max_per_zombie: usize,
+    pub sampled_collision_candidates_examined_total: usize,
+    pub sampled_collision_candidates_examined_mean_per_zombie: f64,
+    pub sampled_collision_candidates_examined_max_per_zombie: usize,
     pub average_speed: f64,
     pub stopped_zombies_percent: f64,
+    pub average_distance_to_target: f64,
+    pub average_progress_toward_target_per_update: f64,
+    pub zombies_making_progress_percent: f64,
 }
 
 /// Compact reverse-Dijkstra field for one source-sector component and its
@@ -1377,12 +1388,10 @@ impl ZombieCrowd {
     }
 
     /// Returns bounded-cost diagnostics about current crowd density and motion.
-    /// Spatial-neighbor statistics sample at most 4,096 zombies and at most eight
-    /// candidates per neighboring bucket so pathological piles cannot make the
-    /// diagnostic itself quadratic.
-    pub fn behavior_metrics(&self) -> ZombieBehaviorMetrics {
+    /// Spatial-neighbor statistics sample at most 4,096 zombies and use the same
+    /// bounded, spatially distributed bucket sampling as the simulation queries.
+    pub fn behavior_metrics(&self, target: Vec2) -> ZombieBehaviorMetrics {
         const MAX_SAMPLED_ZOMBIES: usize = 4_096;
-        const CANDIDATES_PER_BUCKET: usize = 8;
         const STOPPED_SPEED: f32 = ZOMBIE_SPEED * 0.1;
 
         if self.alive_count == 0 {
@@ -1418,6 +1427,10 @@ impl ZombieCrowd {
         let mut penetration_sum = 0.0_f64;
         let mut penetration_count = 0usize;
         let mut maximum_penetration = 0.0_f64;
+        let mut separation_candidates_total = 0usize;
+        let mut separation_candidates_max = 0usize;
+        let mut collision_candidates_total = 0usize;
+        let mut collision_candidates_max = 0usize;
         let mut speed_sum = 0.0_f64;
         let mut stopped_zombies = 0usize;
         let separation_radius =
@@ -1429,8 +1442,9 @@ impl ZombieCrowd {
         let separation_radius_squared = separation_radius.powi(2);
         let collision_diameter = self.behavior_config.collision_diameter;
         let collision_diameter_squared = collision_diameter * collision_diameter;
-        let mut speed_sum = 0.0_f64;
-        let mut stopped_zombies = 0usize;
+        let mut distance_to_target_sum = 0.0_f64;
+        let mut progress_sum = 0.0_f64;
+        let mut zombies_making_progress = 0usize;
         for index in 0..self.positions.len() {
             if self.alive[index] == 0 {
                 continue;
@@ -1439,6 +1453,14 @@ impl ZombieCrowd {
             speed_sum += speed as f64;
             if speed < STOPPED_SPEED {
                 stopped_zombies += 1;
+            }
+            let previous_distance = self.previous_positions[index].distance(target);
+            let current_distance = self.positions[index].distance(target);
+            let progress = previous_distance - current_distance;
+            distance_to_target_sum += current_distance as f64;
+            progress_sum += progress as f64;
+            if progress > 0.001 {
+                zombies_making_progress += 1;
             }
         }
 
@@ -1451,6 +1473,8 @@ impl ZombieCrowd {
             let cell = Self::spatial_cell(position);
             let mut neighbors = 0usize;
             let mut overlaps_for_zombie = 0usize;
+            let mut separation_candidates_for_zombie = 0usize;
+            let mut collision_candidates_for_zombie = 0usize;
             for offset_y in -1..=1 {
                 for offset_x in -1..=1 {
                     let neighbor_cell = NavCell {
@@ -1463,13 +1487,17 @@ impl ZombieCrowd {
                     if bucket.is_empty() {
                         continue;
                     }
-                    let candidate_count = bucket.len().min(CANDIDATES_PER_BUCKET);
-                    let start = index
-                        .wrapping_mul(31)
-                        .wrapping_add((offset_x + 1 + (offset_y + 1) * 3) as usize * 17)
-                        % bucket.len();
+                    let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                    let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                     for candidate in 0..candidate_count {
-                        let other_index = bucket[(start + candidate) % bucket.len()];
+                        let bucket_offset = (start + candidate * bucket.len() / candidate_count) % bucket.len();
+                        let other_index = bucket[bucket_offset];
+                        if self.behavior_config.separation_mode != SeparationMode::Disabled {
+                            separation_candidates_for_zombie += 1;
+                        }
+                        if self.behavior_config.collision_enabled {
+                            collision_candidates_for_zombie += 1;
+                        }
                         if other_index == index || self.alive[other_index] == 0 {
                             continue;
                         }
@@ -1490,6 +1518,10 @@ impl ZombieCrowd {
             }
             total_neighbors += neighbors;
             maximum_neighbors = maximum_neighbors.max(neighbors);
+            separation_candidates_total += separation_candidates_for_zombie;
+            separation_candidates_max = separation_candidates_max.max(separation_candidates_for_zombie);
+            collision_candidates_total += collision_candidates_for_zombie;
+            collision_candidates_max = collision_candidates_max.max(collision_candidates_for_zombie);
             overlap_neighbors += overlaps_for_zombie;
             if overlaps_for_zombie > 0 {
                 zombies_with_overlap += 1;
@@ -1518,8 +1550,17 @@ impl ZombieCrowd {
                 0.0
             },
             sampled_max_penetration_depth: maximum_penetration,
+            sampled_separation_candidates_examined_total: separation_candidates_total,
+            sampled_separation_candidates_examined_mean_per_zombie: separation_candidates_total as f64 / sampled,
+            sampled_separation_candidates_examined_max_per_zombie: separation_candidates_max,
+            sampled_collision_candidates_examined_total: collision_candidates_total,
+            sampled_collision_candidates_examined_mean_per_zombie: collision_candidates_total as f64 / sampled,
+            sampled_collision_candidates_examined_max_per_zombie: collision_candidates_max,
             average_speed: speed_sum / self.alive_count as f64,
             stopped_zombies_percent: stopped_zombies as f64 / self.alive_count as f64 * 100.0,
+            average_distance_to_target: distance_to_target_sum / self.alive_count as f64,
+            average_progress_toward_target_per_update: progress_sum / self.alive_count as f64,
+            zombies_making_progress_percent: zombies_making_progress as f64 / self.alive_count as f64 * 100.0,
         }
     }
 
@@ -2469,6 +2510,24 @@ impl ZombieCrowd {
         }
     }
 
+    fn neighbor_sample_start(
+        index: usize,
+        cell: NavCell,
+        offset_x: i32,
+        offset_y: i32,
+        bucket_len: usize,
+    ) -> usize {
+        // Rotate the starting point per zombie and neighboring cell, then take
+        // evenly spaced entries. This avoids systematically favoring the first
+        // indices in a dense bucket while bounding each bucket scan.
+        let mut hash = (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        hash ^= (cell.x as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        hash ^= (cell.y as i64 as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+        hash ^= ((offset_x + 1 + (offset_y + 1) * 3) as u64)
+            .wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        (hash as usize) % bucket_len
+    }
+
     fn separation_direction_from(
         positions: &[Vec2],
         spatial_buckets: &HashMap<NavCell, Vec<usize>>,
@@ -2499,7 +2558,11 @@ impl ZombieCrowd {
                 let Some(bucket) = spatial_buckets.get(&neighbor_cell) else {
                     continue;
                 };
-                for &other_index in bucket {
+                let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                for candidate in 0..candidate_count {
+                    let bucket_offset = (start + candidate * bucket.len() / candidate_count) % bucket.len();
+                    let other_index = bucket[bucket_offset];
                     if other_index == index {
                         continue;
                     }
@@ -2561,7 +2624,11 @@ impl ZombieCrowd {
                 let Some(bucket) = spatial_buckets.get(&neighbor_cell) else {
                     continue;
                 };
-                for &other_index in bucket {
+                let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                for candidate in 0..candidate_count {
+                    let bucket_offset = (start + candidate * bucket.len() / candidate_count) % bucket.len();
+                    let other_index = bucket[bucket_offset];
                     if other_index == index {
                         continue;
                     }
