@@ -1,0 +1,59 @@
+name: Zombie Crowd Behavior Benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/terrain-chunk-system
+    paths:
+      - .github/workflows/crowd-behavior-benchmark.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crowd-behavior-benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: 100k zombies - both scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Record runner information
+        run: |
+          echo "## Benchmark runner" >> "$GITHUB_STEP_SUMMARY"
+          echo "- OS: $(. /etc/os-release && echo "$PRETTY_NAME")" >> "$GITHUB_STEP_SUMMARY"
+          echo "- CPU: $(lscpu | grep -m1 'Model name' | cut -d: -f2 | xargs)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Logical CPUs: $(nproc)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- RAM:" >> "$GITHUB_STEP_SUMMARY"
+          free -h >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run functional tests
+        run: cargo test --all-targets
+
+      - name: Run full crowd benchmark
+        env:
+          BALUARTE_GIT_COMMIT: ${{ github.sha }}
+        run: |
+          cargo run --release --bin crowd_behavior_benchmark -- --tests-passed --zombies 100000 --scenario both --warmup-seconds 3 --measure-seconds 20 --threads 8 --output benchmark-results/crowd-behavior-benchmark.json
+
+      - name: Publish benchmark artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crowd-behavior-benchmark-${{ github.run_number }}
+          path: benchmark-results/crowd-behavior-benchmark.json
+          if-no-files-found: warn
+          retention-days: 30
