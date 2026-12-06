@@ -7,6 +7,8 @@ on:
       - feat/terrain-chunk-system
     paths:
       - .github/workflows/crowd-behavior-benchmark.yml
+      - src/zombies.rs
+      - src/bin/crowd_behavior_benchmark.rs
 
 permissions:
   contents: read
