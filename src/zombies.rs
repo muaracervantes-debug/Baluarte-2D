@@ -2567,6 +2567,9 @@ impl ZombieCrowd {
                 let Some(bucket) = spatial_buckets.get(&neighbor_cell) else {
                     continue;
                 };
+                if bucket.is_empty() {
+                    continue;
+                }
                 let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
                 let start =
                     Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
@@ -2635,6 +2638,9 @@ impl ZombieCrowd {
                 let Some(bucket) = spatial_buckets.get(&neighbor_cell) else {
                     continue;
                 };
+                if bucket.is_empty() {
+                    continue;
+                }
                 let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
                 let start =
                     Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
