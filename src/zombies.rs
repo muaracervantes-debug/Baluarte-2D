@@ -1586,7 +1586,7 @@ impl ZombieCrowd {
                     if bucket.is_empty() {
                         continue;
                     }
-                    let candidate_count = if config.solver == CrowdSolver::HardBody {
+                    let candidate_count = if self.behavior_config.solver == CrowdSolver::HardBody {
                         bucket.len()
                     } else {
                         bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET)
@@ -2241,7 +2241,7 @@ impl ZombieCrowd {
                                     .normalize_or_zero()
                                     * ZOMBIE_SPEED;
                             }
-                            CrowdSolver::Pbd => {}
+                            CrowdSolver::Pbd | CrowdSolver::HardBody => {}
                             CrowdSolver::Sph | CrowdSolver::PbdSph => {
                                 let (pressure, viscosity) = Self::sph_crowd_response_from(
                                     positions,
