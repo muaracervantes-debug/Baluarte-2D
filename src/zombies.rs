@@ -2200,7 +2200,7 @@ impl ZombieCrowd {
                                     spatial_buckets,
                                     index,
                                     position,
-                                    next_velocity,
+                                    computed_velocity,
                                     behavior_config,
                                 );
                             }
@@ -2310,7 +2310,7 @@ impl ZombieCrowd {
                             &self.spatial_buckets,
                             index,
                             position,
-                            next_velocity,
+                            computed_velocity,
                             behavior_config,
                         );
                     }
