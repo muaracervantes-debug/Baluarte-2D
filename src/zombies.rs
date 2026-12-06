@@ -80,6 +80,8 @@ pub enum CrowdSolver {
     AggregateDynamics,
     ContinuumCongestion,
     AggregateUic,
+    /// Solid-body crowd: no steering repulsion, only iterative positional contact constraints.
+    HardBody,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1584,7 +1586,11 @@ impl ZombieCrowd {
                     if bucket.is_empty() {
                         continue;
                     }
-                    let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                    let candidate_count = if config.solver == CrowdSolver::HardBody {
+                    bucket.len()
+                } else {
+                    bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET)
+                };
                     let start =
                         Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                     for candidate in 0..candidate_count {
@@ -2560,9 +2566,11 @@ impl ZombieCrowd {
             let collision_started = Instant::now();
             let pbd_solver = matches!(
                 behavior_config.solver,
-                CrowdSolver::Pbd | CrowdSolver::PbdSph
+                CrowdSolver::Pbd | CrowdSolver::PbdSph | CrowdSolver::HardBody
             );
-            let pbd_iterations = if pbd_solver {
+            let pbd_iterations = if behavior_config.solver == CrowdSolver::HardBody {
+                8
+            } else if pbd_solver {
                 behavior_config.pbd_iterations
             } else {
                 1
@@ -3543,7 +3551,11 @@ impl ZombieCrowd {
     ) -> Vec2 {
         let cell = Self::spatial_cell(position);
         let minimum_distance_squared = config.collision_diameter * config.collision_diameter;
-        let neighbor_limit = config.max_collision_neighbors.min(MAX_BEHAVIOR_NEIGHBORS);
+        let neighbor_limit = if config.solver == CrowdSolver::HardBody {
+            MAX_BEHAVIOR_NEIGHBORS
+        } else {
+            config.max_collision_neighbors.min(MAX_BEHAVIOR_NEIGHBORS)
+        };
         let mut nearest = [(f32::MAX, usize::MAX); MAX_BEHAVIOR_NEIGHBORS];
 
         for offset_y in -1..=1 {
