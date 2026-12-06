@@ -1488,9 +1488,11 @@ impl ZombieCrowd {
                         continue;
                     }
                     let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
-                    let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                    let start =
+                        Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                     for candidate in 0..candidate_count {
-                        let bucket_offset = (start + candidate * bucket.len() / candidate_count) % bucket.len();
+                        let bucket_offset =
+                            (start + candidate * bucket.len() / candidate_count) % bucket.len();
                         let other_index = bucket[bucket_offset];
                         if self.behavior_config.separation_mode != SeparationMode::Disabled {
                             separation_candidates_for_zombie += 1;
@@ -1519,9 +1521,11 @@ impl ZombieCrowd {
             total_neighbors += neighbors;
             maximum_neighbors = maximum_neighbors.max(neighbors);
             separation_candidates_total += separation_candidates_for_zombie;
-            separation_candidates_max = separation_candidates_max.max(separation_candidates_for_zombie);
+            separation_candidates_max =
+                separation_candidates_max.max(separation_candidates_for_zombie);
             collision_candidates_total += collision_candidates_for_zombie;
-            collision_candidates_max = collision_candidates_max.max(collision_candidates_for_zombie);
+            collision_candidates_max =
+                collision_candidates_max.max(collision_candidates_for_zombie);
             overlap_neighbors += overlaps_for_zombie;
             if overlaps_for_zombie > 0 {
                 zombies_with_overlap += 1;
@@ -1551,16 +1555,22 @@ impl ZombieCrowd {
             },
             sampled_max_penetration_depth: maximum_penetration,
             sampled_separation_candidates_examined_total: separation_candidates_total,
-            sampled_separation_candidates_examined_mean_per_zombie: separation_candidates_total as f64 / sampled,
+            sampled_separation_candidates_examined_mean_per_zombie: separation_candidates_total
+                as f64
+                / sampled,
             sampled_separation_candidates_examined_max_per_zombie: separation_candidates_max,
             sampled_collision_candidates_examined_total: collision_candidates_total,
-            sampled_collision_candidates_examined_mean_per_zombie: collision_candidates_total as f64 / sampled,
+            sampled_collision_candidates_examined_mean_per_zombie: collision_candidates_total
+                as f64
+                / sampled,
             sampled_collision_candidates_examined_max_per_zombie: collision_candidates_max,
             average_speed: speed_sum / self.alive_count as f64,
             stopped_zombies_percent: stopped_zombies as f64 / self.alive_count as f64 * 100.0,
             average_distance_to_target: distance_to_target_sum / self.alive_count as f64,
             average_progress_toward_target_per_update: progress_sum / self.alive_count as f64,
-            zombies_making_progress_percent: zombies_making_progress as f64 / self.alive_count as f64 * 100.0,
+            zombies_making_progress_percent: zombies_making_progress as f64
+                / self.alive_count as f64
+                * 100.0,
         }
     }
 
@@ -2523,8 +2533,7 @@ impl ZombieCrowd {
         let mut hash = (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         hash ^= (cell.x as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         hash ^= (cell.y as i64 as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
-        hash ^= ((offset_x + 1 + (offset_y + 1) * 3) as u64)
-            .wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        hash ^= ((offset_x + 1 + (offset_y + 1) * 3) as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);
         (hash as usize) % bucket_len
     }
 
@@ -2559,9 +2568,11 @@ impl ZombieCrowd {
                     continue;
                 };
                 let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
-                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                let start =
+                    Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                 for candidate in 0..candidate_count {
-                    let bucket_offset = (start + candidate * bucket.len() / candidate_count) % bucket.len();
+                    let bucket_offset =
+                        (start + candidate * bucket.len() / candidate_count) % bucket.len();
                     let other_index = bucket[bucket_offset];
                     if other_index == index {
                         continue;
@@ -2625,9 +2636,11 @@ impl ZombieCrowd {
                     continue;
                 };
                 let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
-                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                let start =
+                    Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                 for candidate in 0..candidate_count {
-                    let bucket_offset = (start + candidate * bucket.len() / candidate_count) % bucket.len();
+                    let bucket_offset =
+                        (start + candidate * bucket.len() / candidate_count) % bucket.len();
                     let other_index = bucket[bucket_offset];
                     if other_index == index {
                         continue;

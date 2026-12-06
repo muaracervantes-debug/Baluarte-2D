@@ -20,8 +20,8 @@ use glam::Vec2;
 use serde::Serialize;
 use sysinfo::{get_current_pid, ProcessesToUpdate, System};
 use zombies::{
-    CrowdBehaviorConfig, SeparationMode, ZombieBehaviorMetrics, ZombieCrowd, ZombieFrameDiagnostics,
-    MAX_NEIGHBOR_CANDIDATES_PER_BUCKET,
+    CrowdBehaviorConfig, SeparationMode, ZombieBehaviorMetrics, ZombieCrowd,
+    ZombieFrameDiagnostics, MAX_NEIGHBOR_CANDIDATES_PER_BUCKET,
 };
 
 const FIXED_STEP_SECONDS: f32 = 1.0 / 20.0;
