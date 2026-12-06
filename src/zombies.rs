@@ -1721,6 +1721,21 @@ impl ZombieCrowd {
         self.rebuild_spatial_hash();
     }
 
+    /// Places every living debug zombie at exactly the same point.
+    /// Intended for controlled crowd-behavior stress tests.
+    pub fn stack_debug_zombies(&mut self, position: Vec2) {
+        for index in 0..self.positions.len() {
+            if self.alive[index] == 0 {
+                continue;
+            }
+            self.positions[index] = position;
+            self.previous_positions[index] = position;
+            self.velocities[index] = Vec2::ZERO;
+            self.next_velocities[index] = Vec2::ZERO;
+        }
+        self.rebuild_spatial_hash();
+    }
+
     /// Adds one manually requested debug wave. There is intentionally no timer,
     /// world event, day/night hook, or automatic spawn system in this prototype.
     pub fn spawn_debug_wave(&mut self, center: Vec2) -> Result<usize, TryReserveError> {
@@ -2913,7 +2928,13 @@ impl ZombieCrowd {
                 if bucket.is_empty() {
                     continue;
                 }
-                let candidate_count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                // For controlled dense-overlap buckets, inspect every candidate.
+                // Bound work in very large converging buckets to avoid quadratic blowups.
+                let candidate_count = if config.solver == CrowdSolver::HardBody && bucket.len() <= 256 {
+                    bucket.len()
+                } else {
+                    bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET)
+                };
                 let start =
                     Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                 for candidate in 0..candidate_count {
