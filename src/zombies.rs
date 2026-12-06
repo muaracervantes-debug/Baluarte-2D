@@ -3721,6 +3721,25 @@ mod tests {
         assert!(metrics.max_zombies_in_bucket > 0);
         assert_eq!(metrics.average_speed, 0.0);
         assert_eq!(metrics.stopped_zombies_percent, 100.0);
+        assert!(metrics.sampled_separation_candidates_examined_max_per_zombie <= 9 * MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+        assert!(metrics.sampled_collision_candidates_examined_max_per_zombie <= 9 * MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+        assert!(metrics.average_distance_to_target.is_finite());
+        assert!(metrics.average_progress_toward_target_per_update.is_finite());
+    }
+
+    #[test]
+    fn neighbor_queries_skip_retained_empty_spatial_buckets() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 2).unwrap();
+        crowd.positions[0] = Vec2::new(1_000.0, 1_000.0);
+        crowd.positions[1] = Vec2::new(1_000.0, 1_000.0);
+        crowd.previous_positions.clone_from(&crowd.positions);
+        crowd.rebuild_spatial_hash();
+
+        // The original spawn cells remain allocated as empty reusable buckets.
+        // Neighbor queries must skip them before calculating a sample offset.
+        crowd.update(0.05, Vec2::new(1_500.0, 1_000.0));
+        assert_eq!(crowd.len(), 2);
     }
 
     #[test]
