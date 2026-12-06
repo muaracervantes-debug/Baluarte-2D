@@ -124,6 +124,9 @@ pub struct CrowdBehaviorConfig {
     pub separation_radius: f32,
     pub separation_weight: f32,
     pub max_separation_neighbors: usize,
+    /// Benchmark-only option: inspect every entity in nearby buckets for separation.
+    /// Disabled in production because dense buckets can make the query quadratic.
+    pub exhaustive_separation_search: bool,
     pub collision_enabled: bool,
     pub collision_diameter: f32,
     pub max_collision_neighbors: usize,
@@ -148,6 +151,7 @@ impl Default for CrowdBehaviorConfig {
             separation_radius: SEPARATION_RADIUS,
             separation_weight: SEPARATION_WEIGHT,
             max_separation_neighbors: MAX_SEPARATION_NEIGHBORS,
+            exhaustive_separation_search: false,
             collision_enabled: true,
             collision_diameter: COLLISION_DIAMETER,
             max_collision_neighbors: MAX_COLLISION_NEIGHBORS,
@@ -2928,14 +2932,14 @@ impl ZombieCrowd {
                 if bucket.is_empty() {
                     continue;
                 }
-                // For controlled dense-overlap buckets, inspect every candidate.
-                // Bound work in very large converging buckets to avoid quadratic blowups.
-                let candidate_count =
-                    if config.solver == CrowdSolver::HardBody && bucket.len() <= 256 {
-                        bucket.len()
-                    } else {
-                        bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET)
-                    };
+                // Production uses bounded sampling. The benchmark-only exhaustive
+                // mode scans the complete nearby buckets to measure whether sampling
+                // misses useful neighbors, accepting potentially quadratic cost.
+                let candidate_count = if config.exhaustive_separation_search {
+                    bucket.len()
+                } else {
+                    bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET)
+                };
                 let start =
                     Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                 for candidate in 0..candidate_count {
