@@ -372,3 +372,6 @@ Essas variantes são exclusivas do executável de benchmark. O solver padrão do
 
 
 O benchmark inclui também uma variante **ORCA/RVO2** separada da aproximação `ORCA-inspired`. Ela constrói restrições recíprocas de velocidade para os vizinhos próximos e usa programação linear 2D para selecionar a velocidade permitida mais próxima da desejada. Para manter custo limitado, considera até 16 vizinhos próximos, com candidatos obtidos pela grade espacial. Essa limitação deve ser considerada ao comparar com a implementação de referência completa do RVO2.
+
+
+- **HardBody — corpos sólidos:** desativa o steering de separação e resolve apenas contatos posicionais iterativos. A variante examina todos os candidatos dos buckets espaciais, considera até 16 contatos por zumbi e executa oito iterações de correção por passo. É uma aproximação experimental de corpos rígidos por projeção posicional, não um solver físico completo: não modela massa, impulso, atrito ou rotação e pode manter alguma penetração em congestionamento extremo.
