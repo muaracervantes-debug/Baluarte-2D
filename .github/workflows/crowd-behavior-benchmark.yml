@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   benchmark:
-    name: 100k zombies - 25 solvers x 2 scenarios
+    name: 100k zombies - 26 solvers x 2 scenarios
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
