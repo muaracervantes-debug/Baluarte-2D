@@ -148,6 +148,12 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     orca_inspired.collision_enabled = false;
     orca_inspired.orca_horizon_seconds = 1.0;
 
+    let mut orca_rvo2 = baseline;
+    orca_rvo2.solver = CrowdSolver::OrcaRvo2;
+    orca_rvo2.separation_mode = SeparationMode::Disabled;
+    orca_rvo2.collision_enabled = false;
+    orca_rvo2.orca_horizon_seconds = 1.0;
+
     let mut density_pressure = sph_pressure;
     density_pressure.solver = CrowdSolver::DensityPressure;
 
@@ -263,6 +269,12 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "ORCA-inspired — desvio preditivo",
             purpose: "Prediz a aproximação relativa em um horizonte temporal e divide a correção de desvio entre pares; aproximação própria, não implementação oficial RVO2.",
             config: orca_inspired,
+        },
+        BehaviorCase {
+            id: "orca_rvo2",
+            name: "ORCA / RVO2 — restrições recíprocas",
+            purpose: "Constrói semiplanos de velocidade recíprocos para vizinhos próximos e resolve a velocidade viável por programação linear 2D, limitado a 16 vizinhos.",
+            config: orca_rvo2,
         },
         BehaviorCase {
             id: "density_pressure",
