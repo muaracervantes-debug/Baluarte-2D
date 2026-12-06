@@ -684,7 +684,9 @@ impl PortalFlowField {
         // The portal lies just outside the source sector. Seed every walkable
         // neighbor inside the sector with its exact cardinal/diagonal cost.
         if navigation.is_walkable(target_cell) {
-            for (dx, dy, step_cost) in NEIGHBORS {
+            // Sector routing only creates cardinal crossings. Do not let a
+            // diagonal seed bypass the actual portal edge at a sector corner.
+            for &(dx, dy, step_cost) in &NEIGHBORS[..4] {
                 let cell = NavCell {
                     x: target_cell.x + dx,
                     y: target_cell.y + dy,
