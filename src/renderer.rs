@@ -260,9 +260,6 @@ impl Renderer {
                 "The graphics adapter does not support this window surface.".to_owned()
             })?;
 
-        // Diagnostic experiment: raise the desired surface image latency from the
-        // WGPU default (2) to 3, without changing the present mode or other settings.
-        config.desired_maximum_frame_latency = 3;
         log::info!(
             "Surface configured: {}x{}, format: {:?}, present mode: {:?}, desired maximum frame latency: {}.",
             config.width,
