@@ -260,6 +260,10 @@ impl Renderer {
                 "The graphics adapter does not support this window surface.".to_owned()
             })?;
 
+        // The default latency of two was observed to allow unnecessary ~600 FPS
+        // on the tested 60 Hz Intel/DX12 setup. Three images yielded ~180 FPS
+        // and substantially lower GPU utilization, so keep this as the cap.
+        config.desired_maximum_frame_latency = 3;
         log::info!(
             "Surface configured: {}x{}, format: {:?}, present mode: {:?}, desired maximum frame latency: {}.",
             config.width,
