@@ -50,6 +50,7 @@ struct Options {
 enum Scenario {
     ConvergingCenter,
     OneWayFlow,
+    SpawnOverlap,
 }
 
 impl Scenario {
@@ -57,6 +58,7 @@ impl Scenario {
         match self {
             Self::ConvergingCenter => "converging_center",
             Self::OneWayFlow => "one_way_flow_control",
+            Self::SpawnOverlap => "spawn_overlap_recovery",
         }
     }
 
@@ -68,13 +70,20 @@ impl Scenario {
             Self::OneWayFlow => {
                 "The identical starting grid moves toward a distant target in one direction; this is a control for ordinary group translation."
             }
+            Self::SpawnOverlap => {
+                "A small controlled population starts at exactly the same position, isolating recovery from initial deep overlap before moving toward a distant target."
+            }
         }
+    }
+
+    fn population(self, requested: usize) -> usize {
+        match self { Self::SpawnOverlap => requested.min(256), _ => requested }
     }
 
     fn target(self) -> Vec2 {
         match self {
             Self::ConvergingCenter => Vec2::ZERO,
-            Self::OneWayFlow => Vec2::new(12_000.0, 0.0),
+            Self::OneWayFlow | Self::SpawnOverlap => Vec2::new(12_000.0, 0.0),
         }
     }
 }
@@ -331,12 +340,6 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Aggregate UIC — sem colisão",
             purpose: "Controle para medir a contribuição da grade coletiva sem separação nem correção posicional.",
             config: aggregate_uic_no_collision,
-        },
-        BehaviorCase {
-            id: "hard_body_solid_contacts",
-            name: "HardBody — corpos sólidos",
-            purpose: "Sem força de repulsão/steering: somente contatos posicionais iterativos. Consulta todos os candidatos nos buckets, considera até 16 contatos e executa 8 iterações para reduzir penetração.",
-            config: hard_body,
         },
         BehaviorCase {
             id: "hard_body_solid_contacts",
@@ -650,7 +653,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             warmup_seconds: options.warmup_seconds,
             measured_simulation_seconds: options.measure_seconds,
             fixed_simulation_hz: SIMULATION_HZ,
-            deterministic_spawn_layout: "centered_square_grid",
+            deterministic_spawn_layout: "scenario_specific",
             spawn_spacing_world_units: SPAWN_SPACING_WORLD_UNITS,
             metric_sample_interval_simulation_seconds: 1,
             max_neighbor_candidates_per_bucket: MAX_NEIGHBOR_CANDIDATES_PER_BUCKET,
@@ -679,22 +682,30 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     write_report(&options.output, &report)?;
-    let expected = options.scenarios.len() * cases.len();
+    let expected = options.scenarios.iter().map(|scenario| {
+        if matches!(scenario, Scenario::SpawnOverlap) { 2 } else { cases.len() }
+    }).sum::<usize>();
     let mut result_index = 0usize;
 
     for scenario in &options.scenarios {
-        for case in &cases {
+        let scenario_cases: Vec<&BehaviorCase> = if matches!(scenario, Scenario::SpawnOverlap) {
+            cases.iter().filter(|case| case.id == "baseline_current" || case.id == "hard_body_solid_contacts").collect()
+        } else {
+            cases.iter().collect()
+        };
+        let population = scenario.population(options.zombies);
+        for case in scenario_cases {
             result_index += 1;
             println!(
                 "[{result_index}/{expected}] {} / {} — {} zumbis",
                 scenario.id(),
                 case.id,
-                options.zombies
+                population
             );
             match run_case(
                 *scenario,
                 case,
-                options.zombies,
+                population,
                 options.warmup_seconds,
                 options.measure_seconds,
                 options.parallel_min_zombies_override,
@@ -749,7 +760,13 @@ fn run_case(
             format!("spawn incompleto: solicitados {population}, criados {spawned}").into(),
         );
     }
-    crowd.spread_debug_zombies(Vec2::ZERO, SPAWN_SPACING_WORLD_UNITS);
+    let initial_layout = if matches!(scenario, Scenario::SpawnOverlap) {
+        crowd.stack_debug_zombies(Vec2::ZERO);
+        "all_zombies_at_identical_position"
+    } else {
+        crowd.spread_debug_zombies(Vec2::ZERO, SPAWN_SPACING_WORLD_UNITS);
+        "deterministic_centered_square_grid"
+    };
     let setup_ms = setup_started.elapsed().as_secs_f64() * 1_000.0;
     let target = scenario.target();
 
@@ -815,7 +832,7 @@ fn run_case(
         behavior_config: case.config,
         zombie_count: crowd.len(),
         horde_count: crowd.horde_count(),
-        initial_layout: "deterministic_centered_square_grid",
+        initial_layout,
         target_world: target.to_array(),
         setup_ms,
         warmup_frames,
@@ -870,14 +887,16 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
             "--scenario" => {
                 options.scenarios = match args
                     .next()
-                    .ok_or("--scenario exige convergence, one-way ou both")?
+                    .ok_or("--scenario exige convergence, one-way, both, all ou spawn-overlap")?
                     .as_str()
                 {
                     "convergence" | "converge" => vec![Scenario::ConvergingCenter],
                     "one-way" | "one_way" => vec![Scenario::OneWayFlow],
                     "both" => vec![Scenario::ConvergingCenter, Scenario::OneWayFlow],
+                    "all" => vec![Scenario::ConvergingCenter, Scenario::OneWayFlow, Scenario::SpawnOverlap],
+                    "spawn-overlap" => vec![Scenario::SpawnOverlap],
                     _ => {
-                        return Err("--scenario inválido (use convergence, one-way ou both)".into())
+                        return Err("--scenario inválido (use convergence, one-way, both, all ou spawn-overlap)".into())
                     }
                 }
             }
