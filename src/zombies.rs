@@ -3325,13 +3325,9 @@ impl ZombieCrowd {
         let mean_flow = (cell.mean_velocity / ZOMBIE_SPEED).clamp_length_max(1.0);
         let pressure_response =
             -cell.pressure_gradient * (config.uic_pressure_strength * ZOMBIE_SPEED);
-        let separation = Self::separation_direction_from(
-            positions,
-            spatial_buckets,
-            index,
-            position,
-            config,
-        ) * (config.separation_weight * ZOMBIE_SPEED);
+        let separation =
+            Self::separation_direction_from(positions, spatial_buckets, index, position, config)
+                * (config.separation_weight * ZOMBIE_SPEED);
         (desired * ZOMBIE_SPEED
             + mean_flow * (config.aggregate_alignment * ZOMBIE_SPEED)
             + pressure_response
@@ -4660,7 +4656,10 @@ mod tests {
             .aggregate_uic_grid
             .values()
             .all(|cell| cell.pressure_gradient.is_finite()));
-        let dense_cell = crowd.aggregate_uic_grid.get(&NavCell { x: 3, y: 3 }).unwrap();
+        let dense_cell = crowd
+            .aggregate_uic_grid
+            .get(&NavCell { x: 3, y: 3 })
+            .unwrap();
         assert!(dense_cell.pressure_gradient.x > 0.0);
         let corrected = ZombieCrowd::aggregate_uic_velocity_from(
             &crowd.aggregate_uic_grid,
@@ -4671,7 +4670,10 @@ mod tests {
             Vec2::X,
             crowd.behavior_config,
         );
-        assert!(corrected.x < ZOMBIE_SPEED, "pressure should resist motion into the dense cell");
+        assert!(
+            corrected.x < ZOMBIE_SPEED,
+            "pressure should resist motion into the dense cell"
+        );
     }
 
     #[test]
