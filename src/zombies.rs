@@ -2154,7 +2154,11 @@ impl ZombieCrowd {
                         match behavior_config.solver {
                             CrowdSolver::Steering | CrowdSolver::Pbd => {
                                 let separation = Self::separation_direction_from(
-                                    positions, spatial_buckets, index, position, behavior_config,
+                                    positions,
+                                    spatial_buckets,
+                                    index,
+                                    position,
+                                    behavior_config,
                                 );
                                 computed_velocity = (desired
                                     + separation * behavior_config.separation_weight)
@@ -2164,7 +2168,11 @@ impl ZombieCrowd {
                             CrowdSolver::Pbd => {}
                             CrowdSolver::Sph | CrowdSolver::PbdSph => {
                                 let (pressure, viscosity) = Self::sph_crowd_response_from(
-                                    positions, velocities, spatial_buckets, index, position,
+                                    positions,
+                                    velocities,
+                                    spatial_buckets,
+                                    index,
+                                    position,
                                 );
                                 computed_velocity = (desired
                                     + pressure * behavior_config.sph_pressure
@@ -2174,7 +2182,11 @@ impl ZombieCrowd {
                             }
                             CrowdSolver::DensityPressure => {
                                 let (pressure, _) = Self::sph_crowd_response_from(
-                                    positions, velocities, spatial_buckets, index, position,
+                                    positions,
+                                    velocities,
+                                    spatial_buckets,
+                                    index,
+                                    position,
                                 );
                                 computed_velocity = (desired
                                     + pressure * behavior_config.sph_pressure)
@@ -2183,8 +2195,13 @@ impl ZombieCrowd {
                             }
                             CrowdSolver::OrcaInspired => {
                                 computed_velocity = Self::orca_inspired_velocity_from(
-                                    positions, velocities, spatial_buckets, index, position,
-                                    next_velocity, behavior_config,
+                                    positions,
+                                    velocities,
+                                    spatial_buckets,
+                                    index,
+                                    position,
+                                    next_velocity,
+                                    behavior_config,
                                 );
                             }
                         }
@@ -2248,7 +2265,11 @@ impl ZombieCrowd {
                 match behavior_config.solver {
                     CrowdSolver::Steering | CrowdSolver::Pbd => {
                         let separation = Self::separation_direction_from(
-                            &self.positions, &self.spatial_buckets, index, position, behavior_config,
+                            &self.positions,
+                            &self.spatial_buckets,
+                            index,
+                            position,
+                            behavior_config,
                         );
                         computed_velocity = (desired
                             + separation * behavior_config.separation_weight)
@@ -2258,7 +2279,11 @@ impl ZombieCrowd {
                     CrowdSolver::Pbd => {}
                     CrowdSolver::Sph | CrowdSolver::PbdSph => {
                         let (pressure, viscosity) = Self::sph_crowd_response_from(
-                            &self.positions, &self.velocities, &self.spatial_buckets, index, position,
+                            &self.positions,
+                            &self.velocities,
+                            &self.spatial_buckets,
+                            index,
+                            position,
                         );
                         computed_velocity = (desired
                             + pressure * behavior_config.sph_pressure
@@ -2268,17 +2293,25 @@ impl ZombieCrowd {
                     }
                     CrowdSolver::DensityPressure => {
                         let (pressure, _) = Self::sph_crowd_response_from(
-                            &self.positions, &self.velocities, &self.spatial_buckets, index, position,
+                            &self.positions,
+                            &self.velocities,
+                            &self.spatial_buckets,
+                            index,
+                            position,
                         );
-                        computed_velocity = (desired
-                            + pressure * behavior_config.sph_pressure)
+                        computed_velocity = (desired + pressure * behavior_config.sph_pressure)
                             .normalize_or_zero()
                             * ZOMBIE_SPEED;
                     }
                     CrowdSolver::OrcaInspired => {
                         computed_velocity = Self::orca_inspired_velocity_from(
-                            &self.positions, &self.velocities, &self.spatial_buckets, index,
-                            position, next_velocity, behavior_config,
+                            &self.positions,
+                            &self.velocities,
+                            &self.spatial_buckets,
+                            index,
+                            position,
+                            next_velocity,
+                            behavior_config,
                         );
                     }
                 }
@@ -2367,76 +2400,76 @@ impl ZombieCrowd {
                 if iteration > 0 {
                     let spatial_started = Instant::now();
                     self.rebuild_spatial_hash();
-                    diagnostics.spatial_hash_ms += spatial_started.elapsed().as_secs_f64() * 1_000.0;
+                    diagnostics.spatial_hash_ms +=
+                        spatial_started.elapsed().as_secs_f64() * 1_000.0;
                 }
-            let alive = &self.alive;
-            let positions = &self.positions;
-            let spatial_buckets = &self.spatial_buckets;
-            let collision_due = &self.collision_due;
-            // Reborrow navigation after rebuilding the spatial hash; the previous
-            // borrow was used by movement integration above.
-            let navigation = &self.navigation;
-            if parallel {
-                let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
-                self.next_velocities[..zombie_count]
-                    .par_chunks_mut(chunk_size)
-                    .enumerate()
-                    .for_each(|(chunk_index, corrections)| {
-                        let start = chunk_index * chunk_size;
-                        for (offset, correction) in corrections.iter_mut().enumerate() {
-                            let index = start + offset;
-                            *correction = if alive[index] != 0 && collision_due[index] != 0 {
+                let alive = &self.alive;
+                let positions = &self.positions;
+                let spatial_buckets = &self.spatial_buckets;
+                let collision_due = &self.collision_due;
+                // Reborrow navigation after rebuilding the spatial hash; the previous
+                // borrow was used by movement integration above.
+                let navigation = &self.navigation;
+                if parallel {
+                    let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
+                    self.next_velocities[..zombie_count]
+                        .par_chunks_mut(chunk_size)
+                        .enumerate()
+                        .for_each(|(chunk_index, corrections)| {
+                            let start = chunk_index * chunk_size;
+                            for (offset, correction) in corrections.iter_mut().enumerate() {
+                                let index = start + offset;
+                                *correction = if alive[index] != 0 && collision_due[index] != 0 {
+                                    Self::collision_correction_from(
+                                        positions,
+                                        spatial_buckets,
+                                        index,
+                                        positions[index],
+                                        behavior_config,
+                                    )
+                                } else {
+                                    Vec2::ZERO
+                                };
+                            }
+                        });
+                    self.positions[..zombie_count]
+                        .par_iter_mut()
+                        .zip(self.next_velocities[..zombie_count].par_iter())
+                        .zip(self.alive[..zombie_count].par_iter())
+                        .for_each(|((position, correction), &is_alive)| {
+                            if is_alive == 0 {
+                                return;
+                            }
+                            let candidate = *position + *correction;
+                            if navigation.is_walkable(NavCell::from_world(candidate)) {
+                                *position = candidate;
+                            }
+                        });
+                } else {
+                    for index in 0..zombie_count {
+                        self.next_velocities[index] =
+                            if self.alive[index] != 0 && self.collision_due[index] != 0 {
                                 Self::collision_correction_from(
-                                    positions,
-                                    spatial_buckets,
+                                    &self.positions,
+                                    &self.spatial_buckets,
                                     index,
-                                    positions[index],
+                                    self.positions[index],
                                     behavior_config,
                                 )
                             } else {
                                 Vec2::ZERO
                             };
-                        }
-                    });
-                self.positions[..zombie_count]
-                    .par_iter_mut()
-                    .zip(self.next_velocities[..zombie_count].par_iter())
-                    .zip(self.alive[..zombie_count].par_iter())
-                    .for_each(|((position, correction), &is_alive)| {
-                        if is_alive == 0 {
-                            return;
-                        }
-                        let candidate = *position + *correction;
-                        if navigation.is_walkable(NavCell::from_world(candidate)) {
-                            *position = candidate;
-                        }
-                    });
-            } else {
-                for index in 0..zombie_count {
-                    self.next_velocities[index] =
-                        if self.alive[index] != 0 && self.collision_due[index] != 0 {
-                            Self::collision_correction_from(
-                                &self.positions,
-                                &self.spatial_buckets,
-                                index,
-                                self.positions[index],
-                                behavior_config,
-                            )
-                        } else {
-                            Vec2::ZERO
-                        };
-                }
-                for index in 0..zombie_count {
-                    if self.alive[index] == 0 {
-                        continue;
                     }
-                    let candidate = self.positions[index] + self.next_velocities[index];
-                    if self.navigation.is_walkable(NavCell::from_world(candidate)) {
-                        self.positions[index] = candidate;
+                    for index in 0..zombie_count {
+                        if self.alive[index] == 0 {
+                            continue;
+                        }
+                        let candidate = self.positions[index] + self.next_velocities[index];
+                        if self.navigation.is_walkable(NavCell::from_world(candidate)) {
+                            self.positions[index] = candidate;
+                        }
                     }
                 }
-            }
-
             }
             diagnostics.collision_ms = collision_started.elapsed().as_secs_f64() * 1_000.0;
         }
@@ -2742,17 +2775,29 @@ impl ZombieCrowd {
 
         for offset_y in -1..=1 {
             for offset_x in -1..=1 {
-                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
-                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else { continue };
-                if bucket.is_empty() { continue; }
+                let neighbor_cell = NavCell {
+                    x: cell.x + offset_x,
+                    y: cell.y + offset_y,
+                };
+                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else {
+                    continue;
+                };
+                if bucket.is_empty() {
+                    continue;
+                }
                 let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
-                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                let start =
+                    Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                 for candidate in 0..count {
                     let other = bucket[(start + candidate * bucket.len() / count) % bucket.len()];
-                    if other == index { continue; }
+                    if other == index {
+                        continue;
+                    }
                     let delta = positions[other] - position;
                     let distance = delta.length();
-                    if distance <= 0.001 || distance >= SMOOTHING_RADIUS { continue; }
+                    if distance <= 0.001 || distance >= SMOOTHING_RADIUS {
+                        continue;
+                    }
                     let q = 1.0 - distance / SMOOTHING_RADIUS;
                     let weight = q * q;
                     density += weight;
@@ -2794,21 +2839,36 @@ impl ZombieCrowd {
 
         'buckets: for offset_y in -1..=1 {
             for offset_x in -1..=1 {
-                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
-                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else { continue };
-                if bucket.is_empty() { continue; }
+                let neighbor_cell = NavCell {
+                    x: cell.x + offset_x,
+                    y: cell.y + offset_y,
+                };
+                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else {
+                    continue;
+                };
+                if bucket.is_empty() {
+                    continue;
+                }
                 let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
-                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                let start =
+                    Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                 for candidate in 0..count {
                     let other = bucket[(start + candidate * bucket.len() / count) % bucket.len()];
-                    if other == index { continue; }
+                    if other == index {
+                        continue;
+                    }
                     let relative_position = positions[other] - position;
-                    if relative_position.length_squared() > (radius * 3.0).powi(2) { continue; }
+                    if relative_position.length_squared() > (radius * 3.0).powi(2) {
+                        continue;
+                    }
                     let relative_velocity = preferred_velocity - velocities[other];
                     let speed_squared = relative_velocity.length_squared();
                     let time = if speed_squared > 0.0001 {
-                        (-relative_position.dot(relative_velocity) / speed_squared).clamp(0.0, horizon)
-                    } else { 0.0 };
+                        (-relative_position.dot(relative_velocity) / speed_squared)
+                            .clamp(0.0, horizon)
+                    } else {
+                        0.0
+                    };
                     let closest = relative_position + relative_velocity * time;
                     let distance_squared = closest.length_squared();
                     if distance_squared < radius_squared {
@@ -2819,17 +2879,18 @@ impl ZombieCrowd {
                             Self::overlap_direction(index, other)
                         };
                         let urgency = 1.0 - time / horizon;
-                        avoidance += away * ((radius - distance) / radius).clamp(0.0, 1.0)
-                            * urgency * 0.5;
+                        avoidance +=
+                            away * ((radius - distance) / radius).clamp(0.0, 1.0) * urgency * 0.5;
                         used += 1;
-                        if used >= MAX_BEHAVIOR_NEIGHBORS { break 'buckets; }
+                        if used >= MAX_BEHAVIOR_NEIGHBORS {
+                            break 'buckets;
+                        }
                     }
                 }
             }
         }
 
-        (preferred_velocity + avoidance * ZOMBIE_SPEED)
-            .clamp_length_max(ZOMBIE_SPEED)
+        (preferred_velocity + avoidance * ZOMBIE_SPEED).clamp_length_max(ZOMBIE_SPEED)
     }
 
     fn collision_correction_from(
