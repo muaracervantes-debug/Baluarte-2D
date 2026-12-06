@@ -2903,8 +2903,7 @@ impl ZombieCrowd {
         let horizon = config.orca_horizon_seconds.max(0.1);
         let radius = config.collision_diameter * 0.5;
         let combined_radius = radius * 2.0;
-        let search_radius = ((ZOMBIE_SPEED * horizon + combined_radius)
-            / SPATIAL_CELL_SIZE)
+        let search_radius = ((ZOMBIE_SPEED * horizon + combined_radius) / SPATIAL_CELL_SIZE)
             .ceil()
             .clamp(1.0, 8.0) as i32;
         let cell = Self::spatial_cell(position);
@@ -2988,7 +2987,8 @@ impl ZombieCrowd {
                             -relative_position.x * combined_radius + relative_position.y * leg,
                         ) / distance_squared
                     };
-                    let correction = direction * relative_velocity.dot(direction) - relative_velocity;
+                    let correction =
+                        direction * relative_velocity.dot(direction) - relative_velocity;
                     let _ = distance;
                     (direction.normalize_or_zero(), correction)
                 }
@@ -3061,7 +3061,11 @@ impl ZombieCrowd {
             }
         }
         let t = if direction_optimum {
-            if optimum.dot(line.direction) > 0.0 { right } else { left }
+            if optimum.dot(line.direction) > 0.0 {
+                right
+            } else {
+                left
+            }
         } else {
             (line.direction.dot(optimum - line.point)).clamp(left, right)
         };
@@ -3100,15 +3104,12 @@ impl ZombieCrowd {
         lines.len()
     }
 
-    fn orca_linear_program_3(
-        lines: &[OrcaLine],
-        begin: usize,
-        radius: f32,
-        result: &mut Vec2,
-    ) {
+    fn orca_linear_program_3(lines: &[OrcaLine], begin: usize, radius: f32, result: &mut Vec2) {
         let mut distance = 0.0_f32;
         for index in begin..lines.len() {
-            let violation = lines[index].direction.perp_dot(lines[index].point - *result);
+            let violation = lines[index]
+                .direction
+                .perp_dot(lines[index].point - *result);
             if violation <= distance {
                 continue;
             }
@@ -3124,26 +3125,18 @@ impl ZombieCrowd {
                 } else {
                     lines[index].point
                         + lines[index].direction
-                            * (previous.direction.perp_dot(
-                                lines[index].point - previous.point,
-                            ) / determinant)
+                            * (previous
+                                .direction
+                                .perp_dot(lines[index].point - previous.point)
+                                / determinant)
                 };
-                let direction = (previous.direction - lines[index].direction)
-                    .normalize_or_zero();
+                let direction = (previous.direction - lines[index].direction).normalize_or_zero();
                 projected.push(OrcaLine { point, direction });
             }
             let previous_result = *result;
-            let perpendicular = Vec2::new(
-                -lines[index].direction.y,
-                lines[index].direction.x,
-            );
-            let failed = Self::orca_linear_program_2(
-                &projected,
-                radius,
-                perpendicular,
-                true,
-                result,
-            );
+            let perpendicular = Vec2::new(-lines[index].direction.y, lines[index].direction.x);
+            let failed =
+                Self::orca_linear_program_2(&projected, radius, perpendicular, true, result);
             if failed < projected.len() {
                 *result = previous_result;
             }
