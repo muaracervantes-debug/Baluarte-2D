@@ -3721,10 +3721,18 @@ mod tests {
         assert!(metrics.max_zombies_in_bucket > 0);
         assert_eq!(metrics.average_speed, 0.0);
         assert_eq!(metrics.stopped_zombies_percent, 100.0);
-        assert!(metrics.sampled_separation_candidates_examined_max_per_zombie <= 9 * MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
-        assert!(metrics.sampled_collision_candidates_examined_max_per_zombie <= 9 * MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+        assert!(
+            metrics.sampled_separation_candidates_examined_max_per_zombie
+                <= 9 * MAX_NEIGHBOR_CANDIDATES_PER_BUCKET
+        );
+        assert!(
+            metrics.sampled_collision_candidates_examined_max_per_zombie
+                <= 9 * MAX_NEIGHBOR_CANDIDATES_PER_BUCKET
+        );
         assert!(metrics.average_distance_to_target.is_finite());
-        assert!(metrics.average_progress_toward_target_per_update.is_finite());
+        assert!(metrics
+            .average_progress_toward_target_per_update
+            .is_finite());
     }
 
     #[test]
