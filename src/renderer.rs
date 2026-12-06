@@ -249,7 +249,7 @@ impl Renderer {
 
         log::info!("GPU device and command queue created.");
 
-        let config = surface
+        let mut config = surface
             .get_default_config(
                 &adapter,
                 window_size.width.max(1),
@@ -259,12 +259,17 @@ impl Renderer {
                 log::error!("The graphics adapter does not support the requested window surface.");
                 "The graphics adapter does not support this window surface.".to_owned()
             })?;
+
+        // Diagnostic experiment: raise the desired surface image latency from the
+        // WGPU default (2) to 3, without changing the present mode or other settings.
+        config.desired_maximum_frame_latency = 3;
         log::info!(
-            "Surface configured: {}x{}, format: {:?}, present mode: {:?}.",
+            "Surface configured: {}x{}, format: {:?}, present mode: {:?}, desired maximum frame latency: {}.",
             config.width,
             config.height,
             config.format,
-            config.present_mode
+            config.present_mode,
+            config.desired_maximum_frame_latency
         );
         surface.configure(&device, &config);
 
