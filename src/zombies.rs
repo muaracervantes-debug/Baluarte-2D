@@ -1761,7 +1761,7 @@ impl ZombieCrowd {
                                     .map(|portal| {
                                         portal_flow_fields
                                             .iter()
-                                            .find(|field| field.source_node == node)
+                                            .find(|field| field.source_node == node && field.target_cell == portal)
                                             .map(|field| field.sample_direction(position))
                                             .unwrap_or_else(|| {
                                                 (SectorNavigator::cell_center(portal) - position)
@@ -1823,7 +1823,7 @@ impl ZombieCrowd {
                             .map(|portal| {
                                 portal_flow_fields
                                     .iter()
-                                    .find(|field| field.source_node == node)
+                                    .find(|field| field.source_node == node && field.target_cell == portal)
                                     .map(|field| field.sample_direction(position))
                                     .unwrap_or_else(|| {
                                         (SectorNavigator::cell_center(portal) - position)
@@ -2745,6 +2745,53 @@ mod tests {
                 .navigation_revision,
             crowd.navigation.revision
         );
+    }
+
+    #[test]
+    fn portal_flow_field_stays_inside_its_source_sector_and_routes_to_the_gap() {
+        let mut navigation = NavigationGrid::default();
+        for y in 0..NAV_SECTOR_SIZE {
+            if y != 5 {
+                navigation.set_blocked(NAV_SECTOR_SIZE - 1, y, true);
+            }
+        }
+        let source = SectorNode {
+            x: 0,
+            y: 0,
+            component: 0,
+        };
+        let portal = NavCell {
+            x: NAV_SECTOR_SIZE,
+            y: 5,
+        };
+        let field = PortalFlowField::build(source, portal, &navigation);
+        assert_eq!(field.distances.len(), 32 * 32);
+
+        let mut cursor = NavCell { x: 20, y: 0 };
+        let opening = NavCell {
+            x: NAV_SECTOR_SIZE - 1,
+            y: 5,
+        };
+        for _ in 0..128 {
+            if cursor == opening {
+                break;
+            }
+            let index = PortalFlowField::index_in(field.origin, cursor).unwrap();
+            let direction = field.directions[index];
+            assert_ne!(direction, Vec2::ZERO, "portal gradient stopped at {cursor:?}");
+            let next = NavCell {
+                x: cursor.x + direction.x.round() as i32,
+                y: cursor.y + direction.y.round() as i32,
+            };
+            assert!(navigation.is_walkable(next));
+            let next_index = PortalFlowField::index_in(field.origin, next).unwrap();
+            assert!(
+                field.distances[next_index] < field.distances[index],
+                "portal gradient did not descend from {cursor:?}"
+            );
+            cursor = next;
+        }
+        assert_eq!(cursor, opening);
     }
 
     #[test]
