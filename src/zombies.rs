@@ -638,7 +638,6 @@ pub struct ZombieFrameDiagnostics {
     pub total_update_ms: f64,
 }
 
-
 /// Compact reverse-Dijkstra field for one source-sector component and its
 /// selected exit portal. Unlike the general player field (97x97 cells), this
 /// field covers only the source sector (32x32 cells), which is all its zombies
@@ -1761,7 +1760,10 @@ impl ZombieCrowd {
                                     .map(|portal| {
                                         portal_flow_fields
                                             .iter()
-                                            .find(|field| field.source_node == node && field.target_cell == portal)
+                                            .find(|field| {
+                                                field.source_node == node
+                                                    && field.target_cell == portal
+                                            })
                                             .map(|field| field.sample_direction(position))
                                             .unwrap_or_else(|| {
                                                 (SectorNavigator::cell_center(portal) - position)
@@ -1823,7 +1825,9 @@ impl ZombieCrowd {
                             .map(|portal| {
                                 portal_flow_fields
                                     .iter()
-                                    .find(|field| field.source_node == node && field.target_cell == portal)
+                                    .find(|field| {
+                                        field.source_node == node && field.target_cell == portal
+                                    })
                                     .map(|field| field.sample_direction(position))
                                     .unwrap_or_else(|| {
                                         (SectorNavigator::cell_center(portal) - position)
@@ -2074,14 +2078,12 @@ impl ZombieCrowd {
         }
     }
 
-    fn ensure_portal_flow_field(
-        &mut self,
-        source_node: SectorNode,
-        portal_cell: NavCell,
-    ) -> bool {
-        if let Some(index) = self.portal_flow_fields.iter().position(|field| {
-            !field.is_stale(source_node, portal_cell, &self.navigation)
-        }) {
+    fn ensure_portal_flow_field(&mut self, source_node: SectorNode, portal_cell: NavCell) -> bool {
+        if let Some(index) = self
+            .portal_flow_fields
+            .iter()
+            .position(|field| !field.is_stale(source_node, portal_cell, &self.navigation))
+        {
             if index != 0 {
                 let cached = self
                     .portal_flow_fields
@@ -2721,7 +2723,10 @@ mod tests {
             y: 0,
             component: 0,
         };
-        let portal = NavCell { x: NAV_SECTOR_SIZE, y: 3 };
+        let portal = NavCell {
+            x: NAV_SECTOR_SIZE,
+            y: 3,
+        };
 
         crowd.ensure_portal_flow_field(source, portal);
         assert_eq!(crowd.portal_flow_fields.len(), 1);
@@ -2778,7 +2783,11 @@ mod tests {
             }
             let index = PortalFlowField::index_in(field.origin, cursor).unwrap();
             let direction = field.directions[index];
-            assert_ne!(direction, Vec2::ZERO, "portal gradient stopped at {cursor:?}");
+            assert_ne!(
+                direction,
+                Vec2::ZERO,
+                "portal gradient stopped at {cursor:?}"
+            );
             let next = NavCell {
                 x: cursor.x + direction.x.round() as i32,
                 y: cursor.y + direction.y.round() as i32,
