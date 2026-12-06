@@ -1587,10 +1587,10 @@ impl ZombieCrowd {
                         continue;
                     }
                     let candidate_count = if config.solver == CrowdSolver::HardBody {
-                    bucket.len()
-                } else {
-                    bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET)
-                };
+                        bucket.len()
+                    } else {
+                        bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET)
+                    };
                     let start =
                         Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                     for candidate in 0..candidate_count {
