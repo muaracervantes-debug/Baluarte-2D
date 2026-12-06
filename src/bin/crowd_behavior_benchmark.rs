@@ -20,8 +20,7 @@ use glam::Vec2;
 use serde::Serialize;
 use sysinfo::{get_current_pid, ProcessesToUpdate, System};
 use zombies::{
-    CrowdBehaviorConfig, SeparationMode, ZombieBehaviorMetrics, ZombieCrowd,
-    ZombieFrameDiagnostics,
+    CrowdBehaviorConfig, SeparationMode, ZombieBehaviorMetrics, ZombieCrowd, ZombieFrameDiagnostics,
 };
 
 const FIXED_STEP_SECONDS: f32 = 1.0 / 20.0;
@@ -407,9 +406,21 @@ impl ResourceSampler {
             }
         };
         let maximum = |values: &[f64]| values.iter().copied().reduce(f64::max);
-        let system_cpu = self.samples.iter().map(|sample| sample.system_cpu_percent).collect::<Vec<_>>();
-        let process_cpu = self.samples.iter().filter_map(|sample| sample.process_cpu_percent).collect::<Vec<_>>();
-        let process_memory = self.samples.iter().filter_map(|sample| sample.process_memory_bytes).collect::<Vec<_>>();
+        let system_cpu = self
+            .samples
+            .iter()
+            .map(|sample| sample.system_cpu_percent)
+            .collect::<Vec<_>>();
+        let process_cpu = self
+            .samples
+            .iter()
+            .filter_map(|sample| sample.process_cpu_percent)
+            .collect::<Vec<_>>();
+        let process_memory = self
+            .samples
+            .iter()
+            .filter_map(|sample| sample.process_memory_bytes)
+            .collect::<Vec<_>>();
         let first = self.samples.first();
         let last = self.samples.last();
 
@@ -421,7 +432,12 @@ impl ResourceSampler {
             peak_process_cpu_percent: maximum(&process_cpu),
             system_memory_start_bytes: first.map_or(0, |sample| sample.system_memory_used_bytes),
             system_memory_end_bytes: last.map_or(0, |sample| sample.system_memory_used_bytes),
-            system_memory_peak_bytes: self.samples.iter().map(|sample| sample.system_memory_used_bytes).max().unwrap_or(0),
+            system_memory_peak_bytes: self
+                .samples
+                .iter()
+                .map(|sample| sample.system_memory_used_bytes)
+                .max()
+                .unwrap_or(0),
             process_memory_start_bytes: first.and_then(|sample| sample.process_memory_bytes),
             process_memory_end_bytes: last.and_then(|sample| sample.process_memory_bytes),
             process_memory_peak_bytes: process_memory.iter().copied().max(),
@@ -433,7 +449,9 @@ impl ResourceSampler {
 fn main() -> Result<(), Box<dyn Error>> {
     let options = parse_options()?;
     if let Some(threads) = options.rayon_threads {
-        rayon::ThreadPoolBuilder::new().num_threads(threads).build_global()?;
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build_global()?;
     }
 
     let rayon_threads = rayon::current_num_threads();
@@ -448,7 +466,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         finished_at_unix_ms: None,
         completed: false,
         git_commit: git_commit(),
-        build_profile: if cfg!(debug_assertions) { "debug" } else { "release" },
+        build_profile: if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
         configuration: ReportConfiguration {
             zombies_per_case: options.zombies,
             warmup_seconds: options.warmup_seconds,
@@ -457,12 +479,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             deterministic_spawn_layout: "centered_square_grid",
             spawn_spacing_world_units: SPAWN_SPACING_WORLD_UNITS,
             metric_sample_interval_simulation_seconds: 1,
-            scenarios: options.scenarios.iter().map(|scenario| scenario.id()).collect(),
+            scenarios: options
+                .scenarios
+                .iter()
+                .map(|scenario| scenario.id())
+                .collect(),
             behavior_cases: cases.iter().map(|case| case.id).collect(),
             rayon_worker_threads: rayon_threads,
             parallel_min_zombies_override: options.parallel_min_zombies_override,
             functional_tests_passed_before_run: options.tests_passed,
-            benchmark_scope: "CPU crowd simulation only; no window, renderer or GPU workload is created.",
+            benchmark_scope:
+                "CPU crowd simulation only; no window, renderer or GPU workload is created.",
         },
         system: SystemInfo {
             operating_system: System::name().unwrap_or_else(|| "unknown".to_owned()),
@@ -511,7 +538,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     write_report(&options.output, &report)?;
                 }
                 Err(error) => {
-                    report.error = Some(format!("Falha em {} / {}: {error}", scenario.id(), case.id));
+                    report.error =
+                        Some(format!("Falha em {} / {}: {error}", scenario.id(), case.id));
                     write_report(&options.output, &report)?;
                     return Err(error);
                 }
@@ -542,7 +570,9 @@ fn run_case(
     crowd.set_parallel_min_zombies_override(parallel_min_zombies_override);
     let spawned = crowd.spawn_debug_zombies(Vec2::ZERO, population)?;
     if spawned != population {
-        return Err(format!("spawn incompleto: solicitados {population}, criados {spawned}").into());
+        return Err(
+            format!("spawn incompleto: solicitados {population}, criados {spawned}").into(),
+        );
     }
     crowd.spread_debug_zombies(Vec2::ZERO, SPAWN_SPACING_WORLD_UNITS);
     let setup_ms = setup_started.elapsed().as_secs_f64() * 1_000.0;
@@ -641,21 +671,49 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
     let mut args = env::args().skip(1);
     while let Some(argument) = args.next() {
         match argument.as_str() {
-            "--output" => options.output = PathBuf::from(args.next().ok_or("--output exige um caminho")?),
-            "--zombies" => options.zombies = args.next().ok_or("--zombies exige uma quantidade")?.parse()?,
-            "--warmup-seconds" => options.warmup_seconds = args.next().ok_or("--warmup-seconds exige um número")?.parse()?,
-            "--measure-seconds" => options.measure_seconds = args.next().ok_or("--measure-seconds exige um número")?.parse()?,
+            "--output" => {
+                options.output = PathBuf::from(args.next().ok_or("--output exige um caminho")?)
+            }
+            "--zombies" => {
+                options.zombies = args
+                    .next()
+                    .ok_or("--zombies exige uma quantidade")?
+                    .parse()?
+            }
+            "--warmup-seconds" => {
+                options.warmup_seconds = args
+                    .next()
+                    .ok_or("--warmup-seconds exige um número")?
+                    .parse()?
+            }
+            "--measure-seconds" => {
+                options.measure_seconds = args
+                    .next()
+                    .ok_or("--measure-seconds exige um número")?
+                    .parse()?
+            }
             "--scenario" => {
-                options.scenarios = match args.next().ok_or("--scenario exige convergence, one-way ou both")?.as_str() {
+                options.scenarios = match args
+                    .next()
+                    .ok_or("--scenario exige convergence, one-way ou both")?
+                    .as_str()
+                {
                     "convergence" | "converge" => vec![Scenario::ConvergingCenter],
                     "one-way" | "one_way" => vec![Scenario::OneWayFlow],
                     "both" => vec![Scenario::ConvergingCenter, Scenario::OneWayFlow],
-                    _ => return Err("--scenario inválido (use convergence, one-way ou both)".into()),
+                    _ => {
+                        return Err("--scenario inválido (use convergence, one-way ou both)".into())
+                    }
                 }
             }
-            "--threads" => options.rayon_threads = Some(args.next().ok_or("--threads exige um número")?.parse()?),
+            "--threads" => {
+                options.rayon_threads =
+                    Some(args.next().ok_or("--threads exige um número")?.parse()?)
+            }
             "--parallel-min-zombies" => {
-                let value = args.next().ok_or("--parallel-min-zombies exige serial, rayon ou um número")?;
+                let value = args
+                    .next()
+                    .ok_or("--parallel-min-zombies exige serial, rayon ou um número")?;
                 options.parallel_min_zombies_override = Some(match value.as_str() {
                     "serial" => usize::MAX,
                     "rayon" | "always" => 0,
@@ -724,7 +782,10 @@ fn git_commit() -> Option<String> {
             return Some(value.trim().to_owned());
         }
     }
-    let output = Command::new("git").args(["rev-parse", "HEAD"]).output().ok()?;
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }
