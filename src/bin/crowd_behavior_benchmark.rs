@@ -77,7 +77,10 @@ impl Scenario {
     }
 
     fn population(self, requested: usize) -> usize {
-        match self { Self::SpawnOverlap => requested.min(256), _ => requested }
+        match self {
+            Self::SpawnOverlap => requested.min(256),
+            _ => requested,
+        }
     }
 
     fn target(self) -> Vec2 {
@@ -682,14 +685,27 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     write_report(&options.output, &report)?;
-    let expected = options.scenarios.iter().map(|scenario| {
-        if matches!(scenario, Scenario::SpawnOverlap) { 2 } else { cases.len() }
-    }).sum::<usize>();
+    let expected = options
+        .scenarios
+        .iter()
+        .map(|scenario| {
+            if matches!(scenario, Scenario::SpawnOverlap) {
+                2
+            } else {
+                cases.len()
+            }
+        })
+        .sum::<usize>();
     let mut result_index = 0usize;
 
     for scenario in &options.scenarios {
         let scenario_cases: Vec<&BehaviorCase> = if matches!(scenario, Scenario::SpawnOverlap) {
-            cases.iter().filter(|case| case.id == "baseline_current" || case.id == "hard_body_solid_contacts").collect()
+            cases
+                .iter()
+                .filter(|case| {
+                    case.id == "baseline_current" || case.id == "hard_body_solid_contacts"
+                })
+                .collect()
         } else {
             cases.iter().collect()
         };
@@ -884,22 +900,25 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
                     .ok_or("--measure-seconds exige um número")?
                     .parse()?
             }
-            "--scenario" => {
-                options.scenarios = match args
-                    .next()
-                    .ok_or("--scenario exige convergence, one-way, both, all ou spawn-overlap")?
-                    .as_str()
-                {
-                    "convergence" | "converge" => vec![Scenario::ConvergingCenter],
-                    "one-way" | "one_way" => vec![Scenario::OneWayFlow],
-                    "both" => vec![Scenario::ConvergingCenter, Scenario::OneWayFlow],
-                    "all" => vec![Scenario::ConvergingCenter, Scenario::OneWayFlow, Scenario::SpawnOverlap],
-                    "spawn-overlap" => vec![Scenario::SpawnOverlap],
-                    _ => {
-                        return Err("--scenario inválido (use convergence, one-way, both, all ou spawn-overlap)".into())
-                    }
-                }
-            }
+            "--scenario" => options.scenarios = match args
+                .next()
+                .ok_or("--scenario exige convergence, one-way, both, all ou spawn-overlap")?
+                .as_str()
+            {
+                "convergence" | "converge" => vec![Scenario::ConvergingCenter],
+                "one-way" | "one_way" => vec![Scenario::OneWayFlow],
+                "both" => vec![Scenario::ConvergingCenter, Scenario::OneWayFlow],
+                "all" => vec![
+                    Scenario::ConvergingCenter,
+                    Scenario::OneWayFlow,
+                    Scenario::SpawnOverlap,
+                ],
+                "spawn-overlap" => vec![Scenario::SpawnOverlap],
+                _ => return Err(
+                    "--scenario inválido (use convergence, one-way, both, all ou spawn-overlap)"
+                        .into(),
+                ),
+            },
             "--threads" => {
                 options.rayon_threads =
                     Some(args.next().ok_or("--threads exige um número")?.parse()?)
