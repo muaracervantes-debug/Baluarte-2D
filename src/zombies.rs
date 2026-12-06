@@ -2388,10 +2388,11 @@ impl ZombieCrowd {
         // current alive flags without overlapping the mutable rebuild borrow.
         if behavior_config.collision_enabled {
             let collision_started = Instant::now();
-            let pbd_iterations = if matches!(
+            let pbd_solver = matches!(
                 behavior_config.solver,
                 CrowdSolver::Pbd | CrowdSolver::PbdSph
-            ) {
+            );
+            let pbd_iterations = if pbd_solver {
                 behavior_config.pbd_iterations
             } else {
                 1
@@ -2419,7 +2420,7 @@ impl ZombieCrowd {
                             let start = chunk_index * chunk_size;
                             for (offset, correction) in corrections.iter_mut().enumerate() {
                                 let index = start + offset;
-                                *correction = if alive[index] != 0 && collision_due[index] != 0 {
+                                *correction = if alive[index] != 0 && (pbd_solver || collision_due[index] != 0) {
                                     Self::collision_correction_from(
                                         positions,
                                         spatial_buckets,
@@ -2448,7 +2449,7 @@ impl ZombieCrowd {
                 } else {
                     for index in 0..zombie_count {
                         self.next_velocities[index] =
-                            if self.alive[index] != 0 && self.collision_due[index] != 0 {
+                            if self.alive[index] != 0 && (pbd_solver || self.collision_due[index] != 0) {
                                 Self::collision_correction_from(
                                     &self.positions,
                                     &self.spatial_buckets,
@@ -2467,6 +2468,27 @@ impl ZombieCrowd {
                         let candidate = self.positions[index] + self.next_velocities[index];
                         if self.navigation.is_walkable(NavCell::from_world(candidate)) {
                             self.positions[index] = candidate;
+                        }
+                    }
+                }
+            }
+            if pbd_solver {
+                if parallel {
+                    self.positions[..zombie_count]
+                        .par_iter()
+                        .zip(self.previous_positions[..zombie_count].par_iter())
+                        .zip(self.velocities[..zombie_count].par_iter_mut())
+                        .zip(self.alive[..zombie_count].par_iter())
+                        .for_each(|(((position, previous), velocity), &is_alive)| {
+                            if is_alive != 0 {
+                                *velocity = (*position - *previous) / delta_seconds;
+                            }
+                        });
+                } else {
+                    for index in 0..zombie_count {
+                        if self.alive[index] != 0 {
+                            self.velocities[index] =
+                                (self.positions[index] - self.previous_positions[index]) / delta_seconds;
                         }
                     }
                 }
