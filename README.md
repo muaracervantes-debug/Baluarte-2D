@@ -141,6 +141,13 @@ Por padrão, o programa cria uma multidão nova de **100.000 zumbis para cada co
 8. Limite de 4 vizinhos na resolução posicional, em vez de 8.
 9. Correção posicional máxima reduzida de 8 para 3 unidades.
 10. Separação e resolução de colisões desativadas.
+11. PBD com 1, 2 e 4 iterações Jacobi.
+12. SPH com pressão e com pressão + viscosidade.
+13. Híbrido PBD + SPH.
+14. ORCA-inspired: desvio preditivo recíproco por aproximação temporal (não é a implementação oficial RVO2).
+15. Pressão local baseada em densidade, inspirada em Continuum Crowds.
+
+As variantes PBD usam o mesmo Spatial Hash e corrigem posições em iterações Jacobi, reconstruindo o índice entre iterações. SPH usa um kernel local de suporte compacto para estimar densidade, pressão e suavização de velocidade; nesta comparação, a variante SPH pura não usa a etapa de colisão posicional. A variante ORCA-inspired calcula a aproximação mais próxima prevista entre pares e divide a correção de desvio, mas não implementa o solver de programação linear do RVO2/ORCA completo. Ela é um protótipo de comparação, não deve ser tratada como ORCA canônico. A variante de pressão por densidade isola o efeito de compressão local. Nenhuma dessas configurações altera os padrões do jogo: elas só são ativadas no benchmark independente.
 
 O cenário padrão coloca o alvo no centro da grade para provocar convergência e revelar compactação. \`--scenario one-way\` executa um cenário de controle, com a mesma disposição inicial e um destino distante. \`--scenario both\` executa os dois cenários.
 
