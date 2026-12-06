@@ -3695,7 +3695,7 @@ mod tests {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 64).unwrap();
 
-        let metrics = crowd.behavior_metrics();
+        let metrics = crowd.behavior_metrics(Vec2::ZERO);
         assert_eq!(metrics.zombie_count, 64);
         assert_eq!(metrics.sampled_zombies, 64);
         assert!(metrics.occupied_spatial_buckets > 0);
