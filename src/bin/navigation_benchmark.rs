@@ -485,7 +485,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!(
                 "  Rayon: {} threads | mínimo para paralelo: {} zumbis",
                 rayon_threads,
-                options.parallel_min_zombies_override.unwrap_or(zombies::DEFAULT_PARALLEL_MIN_ZOMBIES)
+                options
+                    .parallel_min_zombies_override
+                    .unwrap_or(zombies::DEFAULT_PARALLEL_MIN_ZOMBIES)
             );
             results.push(result);
         }
