@@ -20,7 +20,7 @@ use glam::Vec2;
 use serde::Serialize;
 use sysinfo::{get_current_pid, ProcessesToUpdate, System};
 use zombies::{
-    CrowdBehaviorConfig, SeparationMode, ZombieBehaviorMetrics, ZombieCrowd,
+    CrowdBehaviorConfig, CrowdSolver, SeparationMode, ZombieBehaviorMetrics, ZombieCrowd,
     ZombieFrameDiagnostics, MAX_NEIGHBOR_CANDIDATES_PER_BUCKET,
 };
 
@@ -117,6 +117,40 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     all_off.separation_mode = SeparationMode::Disabled;
     all_off.collision_enabled = false;
 
+    let mut pbd_1 = baseline;
+    pbd_1.solver = CrowdSolver::Pbd;
+    pbd_1.separation_mode = SeparationMode::Disabled;
+    pbd_1.pbd_iterations = 1;
+
+    let mut pbd_2 = pbd_1;
+    pbd_2.pbd_iterations = 2;
+
+    let mut pbd_4 = pbd_1;
+    pbd_4.pbd_iterations = 4;
+
+    let mut sph_pressure = baseline;
+    sph_pressure.solver = CrowdSolver::Sph;
+    sph_pressure.separation_mode = SeparationMode::Disabled;
+    sph_pressure.collision_enabled = false;
+    sph_pressure.sph_viscosity = 0.0;
+
+    let mut sph_pressure_viscosity = sph_pressure;
+    sph_pressure_viscosity.sph_viscosity = 0.25;
+
+    let mut pbd_sph = pbd_2;
+    pbd_sph.solver = CrowdSolver::PbdSph;
+    pbd_sph.sph_pressure = 0.35;
+    pbd_sph.sph_viscosity = 0.25;
+
+    let mut orca_inspired = baseline;
+    orca_inspired.solver = CrowdSolver::OrcaInspired;
+    orca_inspired.separation_mode = SeparationMode::Disabled;
+    orca_inspired.collision_enabled = false;
+    orca_inspired.orca_horizon_seconds = 1.0;
+
+    let mut density_pressure = sph_pressure;
+    density_pressure.solver = CrowdSolver::DensityPressure;
+
     vec![
         BehaviorCase {
             id: "baseline_current",
@@ -177,6 +211,54 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Sem separação nem colisão",
             purpose: "Desativa os dois mecanismos como limite inferior de custo e referência de movimento sem repulsão.",
             config: all_off,
+        },
+        BehaviorCase {
+            id: "pbd_1_iteration",
+            name: "PBD — 1 iteração",
+            purpose: "Resolve sobreposições como restrições posicionais com uma iteração Jacobi.",
+            config: pbd_1,
+        },
+        BehaviorCase {
+            id: "pbd_2_iterations",
+            name: "PBD — 2 iterações",
+            purpose: "Resolve sobreposições como restrições posicionais com duas iterações Jacobi.",
+            config: pbd_2,
+        },
+        BehaviorCase {
+            id: "pbd_4_iterations",
+            name: "PBD — 4 iterações",
+            purpose: "Resolve sobreposições como restrições posicionais com quatro iterações Jacobi.",
+            config: pbd_4,
+        },
+        BehaviorCase {
+            id: "sph_pressure_only",
+            name: "SPH — pressão",
+            purpose: "Usa densidade local e pressão de curto alcance, sem colisão posicional ou viscosidade.",
+            config: sph_pressure,
+        },
+        BehaviorCase {
+            id: "sph_pressure_viscosity",
+            name: "SPH — pressão + viscosidade",
+            purpose: "Adiciona suavização de velocidade local à resposta de pressão SPH.",
+            config: sph_pressure_viscosity,
+        },
+        BehaviorCase {
+            id: "pbd_sph_hybrid",
+            name: "PBD + SPH",
+            purpose: "Combina pressão/viscosidade local com duas iterações de resolução posicional.",
+            config: pbd_sph,
+        },
+        BehaviorCase {
+            id: "orca_inspired",
+            name: "ORCA-inspired — desvio preditivo",
+            purpose: "Prediz a aproximação relativa em um horizonte temporal e divide a correção de desvio entre pares; aproximação própria, não implementação oficial RVO2.",
+            config: orca_inspired,
+        },
+        BehaviorCase {
+            id: "density_pressure",
+            name: "Pressão por densidade",
+            purpose: "Variante inspirada em Continuum Crowds: resposta local à compressão sem viscosidade nem correção posicional.",
+            config: density_pressure,
         },
     ]
 }
