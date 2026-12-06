@@ -76,6 +76,8 @@ pub enum CrowdSolver {
     PbdSph,
     OrcaInspired,
     DensityPressure,
+    AggregateDynamics,
+    ContinuumCongestion,
 }
 
 /// Runtime-tunable local crowd behavior. Production defaults preserve the existing
@@ -88,6 +90,9 @@ pub struct CrowdBehaviorConfig {
     pub sph_pressure: f32,
     pub sph_viscosity: f32,
     pub orca_horizon_seconds: f32,
+    pub aggregate_alignment: f32,
+    pub aggregate_pressure: f32,
+    pub continuum_density_weight: f32,
     pub separation_mode: SeparationMode,
     pub separation_radius: f32,
     pub separation_weight: f32,
@@ -106,6 +111,9 @@ impl Default for CrowdBehaviorConfig {
             sph_pressure: 0.35,
             sph_viscosity: 0.25,
             orca_horizon_seconds: 1.0,
+            aggregate_alignment: 0.35,
+            aggregate_pressure: 0.45,
+            continuum_density_weight: 0.8,
             separation_mode: SeparationMode::Continuous,
             separation_radius: SEPARATION_RADIUS,
             separation_weight: SEPARATION_WEIGHT,
@@ -130,6 +138,15 @@ impl CrowdBehaviorConfig {
         if !self.orca_horizon_seconds.is_finite() {
             self.orca_horizon_seconds = defaults.orca_horizon_seconds;
         }
+        if !self.aggregate_alignment.is_finite() {
+            self.aggregate_alignment = defaults.aggregate_alignment;
+        }
+        if !self.aggregate_pressure.is_finite() {
+            self.aggregate_pressure = defaults.aggregate_pressure;
+        }
+        if !self.continuum_density_weight.is_finite() {
+            self.continuum_density_weight = defaults.continuum_density_weight;
+        }
         if !self.separation_radius.is_finite() {
             self.separation_radius = defaults.separation_radius;
         }
@@ -147,6 +164,9 @@ impl CrowdBehaviorConfig {
         self.sph_pressure = self.sph_pressure.clamp(0.0, 4.0);
         self.sph_viscosity = self.sph_viscosity.clamp(0.0, 2.0);
         self.orca_horizon_seconds = self.orca_horizon_seconds.clamp(0.1, 5.0);
+        self.aggregate_alignment = self.aggregate_alignment.clamp(0.0, 2.0);
+        self.aggregate_pressure = self.aggregate_pressure.clamp(0.0, 2.0);
+        self.continuum_density_weight = self.continuum_density_weight.clamp(0.0, 3.0);
         self.separation_radius = self.separation_radius.clamp(1.0, 128.0);
         self.separation_weight = self.separation_weight.clamp(0.0, 8.0);
         self.max_separation_neighbors = self
@@ -2204,6 +2224,33 @@ impl ZombieCrowd {
                                     behavior_config,
                                 );
                             }
+                            CrowdSolver::AggregateDynamics => {
+                                let (local_flow, pressure) = Self::aggregate_crowd_response_from(
+                                    positions,
+                                    velocities,
+                                    spatial_buckets,
+                                    index,
+                                    position,
+                                );
+                                computed_velocity = (desired
+                                    + local_flow * behavior_config.aggregate_alignment
+                                    + pressure * behavior_config.aggregate_pressure)
+                                    .normalize_or_zero()
+                                    * ZOMBIE_SPEED;
+                            }
+                            CrowdSolver::ContinuumCongestion => {
+                                let (_, density_gradient) = Self::aggregate_crowd_response_from(
+                                    positions,
+                                    velocities,
+                                    spatial_buckets,
+                                    index,
+                                    position,
+                                );
+                                computed_velocity = (desired
+                                    + density_gradient * behavior_config.continuum_density_weight)
+                                    .normalize_or_zero()
+                                    * ZOMBIE_SPEED;
+                            }
                         }
                         *due = 1;
                         *next_velocity = computed_velocity;
@@ -2313,6 +2360,33 @@ impl ZombieCrowd {
                             computed_velocity,
                             behavior_config,
                         );
+                    }
+                    CrowdSolver::AggregateDynamics => {
+                        let (local_flow, pressure) = Self::aggregate_crowd_response_from(
+                            &self.positions,
+                            &self.velocities,
+                            &self.spatial_buckets,
+                            index,
+                            position,
+                        );
+                        computed_velocity = (desired
+                            + local_flow * behavior_config.aggregate_alignment
+                            + pressure * behavior_config.aggregate_pressure)
+                            .normalize_or_zero()
+                            * ZOMBIE_SPEED;
+                    }
+                    CrowdSolver::ContinuumCongestion => {
+                        let (_, density_gradient) = Self::aggregate_crowd_response_from(
+                            &self.positions,
+                            &self.velocities,
+                            &self.spatial_buckets,
+                            index,
+                            position,
+                        );
+                        computed_velocity = (desired
+                            + density_gradient * behavior_config.continuum_density_weight)
+                            .normalize_or_zero()
+                            * ZOMBIE_SPEED;
                     }
                 }
                 self.collision_due[index] = 1;
@@ -2780,6 +2854,68 @@ impl ZombieCrowd {
             }
         }
         separation.normalize_or_zero()
+    }
+
+    fn aggregate_crowd_response_from(
+        positions: &[Vec2],
+        velocities: &[Vec2],
+        spatial_buckets: &HashMap<NavCell, Vec<usize>>,
+        index: usize,
+        position: Vec2,
+    ) -> (Vec2, Vec2) {
+        // Local aggregate response: estimate neighborhood density, mean flow,
+        // and the density gradient from the same bounded spatial neighborhood.
+        const RADIUS: f32 = 64.0;
+        const REST_DENSITY: f32 = 4.0;
+        let cell = Self::spatial_cell(position);
+        let mut density = 0.0_f32;
+        let mut density_gradient = Vec2::ZERO;
+        let mut mean_velocity = Vec2::ZERO;
+        let mut velocity_weight = 0.0_f32;
+
+        for offset_y in -2..=2 {
+            for offset_x in -2..=2 {
+                let neighbor_cell = NavCell {
+                    x: cell.x + offset_x,
+                    y: cell.y + offset_y,
+                };
+                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else {
+                    continue;
+                };
+                if bucket.is_empty() {
+                    continue;
+                }
+                let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                let start =
+                    Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                for candidate in 0..count {
+                    let other = bucket[(start + candidate * bucket.len() / count) % bucket.len()];
+                    if other == index {
+                        continue;
+                    }
+                    let delta = positions[other] - position;
+                    let distance = delta.length();
+                    if distance <= 0.001 || distance >= RADIUS {
+                        continue;
+                    }
+                    let q = 1.0 - distance / RADIUS;
+                    let weight = q * q;
+                    density += weight;
+                    density_gradient -= delta / distance * (2.0 * q / RADIUS);
+                    mean_velocity += velocities[other] * weight;
+                    velocity_weight += weight;
+                }
+            }
+        }
+
+        let compression = ((density - REST_DENSITY) / REST_DENSITY).clamp(0.0, 3.0);
+        let pressure = density_gradient.normalize_or_zero() * compression;
+        let flow = if velocity_weight > 0.0001 {
+            (mean_velocity / velocity_weight / ZOMBIE_SPEED).clamp_length_max(1.0)
+        } else {
+            Vec2::ZERO
+        };
+        (flow, pressure)
     }
 
     fn sph_crowd_response_from(
