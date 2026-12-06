@@ -3,6 +3,7 @@ use std::{
     collections::BTreeMap,
     env, fs,
     path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -155,7 +156,7 @@ impl BenchmarkSuite {
             warmup_seconds,
             measurement_seconds,
             started_at_unix_ms,
-            suite_id: started_at_unix_ms,
+            suite_id: next_suite_id(started_at_unix_ms),
             origin,
             waypoints: [
                 origin + Vec2::new(SUITE_PRELOAD_SIDE_WORLD_UNITS, 0.0),
@@ -917,6 +918,17 @@ impl RenderBenchmark {
         }
         Ok(build_report(session))
     }
+}
+
+fn next_suite_id(started_at_unix_ms: u128) -> u128 {
+    // Multiple suite tests can start in the same millisecond. A timestamp-only
+    // ID made them share a temporary directory, allowing one test's cleanup to
+    // remove another test's manifest while it was being written.
+    static NEXT_SUITE_ID: AtomicU64 = AtomicU64::new(0);
+    let counter = NEXT_SUITE_ID.fetch_add(1, Ordering::Relaxed) as u32;
+    let process_id = std::process::id() as u128;
+
+    (started_at_unix_ms << 64) | (process_id << 32) | counter as u128
 }
 
 fn unix_time_ms() -> u128 {
