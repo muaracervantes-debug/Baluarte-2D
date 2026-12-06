@@ -24,7 +24,8 @@ const FLOW_FIELD_AREA: usize = FLOW_FIELD_WIDTH * FLOW_FIELD_WIDTH;
 // Reuse one destination field while the player moves inside an 8x8-cell sector.
 const FLOW_TARGET_SECTOR_SIZE: i32 = 8;
 const FLOW_FIELD_CACHE_CAPACITY: usize = 4;
-pub const PORTAL_FLOW_FIELD_CACHE_CAPACITY: usize = 64;
+// The measured many-portals scenario needs 106 fields at once; retain headroom.
+pub const PORTAL_FLOW_FIELD_CACHE_CAPACITY: usize = 128;
 const DIRECT_TARGET_STEERING_RADIUS: f32 = NAV_CELL_SIZE * 1.5;
 
 const HORDE_MAX_SIZE: usize = 50;
@@ -844,6 +845,21 @@ impl PortalFlowField {
     fn distance_at_world_cell(&self, cell: NavCell) -> Option<u32> {
         Self::index_in(self.origin, cell).map(|index| self.distances[index])
     }
+}
+
+fn build_portal_flow_field_lookup(
+    portal_targets: &HashMap<SectorNode, NavCell>,
+    portal_flow_fields: &VecDeque<PortalFlowField>,
+) -> HashMap<SectorNode, (NavCell, usize)> {
+    let mut lookup = HashMap::with_capacity(portal_targets.len());
+    for (field_index, field) in portal_flow_fields.iter().enumerate() {
+        if let Some(&portal_cell) = portal_targets.get(&field.source_node) {
+            if portal_cell == field.target_cell {
+                lookup.insert(field.source_node, (portal_cell, field_index));
+            }
+        }
+    }
+    lookup
 }
 
 /// Data-oriented crowd storage. Positions are contiguous and hordes are ranges
@@ -1712,6 +1728,10 @@ impl ZombieCrowd {
         let structure_targets = &self.structure_targets;
         let spatial_buckets = &self.spatial_buckets;
         let source_nodes = &self.source_nodes;
+        // Build once per update after all LRU promotions/insertions. Steering
+        // then resolves each zombie's portal field in O(1), not by scanning the LRU.
+        let portal_field_lookup =
+            build_portal_flow_field_lookup(&portal_targets, &self.portal_flow_fields);
         let flow_field = self.flow_fields.front();
         let portal_flow_fields = &self.portal_flow_fields;
         let navigation = &self.navigation;
@@ -1759,22 +1779,17 @@ impl ZombieCrowd {
                             } else {
                                 source_nodes[index]
                                     .and_then(|node| {
-                                        portal_targets
+                                        portal_field_lookup
                                             .get(&node)
-                                            .copied()
-                                            .map(|portal| (node, portal))
-                                    })
-                                    .map(|(node, portal)| {
-                                        portal_flow_fields
-                                            .iter()
-                                            .find(|field| {
-                                                field.source_node == node
-                                                    && field.target_cell == portal
+                                            .map(|(_, field_index)| {
+                                                portal_flow_fields[*field_index]
+                                                    .sample_direction(position)
                                             })
-                                            .map(|field| field.sample_direction(position))
-                                            .unwrap_or_else(|| {
-                                                (SectorNavigator::cell_center(portal) - position)
-                                                    .normalize_or_zero()
+                                            .or_else(|| {
+                                                portal_targets.get(&node).map(|portal| {
+                                                    (SectorNavigator::cell_center(*portal) - position)
+                                                        .normalize_or_zero()
+                                                })
                                             })
                                     })
                                     .unwrap_or_else(|| to_target.normalize_or_zero())
@@ -1829,21 +1844,16 @@ impl ZombieCrowd {
                     } else {
                         source_nodes[index]
                             .and_then(|node| {
-                                portal_targets
+                                portal_field_lookup
                                     .get(&node)
-                                    .copied()
-                                    .map(|portal| (node, portal))
-                            })
-                            .map(|(node, portal)| {
-                                portal_flow_fields
-                                    .iter()
-                                    .find(|field| {
-                                        field.source_node == node && field.target_cell == portal
+                                    .map(|(_, field_index)| {
+                                        portal_flow_fields[*field_index].sample_direction(position)
                                     })
-                                    .map(|field| field.sample_direction(position))
-                                    .unwrap_or_else(|| {
-                                        (SectorNavigator::cell_center(portal) - position)
-                                            .normalize_or_zero()
+                                    .or_else(|| {
+                                        portal_targets.get(&node).map(|portal| {
+                                            (SectorNavigator::cell_center(*portal) - position)
+                                                .normalize_or_zero()
+                                        })
                                     })
                             })
                             .unwrap_or_else(|| to_target.normalize_or_zero())
@@ -2743,6 +2753,53 @@ mod tests {
         assert!(navigator
             .route_waypoint(start, goal, goal_cell, &navigation)
             .is_none());
+    }
+
+    #[test]
+    fn portal_flow_field_lookup_is_direct_and_matches_the_requested_portal() {
+        let navigation = NavigationGrid::default();
+        let source = SectorNode {
+            x: 0,
+            y: 0,
+            component: 0,
+        };
+        let requested_portal = NavCell {
+            x: NAV_SECTOR_SIZE,
+            y: 3,
+        };
+        let stale_portal = NavCell {
+            x: NAV_SECTOR_SIZE,
+            y: 4,
+        };
+        let portal_targets = HashMap::from([(source, requested_portal)]);
+        let fields = VecDeque::from([
+            PortalFlowField::build(source, stale_portal, &navigation),
+            PortalFlowField::build(source, requested_portal, &navigation),
+        ]);
+
+        let lookup = build_portal_flow_field_lookup(&portal_targets, &fields);
+
+        assert_eq!(lookup.get(&source), Some(&(requested_portal, 1)));
+    }
+
+    #[test]
+    fn portal_cache_holds_all_106_active_portals_from_the_benchmark() {
+        let mut crowd = ZombieCrowd::default();
+        for sector_x in 0..106 {
+            let source = SectorNode {
+                x: sector_x,
+                y: 0,
+                component: 0,
+            };
+            let portal = NavCell {
+                x: (sector_x + 1) * NAV_SECTOR_SIZE,
+                y: 3,
+            };
+            crowd.ensure_portal_flow_field(source, portal);
+        }
+
+        assert!(PORTAL_FLOW_FIELD_CACHE_CAPACITY >= 106);
+        assert_eq!(crowd.portal_flow_fields.len(), 106);
     }
 
     #[test]
