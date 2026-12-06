@@ -100,6 +100,71 @@ O JSON registra:
 
 O benchmark mede somente a simulação na CPU; não mede FPS de renderização nem utilização da GPU. Compare relatórios usando o mesmo computador, perfil de energia, versão release e programas em segundo plano semelhantes.
 
+### Benchmark independente de comportamento da multidão (100 mil zumbis)
+
+Este é um benchmark adicional, separado dos benchmarks F6-F9, da bateria F8/F9 e do benchmark de navegação. Ele não substitui, altera ou compartilha os relatórios desses testes. Também não abre a janela do jogo: mede diretamente a simulação de zumbis na CPU.
+
+**Como executar no Windows:**
+
+\`\`\`powershell
+.\scripts\run_crowd_behavior_benchmark.bat
+\`\`\`
+
+Ou pelo PowerShell:
+
+\`\`\`powershell
+.\scripts\run_crowd_behavior_benchmark.ps1
+\`\`\`
+
+Por padrão, o programa cria uma multidão nova de **100.000 zumbis para cada configuração**, usando sempre a mesma grade inicial determinística, com espaçamento de 20 unidades. Cada teste tem 3 segundos simulados de aquecimento e 20 segundos simulados de medição, a 20 atualizações por segundo. Os parâmetros podem ser alterados pela linha de comando:
+
+\`\`\`powershell
+# Execução rápida: continua usando 100 mil zumbis, mas mede por menos tempo
+.\scripts\run_crowd_behavior_benchmark.bat --quick
+
+# Rodar também o cenário de controle, em que a multidão se desloca na mesma direção
+.\scripts\run_crowd_behavior_benchmark.bat --scenario both
+
+# Ajustar duração e salvar em outro arquivo
+.\scripts\run_crowd_behavior_benchmark.bat --warmup-seconds 5 --measure-seconds 40 --output benchmark-results/crowd-40s.json
+\`\`\`
+
+**Configurações comparadas:**
+
+1. Sistema atual (referência).
+2. Separação direcional desativada, mantendo a correção de colisão.
+3. Separação direcional aplicada somente dentro do diâmetro de colisão.
+4. Peso de separação reduzido de 2,0 para 0,5.
+5. Raio de separação reduzido de 22 para 14 unidades.
+6. Limite de 4 vizinhos considerados pelo steering, em vez de 12.
+7. Resolução posicional de colisões desativada, mantendo a separação.
+8. Limite de 4 vizinhos na resolução posicional, em vez de 8.
+9. Correção posicional máxima reduzida de 8 para 3 unidades.
+10. Separação e resolução de colisões desativadas.
+
+O cenário padrão coloca o alvo no centro da grade para provocar convergência e revelar compactação. \`--scenario one-way\` executa um cenário de controle, com a mesma disposição inicial e um destino distante. \`--scenario both\` executa os dois cenários.
+
+**O relatório JSON registra:**
+
+- Tempo de atualização total e tempos separados de Spatial Hash, steering/separação, integração e resolução de colisões.
+- Média, mediana, p95, p99, máximo e percentual de atualizações acima de 50 ms.
+- Evolução por segundo da densidade dos buckets, máximo e p95 de ocupação, velocidade média e percentual de zumbis praticamente parados.
+- Estimativas amostradas de vizinhos próximos, zumbis com sobreposição e profundidade média/máxima da sobreposição.
+- CPU do processo e do sistema, RAM do processo e memória usada pelo sistema.
+- Configuração exata, população, cenário, duração, hardware, quantidade de workers do Rayon e commit testado.
+
+Os indicadores de vizinhos e sobreposição são estimativas de uma amostra determinística limitada a 4.096 zumbis, com até oito candidatos por bucket vizinho. Esse limite evita que o próprio diagnóstico fique quadrático quando uma multidão se acumula em uma única célula. A ocupação dos buckets, a velocidade média e o percentual de zumbis parados são calculados sobre a população inteira.
+
+O benchmark mede a simulação na CPU; não inclui janela, renderização ou GPU. A duração informada é tempo simulado: a duração real depende do desempenho do computador. O JSON é criado no início e atualizado depois de cada configuração concluída, preservando resultados parciais caso a execução seja interrompida.
+
+O arquivo padrão é:
+
+\`\`\`text
+benchmark-results/crowd-behavior-benchmark.json
+\`\`\`
+
+Os resultados ficam isolados dos arquivos \`navigation-benchmark.json\`, \`rendering-benchmark-*.json\` e \`rendering-benchmark-suite-*.json\`.
+
 ### Benchmark de desempenho em tempo real (CPU + GPU)
 
 Além do benchmark isolado da simulação, o jogo possui um benchmark integrado para medir a execução real com a janela, terreno, zumbis, UI, envio de dados e GPU.

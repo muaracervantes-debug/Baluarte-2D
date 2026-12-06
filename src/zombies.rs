@@ -49,6 +49,77 @@ const COLLISION_DIAMETER: f32 = 12.0;
 const MAX_COLLISION_CORRECTION: f32 = 8.0;
 const SEPARATION_WEIGHT: f32 = 2.0;
 
+
+const MAX_BEHAVIOR_NEIGHBORS: usize = 16;
+
+/// Selects when local separation steering is allowed to influence movement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeparationMode {
+    /// Existing behavior: consider nearby zombies throughout the configured radius.
+    Continuous,
+    /// Only steer away from zombies closer than the collision diameter.
+    OverlapOnly,
+    /// Do not apply separation steering.
+    Disabled,
+}
+
+/// Runtime-tunable local crowd behavior. Production defaults preserve the existing
+/// movement constants; the independent crowd-behavior benchmark overrides these
+/// values per fresh simulation without changing the game's F6-F9 benchmarks.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct CrowdBehaviorConfig {
+    pub separation_mode: SeparationMode,
+    pub separation_radius: f32,
+    pub separation_weight: f32,
+    pub max_separation_neighbors: usize,
+    pub collision_enabled: bool,
+    pub collision_diameter: f32,
+    pub max_collision_neighbors: usize,
+    pub max_collision_correction: f32,
+}
+
+impl Default for CrowdBehaviorConfig {
+    fn default() -> Self {
+        Self {
+            separation_mode: SeparationMode::Continuous,
+            separation_radius: SEPARATION_RADIUS,
+            separation_weight: SEPARATION_WEIGHT,
+            max_separation_neighbors: MAX_SEPARATION_NEIGHBORS,
+            collision_enabled: true,
+            collision_diameter: COLLISION_DIAMETER,
+            max_collision_neighbors: MAX_COLLISION_NEIGHBORS,
+            max_collision_correction: MAX_COLLISION_CORRECTION,
+        }
+    }
+}
+
+impl CrowdBehaviorConfig {
+    fn sanitized(mut self) -> Self {
+        let defaults = Self::default();
+        if !self.separation_radius.is_finite() {
+            self.separation_radius = defaults.separation_radius;
+        }
+        if !self.separation_weight.is_finite() {
+            self.separation_weight = defaults.separation_weight;
+        }
+        if !self.collision_diameter.is_finite() {
+            self.collision_diameter = defaults.collision_diameter;
+        }
+        if !self.max_collision_correction.is_finite() {
+            self.max_collision_correction = defaults.max_collision_correction;
+        }
+
+        self.separation_radius = self.separation_radius.clamp(1.0, 128.0);
+        self.separation_weight = self.separation_weight.clamp(0.0, 8.0);
+        self.max_separation_neighbors = self.max_separation_neighbors.clamp(1, MAX_BEHAVIOR_NEIGHBORS);
+        self.collision_diameter = self.collision_diameter.clamp(1.0, 64.0);
+        self.max_collision_neighbors = self.max_collision_neighbors.clamp(1, MAX_BEHAVIOR_NEIGHBORS);
+        self.max_collision_correction = self.max_collision_correction.clamp(0.0, 32.0);
+        self
+    }
+}
+
 // Spawn at most three zombies in each 32x32 world block. These offsets form
 // a staggered grid: all three in one block and neighboring blocks remain at
 // least 16 world units apart.
@@ -639,6 +710,27 @@ pub struct ZombieFrameDiagnostics {
     pub total_update_ms: f64,
 }
 
+
+/// Bounded-cost crowd quality metrics. Neighbor/overlap values are estimates
+/// from a deterministic zombie sample; bucket occupancy and speed are exact.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct ZombieBehaviorMetrics {
+    pub zombie_count: usize,
+    pub sampled_zombies: usize,
+    pub occupied_spatial_buckets: usize,
+    pub mean_zombies_per_occupied_bucket: f64,
+    pub p95_zombies_per_bucket: usize,
+    pub max_zombies_in_bucket: usize,
+    pub sampled_mean_neighbors_within_separation_radius: f64,
+    pub sampled_max_neighbors_within_separation_radius: usize,
+    pub sampled_zombies_with_overlap_percent: f64,
+    pub sampled_mean_overlap_neighbors: f64,
+    pub sampled_mean_penetration_depth: f64,
+    pub sampled_max_penetration_depth: f64,
+    pub average_speed: f64,
+    pub stopped_zombies_percent: f64,
+}
+
 /// Compact reverse-Dijkstra field for one source-sector component and its
 /// selected exit portal. Unlike the general player field (97x97 cells), this
 /// field covers only the source sector (32x32 cells), which is all its zombies
@@ -896,6 +988,7 @@ pub struct ZombieCrowd {
     source_nodes: Vec<Option<SectorNode>>,
     // None preserves the production default; benchmarks may override it per crowd.
     portal_flow_cache_capacity_override: Option<usize>,
+    behavior_config: CrowdBehaviorConfig,
     simulation_tick: u64,
     sector_route_cache: HashMap<(SectorNode, SectorNode), Option<Vec2>>,
     sector_cache_revision: u64,
@@ -1273,6 +1366,159 @@ impl ZombieCrowd {
     /// Returns diagnostics for the most recently completed simulation update.
     pub fn diagnostics(&self) -> ZombieFrameDiagnostics {
         self.last_diagnostics
+    }
+
+
+    /// Sets local separation/collision behavior. Normal game instances retain
+    /// the production defaults; this is primarily used by the isolated benchmark.
+    pub fn set_behavior_config(&mut self, config: CrowdBehaviorConfig) {
+        self.behavior_config = config.sanitized();
+    }
+
+    /// Returns bounded-cost diagnostics about current crowd density and motion.
+    /// Spatial-neighbor statistics sample at most 4,096 zombies and at most eight
+    /// candidates per neighboring bucket so pathological piles cannot make the
+    /// diagnostic itself quadratic.
+    pub fn behavior_metrics(&self) -> ZombieBehaviorMetrics {
+        const MAX_SAMPLED_ZOMBIES: usize = 4_096;
+        const CANDIDATES_PER_BUCKET: usize = 8;
+        const STOPPED_SPEED: f32 = ZOMBIE_SPEED * 0.1;
+
+        if self.alive_count == 0 {
+            return ZombieBehaviorMetrics::default();
+        }
+
+        let mut bucket_populations = Vec::with_capacity(self.spatial_buckets.len());
+        for bucket in self.spatial_buckets.values() {
+            let population = bucket
+                .iter()
+                .filter(|&&index| self.alive.get(index).copied().unwrap_or(0) != 0)
+                .count();
+            if population > 0 {
+                bucket_populations.push(population);
+            }
+        }
+        bucket_populations.sort_unstable();
+        let occupied_buckets = bucket_populations.len();
+        let max_bucket_population = bucket_populations.last().copied().unwrap_or(0);
+        let p95_bucket_population = if bucket_populations.is_empty() {
+            0
+        } else {
+            let index = ((bucket_populations.len() - 1) as f64 * 0.95).ceil() as usize;
+            bucket_populations[index.min(bucket_populations.len() - 1)]
+        };
+
+        let sample_stride = self.positions.len().div_ceil(MAX_SAMPLED_ZOMBIES).max(1);
+        let mut sampled_zombies = 0usize;
+        let mut total_neighbors = 0usize;
+        let mut maximum_neighbors = 0usize;
+        let mut zombies_with_overlap = 0usize;
+        let mut overlap_neighbors = 0usize;
+        let mut penetration_sum = 0.0_f64;
+        let mut penetration_count = 0usize;
+        let mut maximum_penetration = 0.0_f64;
+        let mut speed_sum = 0.0_f64;
+        let mut stopped_zombies = 0usize;
+        let separation_radius = if self.behavior_config.separation_mode == SeparationMode::OverlapOnly {
+            self.behavior_config.collision_diameter
+        } else {
+            self.behavior_config.separation_radius
+        };
+        let separation_radius_squared = separation_radius.powi(2);
+        let collision_diameter = self.behavior_config.collision_diameter;
+        let collision_diameter_squared = collision_diameter * collision_diameter;
+        let mut speed_sum = 0.0_f64;
+        let mut stopped_zombies = 0usize;
+        for index in 0..self.positions.len() {
+            if self.alive[index] == 0 {
+                continue;
+            }
+            let speed = self.velocities[index].length();
+            speed_sum += speed as f64;
+            if speed < STOPPED_SPEED {
+                stopped_zombies += 1;
+            }
+        }
+
+        for index in (0..self.positions.len()).step_by(sample_stride) {
+            if self.alive[index] == 0 {
+                continue;
+            }
+            sampled_zombies += 1;
+            let position = self.positions[index];
+            let cell = Self::spatial_cell(position);
+            let mut neighbors = 0usize;
+            let mut overlaps_for_zombie = 0usize;
+            for offset_y in -1..=1 {
+                for offset_x in -1..=1 {
+                    let neighbor_cell = NavCell {
+                        x: cell.x + offset_x,
+                        y: cell.y + offset_y,
+                    };
+                    let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else {
+                        continue;
+                    };
+                    if bucket.is_empty() {
+                        continue;
+                    }
+                    let candidate_count = bucket.len().min(CANDIDATES_PER_BUCKET);
+                    let start = index.wrapping_mul(31).wrapping_add(
+                        (offset_x + 1 + (offset_y + 1) * 3) as usize * 17,
+                    ) % bucket.len();
+                    for candidate in 0..candidate_count {
+                        let other_index = bucket[(start + candidate) % bucket.len()];
+                        if other_index == index || self.alive[other_index] == 0 {
+                            continue;
+                        }
+                        let distance_squared =
+                            position.distance_squared(self.positions[other_index]);
+                        if distance_squared < separation_radius_squared {
+                            neighbors += 1;
+                        }
+                        if distance_squared < collision_diameter_squared {
+                            overlaps_for_zombie += 1;
+                            let penetration =
+                                (collision_diameter - distance_squared.sqrt()) as f64;
+                            penetration_sum += penetration;
+                            penetration_count += 1;
+                            maximum_penetration = maximum_penetration.max(penetration);
+                        }
+                    }
+                }
+            }
+            total_neighbors += neighbors;
+            maximum_neighbors = maximum_neighbors.max(neighbors);
+            overlap_neighbors += overlaps_for_zombie;
+            if overlaps_for_zombie > 0 {
+                zombies_with_overlap += 1;
+            }
+        }
+
+        let sampled = sampled_zombies.max(1) as f64;
+        ZombieBehaviorMetrics {
+            zombie_count: self.alive_count,
+            sampled_zombies,
+            occupied_spatial_buckets: occupied_buckets,
+            mean_zombies_per_occupied_bucket: if occupied_buckets > 0 {
+                self.alive_count as f64 / occupied_buckets as f64
+            } else {
+                0.0
+            },
+            p95_zombies_per_bucket: p95_bucket_population,
+            max_zombies_in_bucket: max_bucket_population,
+            sampled_mean_neighbors_within_separation_radius: total_neighbors as f64 / sampled,
+            sampled_max_neighbors_within_separation_radius: maximum_neighbors,
+            sampled_zombies_with_overlap_percent: zombies_with_overlap as f64 / sampled * 100.0,
+            sampled_mean_overlap_neighbors: overlap_neighbors as f64 / sampled,
+            sampled_mean_penetration_depth: if penetration_count > 0 {
+                penetration_sum / penetration_count as f64
+            } else {
+                0.0
+            },
+            sampled_max_penetration_depth: maximum_penetration,
+            average_speed: speed_sum / self.alive_count as f64,
+            stopped_zombies_percent: stopped_zombies as f64 / self.alive_count as f64 * 100.0,
+        }
     }
 
     /// Overrides the portal Flow Field LRU capacity for controlled benchmarks.
@@ -1726,6 +1972,7 @@ impl ZombieCrowd {
         // Rayon reuses a persistent worker pool; workers write disjoint slices.
         let parallel = zombie_count >= self.parallel_min_zombies();
         diagnostics.parallel_execution = parallel;
+        let behavior_config = self.behavior_config;
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
@@ -1816,11 +2063,12 @@ impl ZombieCrowd {
                             spatial_buckets,
                             index,
                             position,
+                            behavior_config,
                         );
                         // Keep target attraction active even when a zombie is close to
                         // the player. A fixed arrival radius creates an invisible
                         // ring: the front row stops and the crowd behind it compresses.
-                        desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
+                        desired = (desired + separation * behavior_config.separation_weight).normalize_or_zero();
                         *due = 1;
                         *next_velocity = desired * ZOMBIE_SPEED;
                     }
@@ -1882,11 +2130,12 @@ impl ZombieCrowd {
                     &self.spatial_buckets,
                     index,
                     position,
+                    behavior_config,
                 );
                 // Keep target attraction active even when a zombie is close to
                 // the player. A fixed arrival radius creates an invisible
                 // ring: the front row stops and the crowd behind it compresses.
-                desired = (desired + separation * SEPARATION_WEIGHT).normalize_or_zero();
+                desired = (desired + separation * behavior_config.separation_weight).normalize_or_zero();
                 self.collision_due[index] = 1;
                 self.next_velocities[index] = desired * ZOMBIE_SPEED;
             }
@@ -1959,7 +2208,8 @@ impl ZombieCrowd {
         // after rebuilding the spatial hash so collision workers see the
         // current alive flags without overlapping the mutable rebuild borrow.
         let alive = &self.alive;
-        let collision_started = Instant::now();
+        if behavior_config.collision_enabled {
+            let collision_started = Instant::now();
         let positions = &self.positions;
         let spatial_buckets = &self.spatial_buckets;
         let collision_due = &self.collision_due;
@@ -1981,6 +2231,7 @@ impl ZombieCrowd {
                                 spatial_buckets,
                                 index,
                                 positions[index],
+                                behavior_config,
                             )
                         } else {
                             Vec2::ZERO
@@ -2009,6 +2260,7 @@ impl ZombieCrowd {
                             &self.spatial_buckets,
                             index,
                             self.positions[index],
+                            behavior_config,
                         )
                     } else {
                         Vec2::ZERO
@@ -2025,7 +2277,8 @@ impl ZombieCrowd {
             }
         }
 
-        diagnostics.collision_ms = collision_started.elapsed().as_secs_f64() * 1_000.0;
+            diagnostics.collision_ms = collision_started.elapsed().as_secs_f64() * 1_000.0;
+        }
         diagnostics.zombie_count = self.alive_count;
         diagnostics.horde_count = self.alive_count.div_ceil(HORDE_MAX_SIZE);
         diagnostics.spatial_bucket_count = self.spatial_buckets.len();
@@ -2217,10 +2470,21 @@ impl ZombieCrowd {
         spatial_buckets: &HashMap<NavCell, Vec<usize>>,
         index: usize,
         position: Vec2,
+        config: CrowdBehaviorConfig,
     ) -> Vec2 {
+        if config.separation_mode == SeparationMode::Disabled {
+            return Vec2::ZERO;
+        }
+
         let cell = Self::spatial_cell(position);
-        let radius_squared = SEPARATION_RADIUS * SEPARATION_RADIUS;
-        let mut nearest = [(f32::MAX, usize::MAX); MAX_SEPARATION_NEIGHBORS];
+        let radius = if config.separation_mode == SeparationMode::OverlapOnly {
+            config.collision_diameter
+        } else {
+            config.separation_radius
+        };
+        let radius_squared = radius * radius;
+        let neighbor_limit = config.max_separation_neighbors.min(MAX_BEHAVIOR_NEIGHBORS);
+        let mut nearest = [(f32::MAX, usize::MAX); MAX_BEHAVIOR_NEIGHBORS];
 
         for offset_y in -1..=1 {
             for offset_x in -1..=1 {
@@ -2239,15 +2503,15 @@ impl ZombieCrowd {
                     if distance_squared >= radius_squared {
                         continue;
                     }
-                    let mut insertion = MAX_SEPARATION_NEIGHBORS;
-                    for slot in 0..MAX_SEPARATION_NEIGHBORS {
+                    let mut insertion = neighbor_limit;
+                    for slot in 0..neighbor_limit {
                         if distance_squared < nearest[slot].0 {
                             insertion = slot;
                             break;
                         }
                     }
-                    if insertion < MAX_SEPARATION_NEIGHBORS {
-                        for slot in (insertion + 1..MAX_SEPARATION_NEIGHBORS).rev() {
+                    if insertion < neighbor_limit {
+                        for slot in (insertion + 1..neighbor_limit).rev() {
                             nearest[slot] = nearest[slot - 1];
                         }
                         nearest[insertion] = (distance_squared, other_index);
@@ -2257,14 +2521,14 @@ impl ZombieCrowd {
         }
 
         let mut separation = Vec2::ZERO;
-        for (distance_squared, other_index) in nearest {
+        for (distance_squared, other_index) in nearest.into_iter().take(neighbor_limit) {
             if other_index == usize::MAX {
                 continue;
             }
             let delta = position - positions[other_index];
             if distance_squared > 0.0001 {
                 let distance = distance_squared.sqrt();
-                separation += delta / distance * (1.0 - distance / SEPARATION_RADIUS);
+                separation += delta / distance * (1.0 - distance / radius);
             } else {
                 separation += Self::overlap_direction(index, other_index);
             }
@@ -2277,10 +2541,12 @@ impl ZombieCrowd {
         spatial_buckets: &HashMap<NavCell, Vec<usize>>,
         index: usize,
         position: Vec2,
+        config: CrowdBehaviorConfig,
     ) -> Vec2 {
         let cell = Self::spatial_cell(position);
-        let minimum_distance_squared = COLLISION_DIAMETER * COLLISION_DIAMETER;
-        let mut nearest = [(f32::MAX, usize::MAX); MAX_COLLISION_NEIGHBORS];
+        let minimum_distance_squared = config.collision_diameter * config.collision_diameter;
+        let neighbor_limit = config.max_collision_neighbors.min(MAX_BEHAVIOR_NEIGHBORS);
+        let mut nearest = [(f32::MAX, usize::MAX); MAX_BEHAVIOR_NEIGHBORS];
 
         for offset_y in -1..=1 {
             for offset_x in -1..=1 {
@@ -2299,15 +2565,15 @@ impl ZombieCrowd {
                     if distance_squared >= minimum_distance_squared {
                         continue;
                     }
-                    let mut insertion = MAX_COLLISION_NEIGHBORS;
-                    for slot in 0..MAX_COLLISION_NEIGHBORS {
+                    let mut insertion = neighbor_limit;
+                    for slot in 0..neighbor_limit {
                         if distance_squared < nearest[slot].0 {
                             insertion = slot;
                             break;
                         }
                     }
-                    if insertion < MAX_COLLISION_NEIGHBORS {
-                        for slot in (insertion + 1..MAX_COLLISION_NEIGHBORS).rev() {
+                    if insertion < neighbor_limit {
+                        for slot in (insertion + 1..neighbor_limit).rev() {
                             nearest[slot] = nearest[slot - 1];
                         }
                         nearest[insertion] = (distance_squared, other_index);
@@ -2317,22 +2583,22 @@ impl ZombieCrowd {
         }
 
         let mut correction = Vec2::ZERO;
-        for (distance_squared, other_index) in nearest {
+        for (distance_squared, other_index) in nearest.into_iter().take(neighbor_limit) {
             if other_index == usize::MAX {
                 continue;
             }
             let delta = position - positions[other_index];
             if distance_squared > 0.0001 {
                 let distance = distance_squared.sqrt();
-                correction += delta / distance * ((COLLISION_DIAMETER - distance) * 0.5);
+                correction += delta / distance * ((config.collision_diameter - distance) * 0.5);
             } else {
-                correction +=
-                    Self::overlap_direction(index, other_index) * (COLLISION_DIAMETER * 0.5);
+                correction += Self::overlap_direction(index, other_index)
+                    * (config.collision_diameter * 0.5);
             }
         }
         let length = correction.length();
-        if length > MAX_COLLISION_CORRECTION {
-            correction * (MAX_COLLISION_CORRECTION / length)
+        if length > config.max_collision_correction && length > 0.0 {
+            correction * (config.max_collision_correction / length)
         } else {
             correction
         }
@@ -3339,6 +3605,57 @@ mod tests {
         crowd.rebuild_spatial_hash();
         assert_eq!(crowd.zombie_attackers_on_face(0, 0, 0), 2);
     }
+
+    #[test]
+    fn crowd_behavior_defaults_preserve_the_existing_movement_parameters() {
+        let config = CrowdBehaviorConfig::default();
+        assert_eq!(config.separation_mode, SeparationMode::Continuous);
+        assert_eq!(config.separation_radius, SEPARATION_RADIUS);
+        assert_eq!(config.separation_weight, SEPARATION_WEIGHT);
+        assert_eq!(config.max_separation_neighbors, MAX_SEPARATION_NEIGHBORS);
+        assert!(config.collision_enabled);
+        assert_eq!(config.collision_diameter, COLLISION_DIAMETER);
+        assert_eq!(config.max_collision_neighbors, MAX_COLLISION_NEIGHBORS);
+        assert_eq!(config.max_collision_correction, MAX_COLLISION_CORRECTION);
+    }
+
+    #[test]
+    fn behavior_metrics_cover_the_population_and_report_stationary_spawned_zombies() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 64).unwrap();
+
+        let metrics = crowd.behavior_metrics();
+        assert_eq!(metrics.zombie_count, 64);
+        assert_eq!(metrics.sampled_zombies, 64);
+        assert!(metrics.occupied_spatial_buckets > 0);
+        assert!(metrics.max_zombies_in_bucket > 0);
+        assert_eq!(metrics.average_speed, 0.0);
+        assert_eq!(metrics.stopped_zombies_percent, 100.0);
+    }
+
+    #[test]
+    fn behavior_config_sanitizes_benchmark_parameters() {
+        let mut crowd = ZombieCrowd::default();
+        let mut config = CrowdBehaviorConfig::default();
+        config.separation_radius = f32::NAN;
+        config.separation_weight = -10.0;
+        config.max_separation_neighbors = 0;
+        config.collision_diameter = f32::INFINITY;
+        config.max_collision_neighbors = usize::MAX;
+        config.max_collision_correction = -1.0;
+        crowd.set_behavior_config(config);
+
+        assert_eq!(crowd.behavior_config.separation_radius, SEPARATION_RADIUS);
+        assert_eq!(crowd.behavior_config.separation_weight, 0.0);
+        assert_eq!(crowd.behavior_config.max_separation_neighbors, 1);
+        assert_eq!(crowd.behavior_config.collision_diameter, COLLISION_DIAMETER);
+        assert_eq!(
+            crowd.behavior_config.max_collision_neighbors,
+            MAX_BEHAVIOR_NEIGHBORS
+        );
+        assert_eq!(crowd.behavior_config.max_collision_correction, 0.0);
+    }
+
     #[test]
     fn clear_keeps_the_crowd_ready_for_reuse() {
         let mut crowd = ZombieCrowd::default();
