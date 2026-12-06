@@ -847,11 +847,14 @@ impl PortalFlowField {
     }
 }
 
-fn build_portal_flow_field_lookup(
+fn fill_portal_flow_field_lookup(
+    lookup: &mut HashMap<SectorNode, (NavCell, usize)>,
     portal_targets: &HashMap<SectorNode, NavCell>,
     portal_flow_fields: &VecDeque<PortalFlowField>,
-) -> HashMap<SectorNode, (NavCell, usize)> {
-    let mut lookup = HashMap::with_capacity(portal_targets.len());
+) {
+    // Keep the allocation across ticks; indices are rebuilt because LRU order changes.
+    lookup.clear();
+    lookup.reserve(portal_targets.len());
     for (field_index, field) in portal_flow_fields.iter().enumerate() {
         if let Some(&portal_cell) = portal_targets.get(&field.source_node) {
             if portal_cell == field.target_cell {
@@ -859,7 +862,6 @@ fn build_portal_flow_field_lookup(
             }
         }
     }
-    lookup
 }
 
 /// Data-oriented crowd storage. Positions are contiguous and hordes are ranges
@@ -888,6 +890,8 @@ pub struct ZombieCrowd {
     navigation: NavigationGrid,
     flow_fields: VecDeque<FlowField>,
     portal_flow_fields: VecDeque<PortalFlowField>,
+    // Reusable O(1) portal-field index; slot indices are refreshed each update.
+    portal_field_lookup: HashMap<SectorNode, (NavCell, usize)>,
     // Reused only when obstacle-aware hierarchical routing is needed.
     source_nodes: Vec<Option<SectorNode>>,
     // None preserves the production default; benchmarks may override it per crowd.
@@ -1725,13 +1729,17 @@ impl ZombieCrowd {
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
+        // Build once per update after all LRU promotions/insertions. Steering
+        // then resolves each zombie's portal field in O(1), not by scanning the LRU.
+        fill_portal_flow_field_lookup(
+            &mut self.portal_field_lookup,
+            &portal_targets,
+            &self.portal_flow_fields,
+        );
         let structure_targets = &self.structure_targets;
         let spatial_buckets = &self.spatial_buckets;
         let source_nodes = &self.source_nodes;
-        // Build once per update after all LRU promotions/insertions. Steering
-        // then resolves each zombie's portal field in O(1), not by scanning the LRU.
-        let portal_field_lookup =
-            build_portal_flow_field_lookup(&portal_targets, &self.portal_flow_fields);
+        let portal_field_lookup = &self.portal_field_lookup;
         let flow_field = self.flow_fields.front();
         let portal_flow_fields = &self.portal_flow_fields;
         let navigation = &self.navigation;
@@ -2778,7 +2786,8 @@ mod tests {
             PortalFlowField::build(source, requested_portal, &navigation),
         ]);
 
-        let lookup = build_portal_flow_field_lookup(&portal_targets, &fields);
+        let mut lookup = HashMap::new();
+        fill_portal_flow_field_lookup(&mut lookup, &portal_targets, &fields);
 
         assert_eq!(lookup.get(&source), Some(&(requested_portal, 1)));
     }
