@@ -2150,22 +2150,23 @@ impl ZombieCrowd {
                         // Keep target attraction active in every solver. Experimental
                         // responses modify only local motion; pathfinding and target choice
                         // remain identical across benchmark variants.
-                        let mut next_velocity = desired * ZOMBIE_SPEED;
+                        let mut computed_velocity = desired * ZOMBIE_SPEED;
                         match behavior_config.solver {
                             CrowdSolver::Steering | CrowdSolver::Pbd => {
                                 let separation = Self::separation_direction_from(
                                     positions, spatial_buckets, index, position, behavior_config,
                                 );
-                                next_velocity = (desired
+                                computed_velocity = (desired
                                     + separation * behavior_config.separation_weight)
                                     .normalize_or_zero()
                                     * ZOMBIE_SPEED;
                             }
+                            CrowdSolver::Pbd => {}
                             CrowdSolver::Sph | CrowdSolver::PbdSph => {
                                 let (pressure, viscosity) = Self::sph_crowd_response_from(
                                     positions, velocities, spatial_buckets, index, position,
                                 );
-                                next_velocity = (desired
+                                computed_velocity = (desired
                                     + pressure * behavior_config.sph_pressure
                                     + viscosity * behavior_config.sph_viscosity)
                                     .normalize_or_zero()
@@ -2175,20 +2176,20 @@ impl ZombieCrowd {
                                 let (pressure, _) = Self::sph_crowd_response_from(
                                     positions, velocities, spatial_buckets, index, position,
                                 );
-                                next_velocity = (desired
+                                computed_velocity = (desired
                                     + pressure * behavior_config.sph_pressure)
                                     .normalize_or_zero()
                                     * ZOMBIE_SPEED;
                             }
                             CrowdSolver::OrcaInspired => {
-                                next_velocity = Self::orca_inspired_velocity_from(
+                                computed_velocity = Self::orca_inspired_velocity_from(
                                     positions, velocities, spatial_buckets, index, position,
                                     next_velocity, behavior_config,
                                 );
                             }
                         }
                         *due = 1;
-                        *next_velocity = next_velocity;
+                        *next_velocity = computed_velocity;
                     }
                 });
         } else {
@@ -2243,22 +2244,23 @@ impl ZombieCrowd {
                 {
                     desired = to_target.normalize_or_zero();
                 }
-                let mut next_velocity = desired * ZOMBIE_SPEED;
+                let mut computed_velocity = desired * ZOMBIE_SPEED;
                 match behavior_config.solver {
                     CrowdSolver::Steering | CrowdSolver::Pbd => {
                         let separation = Self::separation_direction_from(
                             &self.positions, &self.spatial_buckets, index, position, behavior_config,
                         );
-                        next_velocity = (desired
+                        computed_velocity = (desired
                             + separation * behavior_config.separation_weight)
                             .normalize_or_zero()
                             * ZOMBIE_SPEED;
                     }
+                    CrowdSolver::Pbd => {}
                     CrowdSolver::Sph | CrowdSolver::PbdSph => {
                         let (pressure, viscosity) = Self::sph_crowd_response_from(
                             &self.positions, &self.velocities, &self.spatial_buckets, index, position,
                         );
-                        next_velocity = (desired
+                        computed_velocity = (desired
                             + pressure * behavior_config.sph_pressure
                             + viscosity * behavior_config.sph_viscosity)
                             .normalize_or_zero()
@@ -2268,20 +2270,20 @@ impl ZombieCrowd {
                         let (pressure, _) = Self::sph_crowd_response_from(
                             &self.positions, &self.velocities, &self.spatial_buckets, index, position,
                         );
-                        next_velocity = (desired
+                        computed_velocity = (desired
                             + pressure * behavior_config.sph_pressure)
                             .normalize_or_zero()
                             * ZOMBIE_SPEED;
                     }
                     CrowdSolver::OrcaInspired => {
-                        next_velocity = Self::orca_inspired_velocity_from(
+                        computed_velocity = Self::orca_inspired_velocity_from(
                             &self.positions, &self.velocities, &self.spatial_buckets, index,
                             position, next_velocity, behavior_config,
                         );
                     }
                 }
                 self.collision_due[index] = 1;
-                self.next_velocities[index] = next_velocity;
+                self.next_velocities[index] = computed_velocity;
             }
         }
 
@@ -2351,7 +2353,6 @@ impl ZombieCrowd {
         // The pre-movement alive snapshot is no longer needed. Reborrow it
         // after rebuilding the spatial hash so collision workers see the
         // current alive flags without overlapping the mutable rebuild borrow.
-        let alive = &self.alive;
         if behavior_config.collision_enabled {
             let collision_started = Instant::now();
             let pbd_iterations = if matches!(
@@ -2368,6 +2369,7 @@ impl ZombieCrowd {
                     self.rebuild_spatial_hash();
                     diagnostics.spatial_hash_ms += spatial_started.elapsed().as_secs_f64() * 1_000.0;
                 }
+            let alive = &self.alive;
             let positions = &self.positions;
             let spatial_buckets = &self.spatial_buckets;
             let collision_due = &self.collision_due;
