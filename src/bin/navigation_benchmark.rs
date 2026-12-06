@@ -35,6 +35,7 @@ struct Options {
     scenarios: Vec<Scenario>,
     tests_passed: bool,
     rayon_threads: Option<usize>,
+    parallel_min_zombies_override: Option<usize>,
     portal_cache_capacity: usize,
 }
 
@@ -106,6 +107,8 @@ struct ReportConfiguration {
     fixed_simulation_hz: u32,
     simulation_budget_ms: f64,
     rayon_worker_threads: usize,
+    parallel_min_zombies_override: Option<usize>,
+    parallel_min_zombies_effective: usize,
     portal_flow_field_cache_capacity: usize,
 }
 
@@ -470,6 +473,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 options.frames,
                 options.warmup_frames,
                 options.portal_cache_capacity,
+                options.parallel_min_zombies_override,
             )?;
             println!(
                 "  média: {:.3} ms | p95: {:.3} ms | CPU do processo: {:?}% | RAM do processo: {:?} MB",
@@ -477,6 +481,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 result.update_time.p95_ms,
                 result.resources.average_process_cpu_percent,
                 result.resources.process_memory_peak_bytes.map(|bytes| bytes as f64 / 1_048_576.0)
+            );
+            println!(
+                "  Rayon: {} threads | mínimo para paralelo: {} zumbis",
+                rayon_threads,
+                options.parallel_min_zombies_override.unwrap_or(zombies::DEFAULT_PARALLEL_MIN_ZOMBIES)
             );
             results.push(result);
         }
@@ -486,7 +495,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let available_ram = system.available_memory();
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let report = Report {
-        schema_version: 3,
+        schema_version: 4,
         generated_at_unix_ms: now,
         project: "Baluarte 2D".to_owned(),
         project_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -510,6 +519,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             fixed_simulation_hz: 20,
             simulation_budget_ms: SIMULATION_BUDGET_MS,
             rayon_worker_threads: rayon_threads,
+            parallel_min_zombies_override: options.parallel_min_zombies_override,
+            parallel_min_zombies_effective: options
+                .parallel_min_zombies_override
+                .unwrap_or(zombies::DEFAULT_PARALLEL_MIN_ZOMBIES),
             portal_flow_field_cache_capacity: options.portal_cache_capacity,
         },
         system: SystemInfo {
@@ -535,6 +548,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "average_zombies_per_spatial_bucket is an approximate density indicator derived from average population and occupied bucket count.",
             "frame_samples stores every steady-state measured update; resources.raw_samples stores system/process telemetry with its frame index.",
             "The benchmark does not measure FPS or GPU rendering performance.",
+            "Use --parallel-min-zombies usize::MAX for the sequential baseline and --parallel-min-zombies 0 to force Rayon; keep --threads identical when comparing reports.",
             "A non-zero unresolved_source_zombies value means some zombies outside the main flow field had no sector route/portal available during that update.",
         ],
     };
@@ -565,6 +579,7 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
         ],
         tests_passed: false,
         rayon_threads: None,
+        parallel_min_zombies_override: None,
         portal_cache_capacity: zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
     };
 
@@ -614,6 +629,13 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
             "--threads" => {
                 options.rayon_threads =
                     Some(args.next().ok_or("--threads requires a number")?.parse()?);
+            }
+            "--parallel-min-zombies" => {
+                options.parallel_min_zombies_override = Some(
+                    args.next()
+                        .ok_or("--parallel-min-zombies requires a number")?
+                        .parse()?,
+                );
             }
             "--portal-cache-capacity" => {
                 options.portal_cache_capacity = args
@@ -667,6 +689,7 @@ fn print_help() {
            --frames N              measured simulation updates per case\n\
            --warmup N              warmup updates after the cold sample\n\
            --threads N             Rayon worker thread count\n\
+           --parallel-min-zombies N Rayon threshold (0=always Rayon, usize::MAX=serial; default 2048)
            --portal-cache-capacity N  portal Flow Field LRU capacity (default 64)\n\
            --output PATH           JSON destination\n\
            --tests-passed          set by the launcher after cargo test succeeds\n\
@@ -687,9 +710,11 @@ fn prepare_scenario(
     scenario: Scenario,
     population: usize,
     portal_cache_capacity: usize,
+    parallel_min_zombies_override: Option<usize>,
 ) -> Result<ScenarioSetup, Box<dyn Error>> {
     let mut crowd = ZombieCrowd::default();
     crowd.set_portal_flow_field_cache_capacity(portal_cache_capacity);
+    crowd.set_parallel_min_zombies_override(parallel_min_zombies_override);
     crowd.spawn_debug_zombies(Vec2::ZERO, population)?;
 
     let (target, blocked_cells, layout, spacing_world_units, notes) = match scenario {
@@ -763,9 +788,15 @@ fn run_scenario(
     frames: usize,
     warmup_frames: usize,
     portal_cache_capacity: usize,
+    parallel_min_zombies_override: Option<usize>,
 ) -> Result<ScenarioReport, Box<dyn Error>> {
     let setup_started = Instant::now();
-    let mut setup = prepare_scenario(scenario, population, portal_cache_capacity)?;
+    let mut setup = prepare_scenario(
+        scenario,
+        population,
+        portal_cache_capacity,
+        parallel_min_zombies_override,
+    )?;
     let setup_ms = setup_started.elapsed().as_secs_f64() * 1_000.0;
 
     // Capture the first update on genuinely cold navigation caches.
@@ -928,12 +959,14 @@ mod benchmark_scenario_tests {
             Scenario::OpenCrowd,
             10_000,
             zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
+            None,
         )
         .unwrap();
         let obstacles = prepare_scenario(
             Scenario::ObstacleCorridor,
             10_000,
             zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
+            None,
         )
         .unwrap();
 
@@ -953,7 +986,7 @@ mod benchmark_scenario_tests {
         // proves eviction/overflow behavior while production can use a larger LRU.
         let test_cache_capacity = 8;
         let mut setup =
-            prepare_scenario(Scenario::ManyPortals, 20_000, test_cache_capacity).unwrap();
+            prepare_scenario(Scenario::ManyPortals, 20_000, test_cache_capacity, None).unwrap();
         setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
         let diagnostics = setup.crowd.diagnostics();
         let capacity = test_cache_capacity;

@@ -29,7 +29,7 @@ const DIRECT_TARGET_STEERING_RADIUS: f32 = NAV_CELL_SIZE * 1.5;
 
 const HORDE_MAX_SIZE: usize = 50;
 // Small crowds stay on the main thread to avoid parallel scheduling overhead.
-const PARALLEL_MIN_ZOMBIES: usize = 2_048;
+pub const DEFAULT_PARALLEL_MIN_ZOMBIES: usize = 2_048;
 const DEBUG_WAVE_SIZE: usize = 1_000;
 const ZOMBIE_SPEED: f32 = 82.0;
 
@@ -616,6 +616,8 @@ pub struct ZombieFrameDiagnostics {
     pub steering_ms: f64,
     pub integration_ms: f64,
     pub collision_ms: f64,
+    /// True when Rayon was selected for the per-zombie simulation phases.
+    pub parallel_execution: bool,
     pub total_update_ms: f64,
 }
 
@@ -640,6 +642,8 @@ pub struct ZombieCrowd {
     // Reused scratch storage for the parallel spatial-hash rebuild. Avoids
     // allocating and dropping a  (cell, zombie-index) vector every simulation tick.
     spatial_entries: Vec<(NavCell, usize)>,
+    // None uses the production default; benchmarks can force serial or Rayon.
+    parallel_min_zombies_override: Option<usize>,
     navigation: NavigationGrid,
     flow_fields: VecDeque<FlowField>,
     portal_flow_fields: VecDeque<FlowField>,
@@ -663,6 +667,17 @@ impl ZombieCrowd {
 
     pub fn is_empty(&self) -> bool {
         self.alive_count == 0
+    }
+
+    /// Overrides the Rayon activation threshold. Use None for the production
+    /// default, Some(0) to force Rayon, or Some(usize::MAX) to force serial work.
+    pub fn set_parallel_min_zombies_override(&mut self, minimum: Option<usize>) {
+        self.parallel_min_zombies_override = minimum;
+    }
+
+    fn parallel_min_zombies(&self) -> usize {
+        self.parallel_min_zombies_override
+            .unwrap_or(DEFAULT_PARALLEL_MIN_ZOMBIES)
     }
 
     /// Replaces active sound sources and local building attack targets.
@@ -1464,7 +1479,8 @@ impl ZombieCrowd {
 
         // Steering decisions are staggered across ticks by stable zombie index.
         // Rayon reuses a persistent worker pool; workers write disjoint slices.
-        let parallel = zombie_count >= PARALLEL_MIN_ZOMBIES;
+        let parallel = zombie_count >= self.parallel_min_zombies();
+        diagnostics.parallel_execution = parallel;
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
@@ -1873,7 +1889,7 @@ impl ZombieCrowd {
             self.spatial_buckets.retain(|_, bucket| !bucket.is_empty());
         }
 
-        if self.positions.len() >= PARALLEL_MIN_ZOMBIES {
+        if self.positions.len() >= self.parallel_min_zombies() {
             // Keep the parallel cell/index scratch vector between ticks. The
             // old implementation collected into a fresh Vec every update,
             // creating allocator traffic proportional to the zombie population.
@@ -2241,6 +2257,21 @@ mod tests {
         assert!(crowd.spawn_debug_zombies(Vec2::ZERO, usize::MAX).is_err());
         assert!(crowd.is_empty());
         assert_eq!(crowd.horde_count(), 0);
+    }
+
+    #[test]
+    fn parallel_override_forces_serial_and_rayon_paths() {
+        let mut serial = ZombieCrowd::default();
+        serial.spawn_debug_zombies(Vec2::ZERO, 128).unwrap();
+        serial.set_parallel_min_zombies_override(Some(usize::MAX));
+        serial.update(1.0 / 20.0, Vec2::new(100.0, 0.0));
+        assert!(!serial.diagnostics().parallel_execution);
+
+        let mut parallel = ZombieCrowd::default();
+        parallel.spawn_debug_zombies(Vec2::ZERO, 128).unwrap();
+        parallel.set_parallel_min_zombies_override(Some(0));
+        parallel.update(1.0 / 20.0, Vec2::new(100.0, 0.0));
+        assert!(parallel.diagnostics().parallel_execution);
     }
 
     #[test]
