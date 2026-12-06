@@ -151,6 +151,16 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     let mut density_pressure = sph_pressure;
     density_pressure.solver = CrowdSolver::DensityPressure;
 
+    let mut aggregate_dynamics = baseline;
+    aggregate_dynamics.solver = CrowdSolver::AggregateDynamics;
+    aggregate_dynamics.separation_mode = SeparationMode::Disabled;
+    aggregate_dynamics.collision_enabled = false;
+
+    let mut continuum_congestion = baseline;
+    continuum_congestion.solver = CrowdSolver::ContinuumCongestion;
+    continuum_congestion.separation_mode = SeparationMode::Disabled;
+    continuum_congestion.collision_enabled = false;
+
     vec![
         BehaviorCase {
             id: "baseline_current",
@@ -257,8 +267,20 @@ fn behavior_cases() -> Vec<BehaviorCase> {
         BehaviorCase {
             id: "density_pressure",
             name: "Pressão por densidade",
-            purpose: "Variante inspirada em Continuum Crowds: resposta local à compressão sem viscosidade nem correção posicional.",
+            purpose: "Resposta local à compressão sem viscosidade nem correção posicional.",
             config: density_pressure,
+        },
+        BehaviorCase {
+            id: "aggregate_dynamics",
+            name: "Aggregate Dynamics — fluxo coletivo",
+            purpose: "Combina direção do alvo com alinhamento ao fluxo médio local e pressão de densidade, sem separação ou colisão.",
+            config: aggregate_dynamics,
+        },
+        BehaviorCase {
+            id: "continuum_congestion",
+            name: "Continuum-inspired — gradiente de congestionamento",
+            purpose: "Usa gradiente de densidade local para desviar de regiões comprimidas; não é um solver completo de Continuum Crowds com campo global de custo.",
+            config: continuum_congestion,
         },
     ]
 }
