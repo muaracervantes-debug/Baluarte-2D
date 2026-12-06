@@ -550,7 +550,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "average_zombies_per_spatial_bucket is an approximate density indicator derived from average population and occupied bucket count.",
             "frame_samples stores every steady-state measured update; resources.raw_samples stores system/process telemetry with its frame index.",
             "The benchmark does not measure FPS or GPU rendering performance.",
-            "Use --parallel-min-zombies usize::MAX for the sequential baseline and --parallel-min-zombies 0 to force Rayon; keep --threads identical when comparing reports.",
+            "Use --parallel-min-zombies serial for the sequential baseline and --parallel-min-zombies rayon to force Rayon; keep --threads identical when comparing reports.",
             "A non-zero unresolved_source_zombies value means some zombies outside the main flow field had no sector route/portal available during that update.",
         ],
     };
@@ -633,11 +633,14 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
                     Some(args.next().ok_or("--threads requires a number")?.parse()?);
             }
             "--parallel-min-zombies" => {
-                options.parallel_min_zombies_override = Some(
-                    args.next()
-                        .ok_or("--parallel-min-zombies requires a number")?
-                        .parse()?,
-                );
+                let value = args
+                    .next()
+                    .ok_or("--parallel-min-zombies requires serial, rayon or a number")?;
+                options.parallel_min_zombies_override = Some(match value.as_str() {
+                    "serial" => usize::MAX,
+                    "rayon" | "always" => 0,
+                    _ => value.parse()?,
+                });
             }
             "--portal-cache-capacity" => {
                 options.portal_cache_capacity = args
@@ -691,7 +694,7 @@ fn print_help() {
            --frames N              measured simulation updates per case\n\
            --warmup N              warmup updates after the cold sample\n\
            --threads N             Rayon worker thread count\n\
-           --parallel-min-zombies N Rayon threshold (0=always Rayon, usize::MAX=serial; default 2048)
+           --parallel-min-zombies serial|rayon|N (default N=2048)
            --portal-cache-capacity N  portal Flow Field LRU capacity (default 64)\n\
            --output PATH           JSON destination\n\
            --tests-passed          set by the launcher after cargo test succeeds\n\
