@@ -640,6 +640,8 @@ pub struct ZombieCrowd {
     navigation: NavigationGrid,
     flow_fields: VecDeque<FlowField>,
     portal_flow_fields: VecDeque<FlowField>,
+    // Reused only when obstacle-aware hierarchical routing is needed.
+    source_nodes: Vec<Option<SectorNode>>,
     // None preserves the production default; benchmarks may override it per crowd.
     portal_flow_cache_capacity_override: Option<usize>,
     simulation_tick: u64,
@@ -1288,6 +1290,7 @@ impl ZombieCrowd {
         }
         self.flow_fields.clear();
         self.portal_flow_fields.clear();
+        self.source_nodes.clear();
         self.last_diagnostics = ZombieFrameDiagnostics::default();
     }
 
@@ -1362,10 +1365,13 @@ impl ZombieCrowd {
         // Invalidate topology-dependent caches before borrowing the active field.
         self.invalidate_navigation_caches();
 
-        let mut source_nodes = vec![None; zombie_count];
+        self.source_nodes.clear();
         let mut portal_targets: HashMap<SectorNode, NavCell> = HashMap::new();
 
         if has_navigation_obstacles {
+            // Allocate only when this update actually needs hierarchical routing.
+            // resize reuses capacity retained from previous obstacle-heavy updates.
+            self.source_nodes.resize(zombie_count, None);
             // Only zombies outside the detailed field need hierarchical routing.
             // Zombies sharing a connected sector component reuse the same portal.
             let main_field_origin = self
@@ -1419,11 +1425,11 @@ impl ZombieCrowd {
                         route_waypoints.insert(source_node, waypoint);
                     }
                 }
-                source_nodes[index] = source_node;
+                self.source_nodes[index] = source_node;
             }
             diagnostics.route_planning_ms = route_started.elapsed().as_secs_f64() * 1_000.0;
             diagnostics.source_sector_count = route_waypoints.len();
-            for source_node in source_nodes.iter().flatten() {
+            for source_node in self.source_nodes.iter().flatten() {
                 if route_waypoints
                     .get(source_node)
                     .copied()
@@ -1460,6 +1466,7 @@ impl ZombieCrowd {
         let alive = &self.alive;
         let structure_targets = &self.structure_targets;
         let spatial_buckets = &self.spatial_buckets;
+        let source_nodes = &self.source_nodes;
         let flow_field = self.flow_fields.front();
         let portal_flow_fields = &self.portal_flow_fields;
         let navigation = &self.navigation;
@@ -2288,6 +2295,17 @@ mod tests {
 
         assert!(after_first_tick < 2_000.0);
         assert!(crowd.positions[0].x < after_first_tick);
+    }
+
+    #[test]
+    fn open_map_does_not_allocate_hierarchical_source_nodes() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+
+        crowd.update(0.05, Vec2::ZERO);
+
+        assert!(crowd.source_nodes.is_empty());
+        assert_eq!(crowd.source_nodes.capacity(), 0);
     }
 
     #[test]

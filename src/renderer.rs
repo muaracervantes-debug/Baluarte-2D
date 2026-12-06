@@ -39,7 +39,6 @@ const TWILIGHT_CHUNK_GRID_COLOR: [f32; 4] = [0.25, 0.38, 0.17, 1.0];
 const DAY_CHUNK_GRID_COLOR: [f32; 4] = [0.36, 0.53, 0.27, 1.0];
 const PLAYER_BORDER_COLOR: [f32; 4] = [0.015, 0.035, 0.10, 1.0];
 const PLAYER_COLOR: [f32; 4] = [0.12, 0.34, 0.96, 1.0];
-const ZOMBIE_COLOR: [f32; 4] = [0.86, 0.055, 0.075, 1.0];
 const ZOMBIE_SIZE: f32 = 16.0;
 const GPU_TIMESTAMP_RESULT_BYTES: u64 = 16;
 const GPU_TIMESTAMP_READBACK_SLOTS: usize = 4;
@@ -118,8 +117,6 @@ struct GpuTimestampSlot {
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct ZombieInstance {
     center: [f32; 2],
-    size: [f32; 2],
-    color: [f32; 4],
 }
 
 #[repr(C)]
@@ -385,9 +382,9 @@ impl Renderer {
         let vertex_capacity = INITIAL_VERTEX_CAPACITY;
         let vertex_buffer = create_vertex_buffer(&device, vertex_capacity);
 
-        // Zombies share one immutable quad. Per-zombie data is uploaded as
-        // compact instances, so CPU work and transfer volume no longer scale
-        // with six generated vertices per visible zombie.
+        // Zombies share one quad whose NDC size is updated with a tiny 48-byte
+        // upload when the camera/viewport changes. Per-zombie instances contain
+        // only the center position; size and color are shared by the whole batch.
         let zombie_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Baluarte 2D zombie instancing shader"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(
@@ -395,8 +392,6 @@ impl Renderer {
 struct VertexInput {
     @location(0) local_position: vec2<f32>,
     @location(1) center: vec2<f32>,
-    @location(2) size: vec2<f32>,
-    @location(3) color: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -407,12 +402,8 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.clip_position = vec4<f32>(
-        input.center + input.local_position * input.size,
-        0.0,
-        1.0
-    );
-    output.color = input.color;
+    output.clip_position = vec4<f32>(input.center + input.local_position, 0.0, 1.0);
+    output.color = vec4<f32>(0.86, 0.055, 0.075, 1.0);
     return output;
 }
 
@@ -435,8 +426,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &quad_attributes,
         };
-        let instance_attributes =
-            wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x4];
+        let instance_attributes = wgpu::vertex_attr_array![1 => Float32x2];
         let instance_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<ZombieInstance>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -480,7 +470,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             [-0.5, 0.5],
         ];
         let zombie_quad_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Baluarte 2D immutable zombie quad"),
+            label: Some("Baluarte 2D shared zombie quad"),
             size: size_of::<[[f32; 2]; 6]>() as wgpu::BufferAddress,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -748,6 +738,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             );
         }
         if !self.zombie_instances.is_empty() {
+            let zombie_quad = build_zombie_quad(camera, viewport);
+            self.queue.write_buffer(
+                &self.zombie_quad_buffer,
+                0,
+                bytemuck::cast_slice(&zombie_quad),
+            );
             self.queue.write_buffer(
                 &self.zombie_instance_buffer,
                 0,
@@ -1731,8 +1727,8 @@ fn append_player_marker(
     );
 }
 
-/// Converts visible zombies into compact GPU instance records. The quad itself
-/// lives in a static vertex buffer and is reused for every zombie.
+/// Converts visible zombies into 8-byte GPU instance records containing only
+/// their center. The shared quad carries the common visual size for this frame.
 fn build_zombie_instances(
     instances: &mut Vec<ZombieInstance>,
     camera: &Camera,
@@ -1742,7 +1738,6 @@ fn build_zombie_instances(
     let half_view = camera.half_view_size(viewport);
     let min_world = camera.position() - half_view;
     let max_world = camera.position() + half_view;
-    let ndc_size = Vec2::splat(ZOMBIE_SIZE * camera.zoom() * 2.0) / viewport.max(Vec2::ONE);
 
     for &position in zombie_positions {
         if position.x + ZOMBIE_SIZE < min_world.x
@@ -1755,10 +1750,24 @@ fn build_zombie_instances(
 
         instances.push(ZombieInstance {
             center: camera.world_to_ndc(position, viewport).to_array(),
-            size: ndc_size.to_array(),
-            color: ZOMBIE_COLOR,
         });
     }
+}
+
+/// Builds the shared quad in NDC coordinates. This is uploaded once per frame,
+/// regardless of the number of visible zombies.
+fn build_zombie_quad(camera: &Camera, viewport: Vec2) -> [[f32; 2]; 6] {
+    let half_size = Vec2::splat(ZOMBIE_SIZE * camera.zoom()) / viewport.max(Vec2::ONE);
+    let min = -half_size;
+    let max = half_size;
+    [
+        min.to_array(),
+        [max.x, min.y],
+        max.to_array(),
+        min.to_array(),
+        max.to_array(),
+        [min.x, max.y],
+    ]
 }
 
 const PAUSE_OVERLAY_COLOR: [f32; 4] = [0.008, 0.012, 0.022, 1.0];
