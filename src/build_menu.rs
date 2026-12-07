@@ -450,9 +450,8 @@ impl BuildMenu {
             let mut damage = 0u16;
             for cell in structure.kind.footprint_cells(anchor) {
                 for face in 0..4 {
-                    damage = damage.saturating_add(
-                        zombies.zombie_attack_damage_on_face(cell.x, cell.y, face),
-                    );
+                    damage = damage
+                        .saturating_add(zombies.zombie_attack_damage_on_face(cell.x, cell.y, face));
                 }
             }
             if damage > 0 {
@@ -786,7 +785,10 @@ mod tests {
 
         let expected_health = (initial_health - TURRET_PROJECTILE_DAMAGE).max(0.0);
         if expected_health == 0.0 {
-            assert!(zombies.is_empty(), "20 damage should kill a zombie with 20 health");
+            assert!(
+                zombies.is_empty(),
+                "20 damage should kill a zombie with 20 health"
+            );
         } else {
             assert_eq!(zombies.zombie_health(0), Some(expected_health));
         }

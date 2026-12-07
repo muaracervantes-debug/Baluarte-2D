@@ -1252,10 +1252,22 @@ impl ZombieCrowd {
         let max_y = min_y + NAV_CELL_WORLD_SIZE;
 
         let (query_min, query_max) = match face {
-            0 => (Vec2::new(min_x - FACE_DEPTH, min_y + FACE_INSET), Vec2::new(min_x, max_y - FACE_INSET)),
-            1 => (Vec2::new(max_x, min_y + FACE_INSET), Vec2::new(max_x + FACE_DEPTH, max_y - FACE_INSET)),
-            2 => (Vec2::new(min_x + FACE_INSET, min_y - FACE_DEPTH), Vec2::new(max_x - FACE_INSET, min_y)),
-            3 => (Vec2::new(min_x + FACE_INSET, max_y), Vec2::new(max_x - FACE_INSET, max_y + FACE_DEPTH)),
+            0 => (
+                Vec2::new(min_x - FACE_DEPTH, min_y + FACE_INSET),
+                Vec2::new(min_x, max_y - FACE_INSET),
+            ),
+            1 => (
+                Vec2::new(max_x, min_y + FACE_INSET),
+                Vec2::new(max_x + FACE_DEPTH, max_y - FACE_INSET),
+            ),
+            2 => (
+                Vec2::new(min_x + FACE_INSET, min_y - FACE_DEPTH),
+                Vec2::new(max_x - FACE_INSET, min_y),
+            ),
+            3 => (
+                Vec2::new(min_x + FACE_INSET, max_y),
+                Vec2::new(max_x - FACE_INSET, max_y + FACE_DEPTH),
+            ),
             _ => return 0,
         };
 
@@ -1265,18 +1277,27 @@ impl ZombieCrowd {
         let mut attackers = 0usize;
         for bucket_y in first.y..=last.y {
             for bucket_x in first.x..=last.x {
-                let Some(bucket) = self.spatial_buckets.get(&NavCell { x: bucket_x, y: bucket_y }) else {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell {
+                    x: bucket_x,
+                    y: bucket_y,
+                }) else {
                     continue;
                 };
                 for &index in bucket {
-                    if self.alive[index] == 0 { continue; }
+                    if self.alive[index] == 0 {
+                        continue;
+                    }
                     let position = self.positions[index];
-                    if position.x >= query_min.x && position.x <= query_max.x
-                        && position.y >= query_min.y && position.y <= query_max.y
+                    if position.x >= query_min.x
+                        && position.x <= query_max.x
+                        && position.y >= query_min.y
+                        && position.y <= query_max.y
                     {
                         damage = damage.saturating_add(self.strengths[index] as u16);
                         attackers += 1;
-                        if attackers == 2 { return damage; }
+                        if attackers == 2 {
+                            return damage;
+                        }
                     }
                 }
             }
@@ -1568,15 +1589,22 @@ impl ZombieCrowd {
 
         for cell_y in min_cell.y..=max_cell.y {
             for cell_x in min_cell.x..=max_cell.x {
-                let Some(bucket) = self.spatial_buckets.get(&NavCell { x: cell_x, y: cell_y }) else {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell {
+                    x: cell_x,
+                    y: cell_y,
+                }) else {
                     continue;
                 };
                 for &index in bucket {
-                    if self.alive[index] == 0 { continue; }
+                    if self.alive[index] == 0 {
+                        continue;
+                    }
                     let position = self.positions[index];
                     let t = if segment_length_squared > 0.0001 {
                         ((position - start).dot(segment) / segment_length_squared).clamp(0.0, 1.0)
-                    } else { 0.0 };
+                    } else {
+                        0.0
+                    };
                     let closest = start + segment * t;
                     let distance_squared = position.distance_squared(closest);
                     if distance_squared <= radius_squared
@@ -3457,7 +3485,9 @@ impl ZombieCrowd {
                 let intended = self.velocities[index];
                 let zombie_attempted_speed_squared =
                     (self.displacements[index] as f32 * (NAV_CELL_WORLD_SIZE / 10.0) * 0.1).powi(2);
-                let attempted_direction = if intended.length_squared() > zombie_attempted_speed_squared.max(attempted_speed_squared * 0.01) {
+                let attempted_direction = if intended.length_squared()
+                    > zombie_attempted_speed_squared.max(attempted_speed_squared * 0.01)
+                {
                     intended.normalize_or_zero()
                 } else {
                     (selected_target - position).normalize_or_zero()
@@ -5652,7 +5682,10 @@ mod tests {
         let target = crowd.positions[0];
         crowd.rebuild_spatial_hash();
 
-        assert_eq!(crowd.damage_zombie_intersecting_segment(target, target, 1.0, 20.0), Some(target));
+        assert_eq!(
+            crowd.damage_zombie_intersecting_segment(target, target, 1.0, 20.0),
+            Some(target)
+        );
         assert_eq!(crowd.zombie_health(0), Some(40.0));
         crowd.damage_zombie_intersecting_segment(target, target, 1.0, 20.0);
         assert_eq!(crowd.zombie_health(0), Some(20.0));
