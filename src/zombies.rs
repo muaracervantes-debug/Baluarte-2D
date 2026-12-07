@@ -497,7 +497,9 @@ impl SectorNavigator {
                             data.component_ids[next_index] = component_id;
                             queue.push_back(next);
                         }
-                    }                    let boundary_cells = component                        .iter()
+                    }
+                    let boundary_cells = component
+                        .iter()
                         .copied()
                         .filter(|cell| {
                             let local_x = cell.x.rem_euclid(NAV_SECTOR_SIZE);
@@ -995,8 +997,10 @@ impl PortalFlowField {
             if cost != distances[index] {
                 continue;
             }
-            let current = Self::cell_from_index(origin, index);            for (dx, dy, step_cost) in NEIGHBORS {
-                let next = NavCell {                    x: current.x + dx,
+            let current = Self::cell_from_index(origin, index);
+            for (dx, dy, step_cost) in NEIGHBORS {
+                let next = NavCell {
+                    x: current.x + dx,
                     y: current.y + dy,
                 };
                 let Some(next_index) = Self::index_in(origin, next) else {
@@ -1493,7 +1497,8 @@ impl ZombieCrowd {
                         && hit.is_none_or(|(_, best)| distance_squared < best)
                     {
                         hit = Some((index, distance_squared));
-                    }                }
+                    }
+                }
             }
         }
         let (index, _) = hit?;
@@ -1991,7 +1996,8 @@ impl ZombieCrowd {
         let cell_origin = Vec2::new(
             cell.x as f32 * NAV_CELL_WORLD_SIZE,
             cell.y as f32 * NAV_CELL_WORLD_SIZE,
-        );        let minimum_distance_squared = SPAWN_MIN_SEPARATION * SPAWN_MIN_SEPARATION;
+        );
+        let minimum_distance_squared = SPAWN_MIN_SEPARATION * SPAWN_MIN_SEPARATION;
         let center_exclusion_squared =
             SPAWN_MIN_DISTANCE_FROM_CENTER * SPAWN_MIN_DISTANCE_FROM_CENTER;
         for (offset_x, offset_y) in SPAWN_SLOT_OFFSETS {
@@ -2021,7 +2027,17 @@ impl ZombieCrowd {
             self.alive_count += 1;
             self.velocities.push(Vec2::ZERO);
             self.next_velocities.push(Vec2::ZERO);
-            self.event_steering_state.push((NavCell { x: i32::MIN, y: i32::MIN }, NavCell { x: i32::MIN, y: i32::MIN }, u64::MAX));
+            self.event_steering_state.push((
+                NavCell {
+                    x: i32::MIN,
+                    y: i32::MIN,
+                },
+                NavCell {
+                    x: i32::MIN,
+                    y: i32::MIN,
+                },
+                u64::MAX,
+            ));
             self.stuck_ticks.push(0);
             self.sleeping_until_tick.push(0);
             self.collision_due.push(0);
@@ -2322,7 +2338,8 @@ impl ZombieCrowd {
                 if self.alive[index] == 0 {
                     continue;
                 }
-                if self.behavior_config.sleep_wake_enabled && self.sleeping_until_tick[index] > tick {
+                if self.behavior_config.sleep_wake_enabled && self.sleeping_until_tick[index] > tick
+                {
                     continue;
                 }
                 if self.behavior_config.sleep_wake_enabled && self.sleeping_until_tick[index] != 0 {
@@ -2342,7 +2359,9 @@ impl ZombieCrowd {
                     );
                 if blocked {
                     self.stuck_ticks[index] = self.stuck_ticks[index].saturating_add(1);
-                    if self.stuck_ticks[index] >= threshold && self.behavior_config.sleep_wake_enabled {
+                    if self.stuck_ticks[index] >= threshold
+                        && self.behavior_config.sleep_wake_enabled
+                    {
                         let phase = if self.behavior_config.stuck_wake_staggered {
                             (index as u64) % wake_interval
                         } else {
@@ -2400,9 +2419,15 @@ impl ZombieCrowd {
                 .zip(self.event_steering_state[..zombie_count].par_chunks_mut(chunk_size))
                 .enumerate()
                 .for_each(
-                    |(chunk_index, (((velocity_chunk, due_chunk), separation_chunk), event_state_chunk))| {
+                    |(
+                        chunk_index,
+                        (((velocity_chunk, due_chunk), separation_chunk), event_state_chunk),
+                    )| {
                         let start = chunk_index * chunk_size;
-                        for (offset, (((next_velocity, due), separation_state), event_state_cache)) in velocity_chunk
+                        for (
+                            offset,
+                            (((next_velocity, due), separation_state), event_state_cache),
+                        ) in velocity_chunk
                             .iter_mut()
                             .zip(due_chunk.iter_mut())
                             .zip(separation_chunk.iter_mut())
@@ -2416,7 +2441,8 @@ impl ZombieCrowd {
                                 *due = 0;
                                 continue;
                             }
-                            if (behavior_config.stuck_sleep_enabled || behavior_config.sleep_wake_enabled)
+                            if (behavior_config.stuck_sleep_enabled
+                                || behavior_config.sleep_wake_enabled)
                                 && sleeping_until_tick[index] > tick
                             {
                                 *next_velocity = Vec2::ZERO;
@@ -2450,7 +2476,12 @@ impl ZombieCrowd {
                                     continue;
                                 }
                                 *event_state_cache = event_state;
-                            } else if !Self::should_update(index, tick, interval, behavior_config.staggered_updates_enabled) {
+                            } else if !Self::should_update(
+                                index,
+                                tick,
+                                interval,
+                                behavior_config.staggered_updates_enabled,
+                            ) {
                                 *next_velocity = velocities[index];
                                 *due = 0;
                                 continue;
@@ -2511,11 +2542,13 @@ impl ZombieCrowd {
                             let mut computed_velocity = desired * ZOMBIE_SPEED;
                             match behavior_config.solver {
                                 CrowdSolver::Steering => {
-                                    let raw_separation = Self::separation_direction_from(                                        positions,
+                                    let raw_separation = Self::separation_direction_from(
+                                        positions,
                                         spatial_buckets,
                                         index,
                                         position,
-                                        behavior_config,                                    );
+                                        behavior_config,
+                                    );
                                     let separation = if behavior_config.soft_separation {
                                         let alpha = if behavior_config.separation_smoothing <= 0.0 {
                                             1.0
@@ -2642,7 +2675,8 @@ impl ZombieCrowd {
                     continue;
                 }
                 if (behavior_config.stuck_sleep_enabled || behavior_config.sleep_wake_enabled)
-                    && self.sleeping_until_tick[index] > tick {
+                    && self.sleeping_until_tick[index] > tick
+                {
                     self.next_velocities[index] = Vec2::ZERO;
                     self.collision_due[index] = 0;
                     continue;
@@ -2674,7 +2708,12 @@ impl ZombieCrowd {
                         continue;
                     }
                     self.event_steering_state[index] = event_state;
-                } else if !Self::should_update(index, tick, interval, behavior_config.staggered_updates_enabled) {
+                } else if !Self::should_update(
+                    index,
+                    tick,
+                    interval,
+                    behavior_config.staggered_updates_enabled,
+                ) {
                     self.next_velocities[index] = self.velocities[index];
                     self.collision_due[index] = 0;
                     continue;
@@ -3017,12 +3056,14 @@ impl ZombieCrowd {
                         });
                 } else {
                     for index in 0..zombie_count {
-                        if self.alive[index] != 0 {                            self.velocities[index] = (self.positions[index]
+                        if self.alive[index] != 0 {
+                            self.velocities[index] = (self.positions[index]
                                 - self.previous_positions[index])
                                 / delta_seconds;
                         }
                     }
-                }            }
+                }
+            }
             diagnostics.collision_ms = collision_started.elapsed().as_secs_f64() * 1_000.0;
         }
         diagnostics.zombie_count = self.alive_count;
@@ -3515,13 +3556,15 @@ impl ZombieCrowd {
                 continue;
             }
             let t = numerator / denominator;
-            if denominator >= 0.0 {                right = right.min(t);
+            if denominator >= 0.0 {
+                right = right.min(t);
             } else {
                 left = left.max(t);
             }
             if left > right {
                 return false;
-            }        }
+            }
+        }
         let t = if direction_optimum {
             if optimum.dot(line.direction) > 0.0 {
                 right
@@ -4351,7 +4394,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn stuck_detection_and_sleep_wake_are_independently_configurable() {
         let mut config = CrowdBehaviorConfig::default();
@@ -4517,7 +4559,8 @@ mod tests {
 
         crowd.update(0.05, Vec2::ZERO);
 
-        assert!(            crowd.positions[0].x < start.x,
+        assert!(
+            crowd.positions[0].x < start.x,
             "zombie stopped at the old invisible arrival boundary: {:?}",
             crowd.positions[0]
         );
