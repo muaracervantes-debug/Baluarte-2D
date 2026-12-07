@@ -33,5 +33,5 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Compile all targets
         run: cargo test --all-targets --no-run
-      - name: Run library tests
-        run: cargo test --lib
+      - name: Run tests for all targets
+        run: cargo test --all-targets
