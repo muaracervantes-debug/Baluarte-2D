@@ -4764,6 +4764,36 @@ mod tests {
     }
 
     #[test]
+    fn zombie_crosses_the_only_opening_in_a_long_wall() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+
+        let start = Vec2::new(-500.0, 0.0);
+        crowd.positions[0] = start;
+        crowd.previous_positions[0] = start;
+        crowd.velocities[0] = Vec2::ZERO;
+        for wall_y in -160..=160 {
+            if !(-1..=1).contains(&wall_y) {
+                crowd.set_navigation_cell_blocked(0, wall_y, true);
+            }
+        }
+        crowd.rebuild_spatial_hash();
+
+        for _ in 0..400 {
+            crowd.update(0.05, Vec2::new(500.0, 0.0));
+        }
+
+        assert!(
+            crowd.positions[0].x > 0.0,
+            "zombie did not cross the only walkable opening: {:?}",
+            crowd.positions[0]
+        );
+        let crossed_cell = NavCell::from_world(crowd.positions[0]);
+        assert!(crowd.navigation.is_walkable(crossed_cell));
+        assert!((-1..=1).contains(&crossed_cell.y));
+    }
+
+    #[test]
     fn distant_zombie_follows_hierarchical_route_toward_the_only_wall_opening() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
