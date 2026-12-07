@@ -2367,8 +2367,7 @@ impl ZombieCrowd {
 
         // Steering decisions are staggered across ticks by stable zombie index.
         // Rayon reuses a persistent worker pool; workers write disjoint slices.
-        let parallel = zombie_count >= self.parallel_min_zombies()
-            && !self.behavior_config.event_driven_movement;
+        let parallel = zombie_count >= self.parallel_min_zombies();
         diagnostics.parallel_execution = parallel;
         let behavior_config = self.behavior_config;
         let aggregate_uic_grid = &self.aggregate_uic_grid;
@@ -2398,14 +2397,16 @@ impl ZombieCrowd {
                 .par_chunks_mut(chunk_size)
                 .zip(self.collision_due[..zombie_count].par_chunks_mut(chunk_size))
                 .zip(self.separation_memory[..zombie_count].par_chunks_mut(chunk_size))
+                .zip(self.event_steering_state[..zombie_count].par_chunks_mut(chunk_size))
                 .enumerate()
                 .for_each(
-                    |(chunk_index, ((velocity_chunk, due_chunk), separation_chunk))| {
+                    |(chunk_index, (((velocity_chunk, due_chunk), separation_chunk), event_state_chunk))| {
                         let start = chunk_index * chunk_size;
-                        for (offset, ((next_velocity, due), separation_state)) in velocity_chunk
+                        for (offset, (((next_velocity, due), separation_state), event_state_cache)) in velocity_chunk
                             .iter_mut()
                             .zip(due_chunk.iter_mut())
                             .zip(separation_chunk.iter_mut())
+                            .zip(event_state_chunk.iter_mut())
                             .enumerate()
                         {
                             let index = start + offset;
@@ -2428,7 +2429,28 @@ impl ZombieCrowd {
                             let to_target = zombie_target - position;
                             let distance_squared = to_target.length_squared();
                             let interval = Self::update_interval(distance_squared);
-                            if !Self::should_update(index, tick, interval, behavior_config.staggered_updates_enabled) {
+                            if behavior_config.event_driven_movement {
+                                let event_state = (
+                                    NavCell::from_world(position),
+                                    NavCell::from_world(zombie_target),
+                                    navigation.revision,
+                                );
+                                if *event_state_cache == event_state {
+                                    *next_velocity = velocities[index];
+                                    *due = u8::from(behavior_config.collision_enabled);
+                                    continue;
+                                }
+                                // When both features are enabled, stagger only the event-triggered
+                                // recomputation; do not consume the event until it is processed.
+                                if behavior_config.staggered_updates_enabled
+                                    && !Self::should_update(index, tick, interval, true)
+                                {
+                                    *next_velocity = velocities[index];
+                                    *due = u8::from(behavior_config.collision_enabled);
+                                    continue;
+                                }
+                                *event_state_cache = event_state;
+                            } else if !Self::should_update(index, tick, interval, behavior_config.staggered_updates_enabled) {
                                 *next_velocity = velocities[index];
                                 *due = 0;
                                 continue;
@@ -2639,12 +2661,20 @@ impl ZombieCrowd {
                     );
                     if self.event_steering_state[index] == event_state {
                         self.next_velocities[index] = self.velocities[index];
-                        self.collision_due[index] = 0;
+                        self.collision_due[index] = u8::from(behavior_config.collision_enabled);
+                        continue;
+                    }
+                    // Combined mode staggers event-triggered steering recomputations.
+                    // The cache is updated only after the scheduled recomputation runs.
+                    if behavior_config.staggered_updates_enabled
+                        && !Self::should_update(index, tick, interval, true)
+                    {
+                        self.next_velocities[index] = self.velocities[index];
+                        self.collision_due[index] = u8::from(behavior_config.collision_enabled);
                         continue;
                     }
                     self.event_steering_state[index] = event_state;
-                }
-                if !behavior_config.event_driven_movement && !Self::should_update(index, tick, interval, behavior_config.staggered_updates_enabled) {
+                } else if !Self::should_update(index, tick, interval, behavior_config.staggered_updates_enabled) {
                     self.next_velocities[index] = self.velocities[index];
                     self.collision_due[index] = 0;
                     continue;
