@@ -1581,9 +1581,12 @@ impl ZombieCrowd {
                 self.stuck_ticks[write] = self.stuck_ticks[read];
                 self.sleeping_until_tick[write] = self.sleeping_until_tick[read];
                 self.collision_freeze_sleeping[write] = self.collision_freeze_sleeping[read];
-                self.collision_freeze_blocked_seconds[write] = self.collision_freeze_blocked_seconds[read];
-                self.collision_freeze_last_check_position[write] = self.collision_freeze_last_check_position[read];
-                self.collision_freeze_last_check_tick[write] = self.collision_freeze_last_check_tick[read];
+                self.collision_freeze_blocked_seconds[write] =
+                    self.collision_freeze_blocked_seconds[read];
+                self.collision_freeze_last_check_position[write] =
+                    self.collision_freeze_last_check_position[read];
+                self.collision_freeze_last_check_tick[write] =
+                    self.collision_freeze_last_check_tick[read];
                 self.collision_freeze_cooldown_until[write] =
                     self.collision_freeze_cooldown_until[read];
                 self.collision_due[write] = self.collision_due[read];
@@ -1959,9 +1962,12 @@ impl ZombieCrowd {
         self.stuck_ticks.try_reserve(requested)?;
         self.sleeping_until_tick.try_reserve(requested)?;
         self.collision_freeze_sleeping.try_reserve(requested)?;
-        self.collision_freeze_blocked_seconds.try_reserve(requested)?;
-        self.collision_freeze_last_check_position.try_reserve(requested)?;
-        self.collision_freeze_last_check_tick.try_reserve(requested)?;
+        self.collision_freeze_blocked_seconds
+            .try_reserve(requested)?;
+        self.collision_freeze_last_check_position
+            .try_reserve(requested)?;
+        self.collision_freeze_last_check_tick
+            .try_reserve(requested)?;
         self.collision_freeze_cooldown_until
             .try_reserve(requested)?;
         self.collision_due.try_reserve(requested)?;
@@ -2115,7 +2121,8 @@ impl ZombieCrowd {
             self.collision_freeze_sleeping.push(0);
             self.collision_freeze_blocked_seconds.push(0.0);
             self.collision_freeze_last_check_position.push(position);
-            self.collision_freeze_last_check_tick.push(self.simulation_tick);
+            self.collision_freeze_last_check_tick
+                .push(self.simulation_tick);
             self.collision_freeze_cooldown_until.push(0);
             self.collision_due.push(0);
 
@@ -3314,8 +3321,12 @@ impl ZombieCrowd {
             let attempted_speed_squared = (ZOMBIE_SPEED * 0.1).powi(2);
             let sleep_after_seconds = behavior_config.collision_freeze_stuck_ticks as f32 * 0.05;
             for index in 0..zombie_count {
-                if self.alive[index] == 0 || self.collision_freeze_sleeping[index] != 0
-                    || self.collision_due[index] == 0 { continue; }
+                if self.alive[index] == 0
+                    || self.collision_freeze_sleeping[index] != 0
+                    || self.collision_due[index] == 0
+                {
+                    continue;
+                }
 
                 let position = self.positions[index];
                 let (selected_target, _) =
@@ -3328,7 +3339,9 @@ impl ZombieCrowd {
                 } else {
                     (selected_target - position).normalize_or_zero()
                 };
-                let elapsed_ticks = tick.saturating_sub(self.collision_freeze_last_check_tick[index]).max(1);
+                let elapsed_ticks = tick
+                    .saturating_sub(self.collision_freeze_last_check_tick[index])
+                    .max(1);
                 let elapsed_seconds = delta_seconds * elapsed_ticks as f32;
                 let displacement = position - self.collision_freeze_last_check_position[index];
                 self.collision_freeze_last_check_position[index] = position;
@@ -3349,27 +3362,49 @@ impl ZombieCrowd {
                 let mut stationary_neighbors = 0usize;
                 'neighbor_scan: for offset_y in -1..=1 {
                     for offset_x in -1..=1 {
-                        let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
-                        let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else { continue; };
+                        let neighbor_cell = NavCell {
+                            x: cell.x + offset_x,
+                            y: cell.y + offset_y,
+                        };
+                        let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else {
+                            continue;
+                        };
                         let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
-                        let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                        let start = Self::neighbor_sample_start(
+                            index,
+                            cell,
+                            offset_x,
+                            offset_y,
+                            bucket.len(),
+                        );
                         for candidate in 0..count {
-                            let bucket_offset = (start + candidate * bucket.len() / count) % bucket.len();
+                            let bucket_offset =
+                                (start + candidate * bucket.len() / count) % bucket.len();
                             let other = bucket[bucket_offset];
-                            if other == index || self.alive[other] == 0
-                                || position.distance_squared(self.positions[other]) >= radius_squared
-                            { continue; }
+                            if other == index
+                                || self.alive[other] == 0
+                                || position.distance_squared(self.positions[other])
+                                    >= radius_squared
+                            {
+                                continue;
+                            }
                             close_neighbors += 1;
-                            if self.positions[other].distance_squared(self.previous_positions[other]) <= 0.0625 {
+                            if self.positions[other]
+                                .distance_squared(self.previous_positions[other])
+                                <= 0.0625
+                            {
                                 stationary_neighbors += 1;
                             }
-                            if close_neighbors >= 4 { break 'neighbor_scan; }
+                            if close_neighbors >= 4 {
+                                break 'neighbor_scan;
+                            }
                         }
                     }
                 }
                 let blocked_by_crowd = close_neighbors >= 2 && stationary_neighbors >= 1;
                 let made_forward_progress = projected_progress > progress_epsilon;
-                let persistently_blocked = !made_forward_progress && (blocked_by_wall || blocked_by_crowd);
+                let persistently_blocked =
+                    !made_forward_progress && (blocked_by_wall || blocked_by_crowd);
 
                 if persistently_blocked && tick >= self.collision_freeze_cooldown_until[index] {
                     self.collision_freeze_blocked_seconds[index] += elapsed_seconds;
