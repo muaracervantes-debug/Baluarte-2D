@@ -1,0 +1,30 @@
+name: Collision Freeze - Validation and Benchmark
+
+on:
+  push:
+    branches:
+      - feat/collision-freeze-sleep-wake
+    paths:
+      - src/zombies.rs
+      - src/bin/collision_freeze_benchmark.rs
+      - .github/workflows/collision-freeze.yml
+      - Cargo.toml
+      - Cargo.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Compile and run Rust tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compile all targets
+        run: cargo test --all-targets --no-run
+      - name: Run all tests
+        run: cargo test --all-targets
