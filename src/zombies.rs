@@ -2574,6 +2574,7 @@ impl ZombieCrowd {
         let velocities = &self.velocities;
         let alive = &self.alive;
         let sleeping_until_tick = &self.sleeping_until_tick;
+        let collision_freeze_sleeping = &self.collision_freeze_sleeping;
         // Build once per update after all LRU promotions/insertions. Steering
         // then resolves each zombie's portal field in O(1), not by scanning the LRU.
         fill_portal_flow_field_lookup(
@@ -3172,7 +3173,7 @@ impl ZombieCrowd {
                         spatial_started.elapsed().as_secs_f64() * 1_000.0;
                 }
                 let alive = &self.alive;
-                let collision_freeze_sleeping = &self.collision_freeze_sleeping;
+                let collision_sleeping_state = &self.collision_freeze_sleeping;
                 let positions = &self.positions;
                 let spatial_buckets = &self.spatial_buckets;
                 let collision_due = &self.collision_due;
@@ -3190,7 +3191,7 @@ impl ZombieCrowd {
                                 let index = start + offset;
                                 *correction = if alive[index] != 0
                                     && !(behavior_config.collision_freeze_enabled
-                                        && collision_freeze_sleeping[index] != 0)
+                                        && collision_sleeping_state[index] != 0)
                                     && (pbd_solver || collision_due[index] != 0)
                                 {
                                     Self::collision_correction_from(
@@ -3240,7 +3241,7 @@ impl ZombieCrowd {
                     for index in 0..zombie_count {
                         if self.alive[index] == 0
                             || (behavior_config.collision_freeze_enabled
-                                && self.collision_freeze_sleeping[index] != 0)
+                                && self.collision_sleeping_state[index] != 0)
                         {
                             continue;
                         }
