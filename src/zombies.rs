@@ -2048,17 +2048,27 @@ impl ZombieCrowd {
         let mut close_neighbors = 0usize;
         for offset_y in -1..=1 {
             for offset_x in -1..=1 {
-                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
-                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else { continue; };
+                let neighbor_cell = NavCell {
+                    x: cell.x + offset_x,
+                    y: cell.y + offset_y,
+                };
+                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else {
+                    continue;
+                };
                 let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
-                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                let start =
+                    Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
                 for candidate in 0..count {
                     let bucket_offset = (start + candidate * bucket.len() / count) % bucket.len();
                     let other = bucket[bucket_offset];
-                    if other == index || alive[other] == 0 { continue; }
+                    if other == index || alive[other] == 0 {
+                        continue;
+                    }
                     if position.distance_squared(positions[other]) < radius_squared {
                         close_neighbors += 1;
-                        if close_neighbors >= 2 { return true; }
+                        if close_neighbors >= 2 {
+                            return true;
+                        }
                     }
                 }
             }
@@ -2238,7 +2248,7 @@ impl ZombieCrowd {
             diagnostics.distinct_portal_count = portal_targets.len();
         }
 
-                // Optional congestion sleeping is deliberately benchmark-only by default.
+        // Optional congestion sleeping is deliberately benchmark-only by default.
         // Detection is a cheap bounded neighborhood check; sleeping zombies remain
         // in the spatial hash and are periodically reactivated with stable phase offsets.
         if self.behavior_config.stuck_sleep_enabled {
@@ -2247,14 +2257,19 @@ impl ZombieCrowd {
             let threshold = self.behavior_config.stuck_sleep_threshold_ticks as u8;
             let mut wakeups = 0usize;
             for index in 0..zombie_count {
-                if self.alive[index] == 0 { continue; }
-                if self.sleeping_until_tick[index] > tick { continue; }
+                if self.alive[index] == 0 {
+                    continue;
+                }
+                if self.sleeping_until_tick[index] > tick {
+                    continue;
+                }
                 if self.sleeping_until_tick[index] != 0 {
                     self.sleeping_until_tick[index] = 0;
                     self.stuck_ticks[index] = 0;
                     wakeups += 1;
                 }
-                let blocked = self.velocities[index].length_squared() < (ZOMBIE_SPEED * 0.1).powi(2)
+                let blocked = self.velocities[index].length_squared()
+                    < (ZOMBIE_SPEED * 0.1).powi(2)
                     && self.has_crowd_blocking_neighbors(
                         &self.positions,
                         &self.alive,
@@ -2279,7 +2294,9 @@ impl ZombieCrowd {
                 }
             }
             diagnostics.wakeups_this_update = wakeups;
-            diagnostics.sleeping_zombies = self.sleeping_until_tick.iter()
+            diagnostics.sleeping_zombies = self
+                .sleeping_until_tick
+                .iter()
                 .enumerate()
                 .filter(|(index, until)| self.alive[*index] != 0 && **until > tick)
                 .count();
@@ -2335,7 +2352,9 @@ impl ZombieCrowd {
                                 *due = 0;
                                 continue;
                             }
-                            if behavior_config.stuck_sleep_enabled && sleeping_until_tick[index] > tick {
+                            if behavior_config.stuck_sleep_enabled
+                                && sleeping_until_tick[index] > tick
+                            {
                                 *next_velocity = Vec2::ZERO;
                                 *due = 0;
                                 continue;
@@ -2704,7 +2723,10 @@ impl ZombieCrowd {
 
         diagnostics.steering_ms = steering_started.elapsed().as_secs_f64() * 1_000.0;
         if behavior_config.stuck_sleep_enabled {
-            diagnostics.sleeping_zombies = self.sleeping_until_tick.iter().enumerate()
+            diagnostics.sleeping_zombies = self
+                .sleeping_until_tick
+                .iter()
+                .enumerate()
                 .filter(|(index, until)| self.alive[*index] != 0 && **until > tick)
                 .count();
         }
