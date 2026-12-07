@@ -109,8 +109,18 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     let mut frozen = current;
     frozen.collision_freeze_enabled = true;
     vec![
-        BehaviorCase { id: "current_steering", name: "Steering atual + colisões sólidas", purpose: "Referência A: Steering, Spatial Hash e colisões sólidas.", config: current },
-        BehaviorCase { id: "collision_freeze", name: "Steering atual + Collision Freeze", purpose: "Configuração B: idêntica à referência, adicionando somente Collision Freeze.", config: frozen },
+        BehaviorCase {
+            id: "current_steering",
+            name: "Steering atual + colisões sólidas",
+            purpose: "Referência A: Steering, Spatial Hash e colisões sólidas.",
+            config: current,
+        },
+        BehaviorCase {
+            id: "collision_freeze",
+            name: "Steering atual + Collision Freeze",
+            purpose: "Configuração B: idêntica à referência, adicionando somente Collision Freeze.",
+            config: frozen,
+        },
     ]
 }
 
@@ -259,13 +269,33 @@ fn percentile(sorted: &[f64], fraction: f64) -> f64 {
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct FpsSummary { samples: usize, mean_fps: f64, median_fps: f64, p95_fps: f64, p05_fps: f64 }
+struct FpsSummary {
+    samples: usize,
+    mean_fps: f64,
+    median_fps: f64,
+    p95_fps: f64,
+    p05_fps: f64,
+}
 impl FpsSummary {
     fn from_update_ms(values: &[f64]) -> Self {
         let mut fps: Vec<f64> = values.iter().map(|ms| 1_000.0 / ms.max(0.001)).collect();
         fps.sort_by(f64::total_cmp);
-        if fps.is_empty() { return Self { samples: 0, mean_fps: 0.0, median_fps: 0.0, p95_fps: 0.0, p05_fps: 0.0 }; }
-        Self { samples: fps.len(), mean_fps: fps.iter().sum::<f64>() / fps.len() as f64, median_fps: percentile(&fps, 0.50), p95_fps: percentile(&fps, 0.95), p05_fps: percentile(&fps, 0.05) }
+        if fps.is_empty() {
+            return Self {
+                samples: 0,
+                mean_fps: 0.0,
+                median_fps: 0.0,
+                p95_fps: 0.0,
+                p05_fps: 0.0,
+            };
+        }
+        Self {
+            samples: fps.len(),
+            mean_fps: fps.iter().sum::<f64>() / fps.len() as f64,
+            median_fps: percentile(&fps, 0.50),
+            p95_fps: percentile(&fps, 0.95),
+            p05_fps: percentile(&fps, 0.05),
+        }
     }
 }
 
@@ -581,7 +611,9 @@ fn run_case(
     for frame in 0..measured_frames {
         let update_started = Instant::now();
         crowd.update(FIXED_STEP_SECONDS, target);
-        if matches!(scenario, Scenario::CompactDeaths) && (frame + 1) % 5 == 0 { let _ = crowd.kill_nearest_zombie_in_range(spawn_center, 256.0); }
+        if matches!(scenario, Scenario::CompactDeaths) && (frame + 1) % 5 == 0 {
+            let _ = crowd.kill_nearest_zombie_in_range(spawn_center, 256.0);
+        }
         let wall_update_ms = update_started.elapsed().as_secs_f64() * 1_000.0;
         let frame_diagnostics = crowd.diagnostics();
 
