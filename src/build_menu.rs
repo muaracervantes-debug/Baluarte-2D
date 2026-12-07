@@ -83,8 +83,8 @@ impl BuildingKind {
 
     pub const fn max_health(self) -> u16 {
         match self {
-            Self::Wall => 100,
-            Self::Turret => 50,
+            Self::Wall => 1000,
+            Self::Turret => 500,
             Self::Alarm => 10,
             Self::Mineradora => 100,
         }
@@ -246,6 +246,8 @@ pub struct BuildMenu {
     selected: Option<BuildingKind>,
     cursor_position: Vec2,
     structures: HashMap<GridCell, PlacedStructure>,
+    /// Turrets mounted on top of wall cells; they do not reserve or unblock navigation cells.
+    mounted_turrets: HashMap<GridCell, PlacedStructure>,
     occupied_cells: HashMap<GridCell, GridCell>,
     projectiles: Vec<TurretProjectile>,
 }
@@ -270,6 +272,7 @@ impl BuildMenu {
     pub fn structures(&self) -> impl Iterator<Item = (GridCell, PlacedStructure)> + '_ {
         self.structures
             .iter()
+            .chain(self.mounted_turrets.iter())
             .map(|(&cell, &structure)| (cell, structure))
     }
 
@@ -328,6 +331,13 @@ impl BuildMenu {
         }
 
         let cell = self.cell_under_cursor(viewport, camera);
+
+        // A turret mounted on a wall is a separate layer. Remove it first so a
+        // click on the same tile does not accidentally dismantle the wall below.
+        if self.mounted_turrets.remove(&cell).is_some() {
+            return BuildMenuAction::RemoveStructure(BuildingKind::Turret, cell);
+        }
+
         let Some(anchor) = self.occupied_cells.get(&cell).copied() else {
             return BuildMenuAction::None;
         };
@@ -337,6 +347,7 @@ impl BuildMenu {
 
         for occupied in structure.kind.footprint_cells(anchor) {
             self.occupied_cells.remove(&occupied);
+            self.mounted_turrets.remove(&occupied);
         }
         BuildMenuAction::RemoveStructure(structure.kind, anchor)
     }
@@ -352,19 +363,42 @@ impl BuildMenu {
     }
 
     pub fn can_place(&self, kind: BuildingKind, anchor: GridCell) -> bool {
+        if kind == BuildingKind::Turret {
+            if self.mounted_turrets.contains_key(&anchor) {
+                return false;
+            }
+            return match self.occupied_cells.get(&anchor) {
+                // A turret may be mounted on any one of the four cells of a wall.
+                Some(wall_anchor) => self.structures.get(wall_anchor)
+                    .is_some_and(|structure| structure.kind == BuildingKind::Wall),
+                None => true,
+            };
+        }
+
         kind.footprint_cells(anchor)
             .iter()
             .all(|cell| !self.occupied_cells.contains_key(cell))
+    }
+
+    /// True when the cell has a wall beneath a mounted turret.
+    pub fn is_turret_mounted(&self, cell: GridCell) -> bool {
+        self.mounted_turrets.contains_key(&cell)
     }
 
     pub fn is_cell_occupied(&self, cell: GridCell) -> bool {
         self.occupied_cells.contains_key(&cell)
     }
 
-    /// Inserts a structure and reserves every cell in its footprint.
+    /// Inserts a structure and reserves every cell in its footprint. A turret
+    /// placed on a wall is stored as an overlay and leaves wall navigation intact.
     pub fn add_structure(&mut self, kind: BuildingKind, anchor: GridCell) -> bool {
         if !self.can_place(kind, anchor) {
             return false;
+        }
+
+        if kind == BuildingKind::Turret && self.occupied_cells.contains_key(&anchor) {
+            self.mounted_turrets.insert(anchor, PlacedStructure::new(kind));
+            return true;
         }
 
         for cell in kind.footprint_cells(anchor) {
@@ -386,6 +420,7 @@ impl BuildMenu {
     pub fn zombie_attraction_targets(&self) -> Vec<(Vec2, f32, u8)> {
         self.structures
             .iter()
+            .chain(self.mounted_turrets.iter())
             .map(|(&anchor, structure)| {
                 let (radius, priority) = match structure.kind {
                     BuildingKind::Alarm => (NAV_CELL_WORLD_SIZE * 64.0, 2),
@@ -480,7 +515,7 @@ impl BuildMenu {
         let range = TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE;
         let mut spawned = Vec::new();
 
-        for (&anchor, structure) in &mut self.structures {
+        for (&anchor, structure) in self.structures.iter_mut().chain(self.mounted_turrets.iter_mut()) {
             if structure.kind != BuildingKind::Turret {
                 continue;
             }
@@ -713,10 +748,56 @@ mod tests {
 
     #[test]
     fn structure_health_values_match_their_types() {
-        assert_eq!(BuildingKind::Wall.max_health(), 100);
-        assert_eq!(BuildingKind::Turret.max_health(), 50);
+        assert_eq!(BuildingKind::Wall.max_health(), 1000);
+        assert_eq!(BuildingKind::Turret.max_health(), 500);
         assert_eq!(BuildingKind::Alarm.max_health(), 10);
     }
+    #[test]
+    fn turret_can_be_mounted_on_any_wall_cell_without_changing_wall_occupancy() {
+        let mut menu = BuildMenu::default();
+        let wall = GridCell::new(4, 7);
+        assert!(menu.add_structure(BuildingKind::Wall, wall));
+
+        let mount = GridCell::new(5, 8);
+        assert!(menu.can_place(BuildingKind::Turret, mount));
+        assert!(menu.add_structure(BuildingKind::Turret, mount));
+        assert!(menu.is_cell_occupied(mount));
+        assert!(menu.is_turret_mounted(mount));
+        assert_eq!(menu.structures().count(), 2);
+        assert!(!menu.can_place(BuildingKind::Turret, mount));
+        assert!(!menu.can_place(BuildingKind::Wall, GridCell::new(6, 8)));
+    }
+
+    #[test]
+    fn removing_mounted_turret_keeps_wall_and_wall_removal_cleans_overlays() {
+        let viewport = Vec2::new(1280.0, 720.0);
+        let camera = Camera::default();
+        let mut menu = BuildMenu::default();
+        let wall = GridCell::new(0, 0);
+        let mount = GridCell::new(1, 1);
+        assert!(menu.add_structure(BuildingKind::Wall, wall));
+        assert!(menu.add_structure(BuildingKind::Turret, mount));
+
+        // Use a world-to-screen cursor at the mounted tile center.
+        let world = Vec2::new((mount.x as f32 + 0.5) * NAV_CELL_WORLD_SIZE,
+                              (mount.y as f32 + 0.5) * NAV_CELL_WORLD_SIZE);
+        menu.set_cursor_position(camera.world_to_screen(world, viewport));
+        assert_eq!(menu.left_click(viewport, &camera),
+                   BuildMenuAction::RemoveStructure(BuildingKind::Turret, mount));
+        assert!(menu.is_cell_occupied(mount));
+        assert_eq!(menu.structures().count(), 1);
+
+        // Removing the wall footprint also clears any remaining mounted turrets.
+        assert!(menu.add_structure(BuildingKind::Turret, mount));
+        let world = Vec2::new((wall.x as f32 + 0.5) * NAV_CELL_WORLD_SIZE,
+                              (wall.y as f32 + 0.5) * NAV_CELL_WORLD_SIZE);
+        menu.set_cursor_position(camera.world_to_screen(world, viewport));
+        assert_eq!(menu.left_click(viewport, &camera),
+                   BuildMenuAction::RemoveStructure(BuildingKind::Wall, wall));
+        assert_eq!(menu.structures().count(), 0);
+        assert!(!menu.is_cell_occupied(mount));
+    }
+
     #[test]
     fn alarm_is_one_cell_and_has_ten_health() {
         assert_eq!(BuildingKind::Alarm.footprint_size(), 1);
