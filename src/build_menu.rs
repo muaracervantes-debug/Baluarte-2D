@@ -83,8 +83,8 @@ impl BuildingKind {
 
     pub const fn max_health(self) -> u16 {
         match self {
-            Self::Wall => 100,
-            Self::Turret => 50,
+            Self::Wall => 1000,
+            Self::Turret => 500,
             Self::Alarm => 10,
             Self::Mineradora => 100,
         }
@@ -120,6 +120,7 @@ pub const TURRET_RANGE_BLOCKS: f32 = 16.0;
 pub const TURRET_FIRE_INTERVAL_SECONDS: f32 = 0.5;
 pub const TURRET_PROJECTILE_SPEED: f32 = 720.0;
 pub const TURRET_PROJECTILE_HIT_RADIUS: f32 = 10.0;
+pub const TURRET_PROJECTILE_DAMAGE: f32 = 20.0;
 pub const TURRET_PROJECTILE_SIZE: f32 = 7.0;
 const TURRET_PROJECTILE_MAX_AGE_SECONDS: f32 = 0.85;
 const TURRET_AIM_SPREAD_RADIANS: f32 = 0.045;
@@ -245,6 +246,8 @@ pub struct BuildMenu {
     selected: Option<BuildingKind>,
     cursor_position: Vec2,
     structures: HashMap<GridCell, PlacedStructure>,
+    /// Turrets mounted on top of wall cells; they do not reserve or unblock navigation cells.
+    mounted_turrets: HashMap<GridCell, PlacedStructure>,
     occupied_cells: HashMap<GridCell, GridCell>,
     projectiles: Vec<TurretProjectile>,
 }
@@ -269,6 +272,7 @@ impl BuildMenu {
     pub fn structures(&self) -> impl Iterator<Item = (GridCell, PlacedStructure)> + '_ {
         self.structures
             .iter()
+            .chain(self.mounted_turrets.iter())
             .map(|(&cell, &structure)| (cell, structure))
     }
 
@@ -327,6 +331,13 @@ impl BuildMenu {
         }
 
         let cell = self.cell_under_cursor(viewport, camera);
+
+        // A turret mounted on a wall is a separate layer. Remove it first so a
+        // click on the same tile does not accidentally dismantle the wall below.
+        if self.mounted_turrets.remove(&cell).is_some() {
+            return BuildMenuAction::RemoveStructure(BuildingKind::Turret, cell);
+        }
+
         let Some(anchor) = self.occupied_cells.get(&cell).copied() else {
             return BuildMenuAction::None;
         };
@@ -336,6 +347,7 @@ impl BuildMenu {
 
         for occupied in structure.kind.footprint_cells(anchor) {
             self.occupied_cells.remove(&occupied);
+            self.mounted_turrets.remove(&occupied);
         }
         BuildMenuAction::RemoveStructure(structure.kind, anchor)
     }
@@ -351,19 +363,45 @@ impl BuildMenu {
     }
 
     pub fn can_place(&self, kind: BuildingKind, anchor: GridCell) -> bool {
+        if kind == BuildingKind::Turret {
+            if self.mounted_turrets.contains_key(&anchor) {
+                return false;
+            }
+            return match self.occupied_cells.get(&anchor) {
+                // A turret may be mounted on any one of the four cells of a wall.
+                Some(wall_anchor) => self
+                    .structures
+                    .get(wall_anchor)
+                    .is_some_and(|structure| structure.kind == BuildingKind::Wall),
+                None => true,
+            };
+        }
+
         kind.footprint_cells(anchor)
             .iter()
             .all(|cell| !self.occupied_cells.contains_key(cell))
+    }
+
+    /// True when the cell has a wall beneath a mounted turret.
+    pub fn is_turret_mounted(&self, cell: GridCell) -> bool {
+        self.mounted_turrets.contains_key(&cell)
     }
 
     pub fn is_cell_occupied(&self, cell: GridCell) -> bool {
         self.occupied_cells.contains_key(&cell)
     }
 
-    /// Inserts a structure and reserves every cell in its footprint.
+    /// Inserts a structure and reserves every cell in its footprint. A turret
+    /// placed on a wall is stored as an overlay and leaves wall navigation intact.
     pub fn add_structure(&mut self, kind: BuildingKind, anchor: GridCell) -> bool {
         if !self.can_place(kind, anchor) {
             return false;
+        }
+
+        if kind == BuildingKind::Turret && self.occupied_cells.contains_key(&anchor) {
+            self.mounted_turrets
+                .insert(anchor, PlacedStructure::new(kind));
+            return true;
         }
 
         for cell in kind.footprint_cells(anchor) {
@@ -385,6 +423,7 @@ impl BuildMenu {
     pub fn zombie_attraction_targets(&self) -> Vec<(Vec2, f32, u8)> {
         self.structures
             .iter()
+            .chain(self.mounted_turrets.iter())
             .map(|(&anchor, structure)| {
                 let (radius, priority) = match structure.kind {
                     BuildingKind::Alarm => (NAV_CELL_WORLD_SIZE * 64.0, 2),
@@ -431,8 +470,8 @@ impl BuildMenu {
         produced
     }
 
-    /// Zombies deal one damage each per second while assigned to an exposed
-    /// block face. Each individual face is limited to two attackers.
+    /// Each zombie contributes its rolled strength once per second while attacking
+    /// an exposed block face. Each individual face is limited to two attackers.
     pub fn update_zombie_attacks(
         &mut self,
         delta_seconds: f32,
@@ -449,9 +488,8 @@ impl BuildMenu {
             let mut damage = 0u16;
             for cell in structure.kind.footprint_cells(anchor) {
                 for face in 0..4 {
-                    damage = damage.saturating_add(
-                        zombies.zombie_attackers_on_face(cell.x, cell.y, face) as u16,
-                    );
+                    damage = damage
+                        .saturating_add(zombies.zombie_attack_damage_on_face(cell.x, cell.y, face));
                 }
             }
             if damage > 0 {
@@ -467,6 +505,8 @@ impl BuildMenu {
             self.structures.remove(&anchor);
             for cell in kind.footprint_cells(anchor) {
                 self.occupied_cells.remove(&cell);
+                // Mounted turrets are attached to the wall and are destroyed with it.
+                self.mounted_turrets.remove(&cell);
             }
         }
         destroyed
@@ -480,7 +520,11 @@ impl BuildMenu {
         let range = TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE;
         let mut spawned = Vec::new();
 
-        for (&anchor, structure) in &mut self.structures {
+        for (&anchor, structure) in self
+            .structures
+            .iter_mut()
+            .chain(self.mounted_turrets.iter_mut())
+        {
             if structure.kind != BuildingKind::Turret {
                 continue;
             }
@@ -520,10 +564,11 @@ impl BuildMenu {
         for read in 0..self.projectiles.len() {
             let mut projectile = self.projectiles[read];
             let next_position = projectile.position + projectile.velocity * delta;
-            let hit = zombies.kill_zombie_intersecting_segment(
+            let hit = zombies.damage_zombie_intersecting_segment(
                 projectile.position,
                 next_position,
                 TURRET_PROJECTILE_HIT_RADIUS,
+                TURRET_PROJECTILE_DAMAGE,
             );
             if hit.is_some() {
                 continue;
@@ -712,10 +757,58 @@ mod tests {
 
     #[test]
     fn structure_health_values_match_their_types() {
-        assert_eq!(BuildingKind::Wall.max_health(), 100);
-        assert_eq!(BuildingKind::Turret.max_health(), 50);
+        assert_eq!(BuildingKind::Wall.max_health(), 1000);
+        assert_eq!(BuildingKind::Turret.max_health(), 500);
         assert_eq!(BuildingKind::Alarm.max_health(), 10);
     }
+    #[test]
+    fn turret_can_be_mounted_on_any_wall_cell_without_changing_wall_occupancy() {
+        let mut menu = BuildMenu::default();
+        let wall = GridCell::new(4, 7);
+        assert!(menu.add_structure(BuildingKind::Wall, wall));
+
+        let mount = GridCell::new(5, 8);
+        assert!(menu.can_place(BuildingKind::Turret, mount));
+        assert!(menu.add_structure(BuildingKind::Turret, mount));
+        assert!(menu.is_cell_occupied(mount));
+        assert!(menu.is_turret_mounted(mount));
+        assert_eq!(menu.structures().count(), 2);
+        assert!(!menu.can_place(BuildingKind::Turret, mount));
+        assert!(!menu.can_place(BuildingKind::Wall, GridCell::new(5, 7)));
+    }
+
+    #[test]
+    fn removing_mounted_turret_keeps_wall_and_wall_removal_cleans_overlays() {
+        let viewport = Vec2::new(1280.0, 720.0);
+        let camera = Camera::default();
+        let mut menu = BuildMenu::default();
+        let wall = GridCell::new(0, 0);
+        let mount = GridCell::new(1, 1);
+        assert!(menu.add_structure(BuildingKind::Wall, wall));
+        assert!(menu.add_structure(BuildingKind::Turret, mount));
+
+        // Use a world-to-screen cursor at the mounted tile center.
+        let world = mount.world_center();
+        menu.set_cursor_position(viewport * 0.5 + Vec2::new(world.x, -world.y));
+        assert_eq!(
+            menu.left_click(viewport, &camera),
+            BuildMenuAction::RemoveStructure(BuildingKind::Turret, mount)
+        );
+        assert!(menu.is_cell_occupied(mount));
+        assert_eq!(menu.structures().count(), 1);
+
+        // Removing the wall footprint also clears any remaining mounted turrets.
+        assert!(menu.add_structure(BuildingKind::Turret, mount));
+        let world = wall.world_center();
+        menu.set_cursor_position(viewport * 0.5 + Vec2::new(world.x, -world.y));
+        assert_eq!(
+            menu.left_click(viewport, &camera),
+            BuildMenuAction::RemoveStructure(BuildingKind::Wall, wall)
+        );
+        assert_eq!(menu.structures().count(), 0);
+        assert!(!menu.is_cell_occupied(mount));
+    }
+
     #[test]
     fn alarm_is_one_cell_and_has_ten_health() {
         assert_eq!(BuildingKind::Alarm.footprint_size(), 1);
@@ -765,6 +858,32 @@ mod tests {
             "the target must survive until the bullet reaches it"
         );
         assert_eq!(menu.projectiles().len(), 1);
+    }
+
+    #[test]
+    fn turret_projectile_deals_twenty_damage_per_hit() {
+        let mut menu = BuildMenu::default();
+        let mut zombies = ZombieCrowd::default();
+        zombies.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        let initial_health = zombies.zombie_health(0).unwrap();
+        assert!(menu.add_structure(BuildingKind::Turret, GridCell::new(0, 0)));
+
+        for _ in 0..9 {
+            menu.update_turrets(0.05, &mut zombies);
+            if zombies.zombie_health(0) != Some(initial_health) {
+                break;
+            }
+        }
+
+        let expected_health = (initial_health - TURRET_PROJECTILE_DAMAGE).max(0.0);
+        if expected_health == 0.0 {
+            assert!(
+                zombies.is_empty(),
+                "20 damage should kill a zombie with 20 health"
+            );
+        } else {
+            assert_eq!(zombies.zombie_health(0), Some(expected_health));
+        }
     }
 
     #[test]

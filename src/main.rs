@@ -562,9 +562,12 @@ impl App {
                         spent,
                         "resources changed between recipe check and deduction"
                     );
-                    for cell in footprint {
-                        self.zombies
-                            .set_navigation_cell_blocked(cell.x, cell.y, true);
+                    if !(kind == BuildingKind::Turret && self.build_menu.is_turret_mounted(anchor))
+                    {
+                        for cell in footprint {
+                            self.zombies
+                                .set_navigation_cell_blocked(cell.x, cell.y, true);
+                        }
                     }
                     log::info!(
                         "{:?} placed at ({}, {}) with {}x{} footprint.",
@@ -577,9 +580,13 @@ impl App {
                 }
             }
             BuildMenuAction::RemoveStructure(kind, anchor) => {
-                for cell in kind.footprint_cells(anchor) {
-                    self.zombies
-                        .set_navigation_cell_blocked(cell.x, cell.y, false);
+                // Removing a turret mounted on a wall must leave the wall's
+                // navigation cells blocked. Removing a wall still unblocks its full footprint.
+                if !(kind == BuildingKind::Turret && self.build_menu.is_cell_occupied(anchor)) {
+                    for cell in kind.footprint_cells(anchor) {
+                        self.zombies
+                            .set_navigation_cell_blocked(cell.x, cell.y, false);
+                    }
                 }
                 log::info!("{:?} removed from ({}, {}).", kind, anchor.x, anchor.y);
             }
