@@ -141,6 +141,8 @@ pub struct CrowdBehaviorConfig {
     pub sleep_wake_enabled: bool,
     /// Recompute steering only when the zombie changes navigation cell, its target changes, or navigation changes.
     pub event_driven_movement: bool,
+    /// Distribute LOD steering updates across ticks instead of updating all due zombies together.
+    pub staggered_updates_enabled: bool,
     /// Consecutive blocked updates required before entering the sleeping state.
     pub stuck_sleep_threshold_ticks: usize,
     /// Period between wake checks.
@@ -187,6 +189,7 @@ impl Default for CrowdBehaviorConfig {
             stuck_detection_enabled: false,
             sleep_wake_enabled: false,
             event_driven_movement: false,
+            staggered_updates_enabled: true,
             stuck_sleep_threshold_ticks: 10,
             stuck_wake_interval_ticks: 8,
             stuck_wake_staggered: true,
@@ -2433,7 +2436,7 @@ impl ZombieCrowd {
                             let to_target = zombie_target - position;
                             let distance_squared = to_target.length_squared();
                             let interval = Self::update_interval(distance_squared);
-                            if !Self::should_update(index, tick, interval) {
+                            if !Self::should_update(index, tick, interval, behavior_config.staggered_updates_enabled) {
                                 *next_velocity = velocities[index];
                                 *due = 0;
                                 continue;
@@ -3025,8 +3028,15 @@ impl ZombieCrowd {
         }
     }
 
-    fn should_update(index: usize, tick: u64, interval: u64) -> bool {
-        interval <= 1 || tick.wrapping_add(index as u64) % interval == 0
+    fn should_update(index: usize, tick: u64, interval: u64, staggered: bool) -> bool {
+        if interval <= 1 {
+            return true;
+        }
+        if staggered {
+            tick.wrapping_add(index as u64) % interval == 0
+        } else {
+            tick % interval == 0
+        }
     }
 
     /// Fills a caller-owned render buffer with only zombies inside the camera bounds.
@@ -4292,10 +4302,10 @@ mod tests {
     #[test]
     fn simulation_lod_staggers_medium_and_far_updates() {
         let medium_updates = (0..MEDIUM_UPDATE_INTERVAL)
-            .filter(|tick| ZombieCrowd::should_update(0, *tick, MEDIUM_UPDATE_INTERVAL))
+            .filter(|tick| ZombieCrowd::should_update(0, *tick, MEDIUM_UPDATE_INTERVAL, true))
             .count();
         let far_updates = (0..FAR_UPDATE_INTERVAL)
-            .filter(|tick| ZombieCrowd::should_update(0, *tick, FAR_UPDATE_INTERVAL))
+            .filter(|tick| ZombieCrowd::should_update(0, *tick, FAR_UPDATE_INTERVAL, true))
             .count();
 
         assert_eq!(medium_updates, 1);
@@ -4303,8 +4313,8 @@ mod tests {
 
         // Neighboring indices are distributed across different ticks.
         assert_ne!(
-            ZombieCrowd::should_update(0, 0, FAR_UPDATE_INTERVAL),
-            ZombieCrowd::should_update(1, 0, FAR_UPDATE_INTERVAL)
+            ZombieCrowd::should_update(0, 0, FAR_UPDATE_INTERVAL, true),
+            ZombieCrowd::should_update(1, 0, FAR_UPDATE_INTERVAL, true)
         );
     }
 
