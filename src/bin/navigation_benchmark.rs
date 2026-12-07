@@ -977,6 +977,7 @@ mod benchmark_scenario_tests {
             10_000,
             zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
             None,
+            false,
         )
         .unwrap();
         let obstacles = prepare_scenario(
@@ -1003,7 +1004,7 @@ mod benchmark_scenario_tests {
         // proves eviction/overflow behavior while production can use a larger LRU.
         let test_cache_capacity = 8;
         let mut setup =
-            prepare_scenario(Scenario::ManyPortals, 20_000, test_cache_capacity, None).unwrap();
+            prepare_scenario(Scenario::ManyPortals, 20_000, test_cache_capacity, None, false).unwrap();
         setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
         let diagnostics = setup.crowd.diagnostics();
         let capacity = test_cache_capacity;
