@@ -3173,6 +3173,7 @@ impl ZombieCrowd {
                         spatial_started.elapsed().as_secs_f64() * 1_000.0;
                 }
                 let alive = &self.alive;
+                let collision_freeze_sleeping = &self.collision_freeze_sleeping;
                 let positions = &self.positions;
                 let spatial_buckets = &self.spatial_buckets;
                 let collision_due = &self.collision_due;
