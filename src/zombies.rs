@@ -3983,14 +3983,16 @@ impl ZombieCrowd {
     }
 
     fn spatial_cell(position: Vec2) -> NavCell {
-        NavCell {            x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
+        NavCell {
+            x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
             y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
         }
     }
 
     /// Selects an adjacent spatial cell with a lower target cost. Occupancy is
     /// read directly from the already-built spatial hash; no extra neighbor scan
-    /// or per-zombie allocation is required. A full destination is never selected.    fn capacity_aware_direction_from(
+    /// or per-zombie allocation is required. A full destination is never selected.
+    fn capacity_aware_direction_from(
         spatial_buckets: &HashMap<NavCell, Vec<usize>>,
         position: Vec2,
         target: Vec2,
