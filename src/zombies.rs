@@ -895,6 +895,10 @@ pub struct ZombieBehaviorMetrics {
     pub average_speed: f64,
     pub stopped_zombies_percent: f64,
     pub average_distance_to_target: f64,
+    /// Mean projection of the stored steering velocity toward the target.
+    /// This is measured before positional collision correction and helps
+    /// distinguish navigation intent from displacement caused by contacts.
+    pub average_steering_alignment_toward_target: f64,
     pub average_progress_toward_target_per_update: f64,
     pub zombies_making_progress_percent: f64,
 }
@@ -1628,6 +1632,7 @@ impl ZombieCrowd {
         let collision_diameter = self.behavior_config.collision_diameter;
         let collision_diameter_squared = collision_diameter * collision_diameter;
         let mut distance_to_target_sum = 0.0_f64;
+        let mut steering_alignment_sum = 0.0_f64;
         let mut progress_sum = 0.0_f64;
         let mut zombies_making_progress = 0usize;
         for index in 0..self.positions.len() {
@@ -1641,6 +1646,11 @@ impl ZombieCrowd {
             }
             let previous_distance = self.previous_positions[index].distance(target);
             let current_distance = self.positions[index].distance(target);
+            // Velocities are assigned by steering/integration and are not
+            // changed by the later positional collision-correction phase.
+            // Positive projection means steering intended to move toward target.
+            let target_direction = (target - self.positions[index]).normalize_or_zero();
+            steering_alignment_sum += self.velocities[index].dot(target_direction) as f64;
             let progress = previous_distance - current_distance;
             distance_to_target_sum += current_distance as f64;
             progress_sum += progress as f64;
@@ -1756,6 +1766,8 @@ impl ZombieCrowd {
             average_speed: speed_sum / self.alive_count as f64,
             stopped_zombies_percent: stopped_zombies as f64 / self.alive_count as f64 * 100.0,
             average_distance_to_target: distance_to_target_sum / self.alive_count as f64,
+            average_steering_alignment_toward_target: steering_alignment_sum
+                / self.alive_count as f64,
             average_progress_toward_target_per_update: progress_sum / self.alive_count as f64,
             zombies_making_progress_percent: zombies_making_progress as f64
                 / self.alive_count as f64
