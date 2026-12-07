@@ -104,6 +104,7 @@ struct BehaviorCase {
     config: CrowdBehaviorConfig,
 }
 
+#[allow(unused_variables)] // Retained experimental configs can be re-enabled for focused manual runs.
 fn behavior_cases() -> Vec<BehaviorCase> {
     let baseline = CrowdBehaviorConfig::default();
 
@@ -246,6 +247,8 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     hard_body.max_collision_neighbors = 16;
     hard_body.max_collision_correction = 32.0;
 
+    // Main benchmark: keep only the nine configurations that still answer
+    // useful questions about the current steering and collision implementation.
     vec![
         BehaviorCase {
             id: "baseline_current",
@@ -284,66 +287,6 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             config: separation_cap_4,
         },
         BehaviorCase {
-            id: "steering_exhaustive_neighbors",
-            name: "Steering — busca exaustiva de vizinhos",
-            purpose: "Mantém todos os parâmetros do sistema atual, mas examina todos os candidatos nas 9 células próximas em vez de amostrar no máximo 8 por célula. Teste diagnóstico, com risco de custo quadrático em aglomerações densas.",
-            config: steering_exhaustive_neighbors,
-        },
-        BehaviorCase {
-            id: "steering_soft_separation",
-            name: "Steering — separação suave",
-            purpose: "Aplica zona morta de penetração, força proporcional à profundidade da sobreposição e suavização temporal; mantém colisão posicional e demais parâmetros do baseline.",
-            config: steering_soft_separation,
-        },
-        BehaviorCase {
-            id: "cell_capacity_hard_5",
-            name: "Capacidade por célula — limite rígido 5",
-            purpose: "Impede escolher uma célula espacial de destino com 5 ou mais zumbis; não bloqueia a saída da célula atual. Controle de capacidade estrita.",
-            config: cell_capacity_5,
-        },
-        BehaviorCase {
-            id: "cell_capacity_hard_7",
-            name: "Capacidade por célula — limite rígido 7",
-            purpose: "Impede escolher uma célula espacial de destino com 7 ou mais zumbis; não bloqueia a saída da célula atual. Controle de capacidade estrita.",
-            config: cell_capacity_7,
-        },
-        BehaviorCase {
-            id: "cell_capacity_soft_5_hard_8",
-            name: "Capacidade por célula — preferência 5, bloqueio 8",
-            purpose: "A partir de 5 ocupantes, adiciona custo crescente à escolha da célula; com 8 ou mais, a célula deixa de ser elegível.",
-            config: cell_capacity_5_to_7,
-        },
-        BehaviorCase {
-            id: "cell_capacity_progressive_5_hard_8",
-            name: "Capacidade por célula — penalidade progressiva forte",
-            purpose: "Mesma faixa de preferência 5 a 7 e bloqueio em 8, mas com o dobro do custo por ocupante excedente para comparar a intensidade do desvio.",
-            config: cell_capacity_progressive,
-        },
-        BehaviorCase {
-            id: "steering_stuck_sleep",
-            name: "Steering — espera de zumbis presos",
-            purpose: "Após 10 atualizações bloqueadas, suspende steering e colisão local por 8 ticks; todos verificam o despertar no mesmo tick. Os zumbis continuam na grade espacial.",
-            config: steering_stuck_sleep,
-        },
-        BehaviorCase {
-            id: "steering_stuck_sleep_staggered",
-            name: "Steering — espera com despertar escalonado",
-            purpose: "Mesma detecção e espera, mas distribui as verificações de despertar em oito fases por índice para reduzir picos simultâneos.",
-            config: steering_stuck_sleep_staggered,
-        },
-        BehaviorCase {
-            id: "soft_separation_plus_sleep",
-            name: "Separação suave + espera sincronizada",
-            purpose: "Combina separação suave e espera sincronizada em congestionamento persistente.",
-            config: soft_separation_and_sleep,
-        },
-        BehaviorCase {
-            id: "soft_separation_plus_staggered_sleep",
-            name: "Separação suave + espera escalonada",
-            purpose: "Combina separação suave e despertar escalonado em congestionamento persistente.",
-            config: soft_separation_and_staggered_sleep,
-        },
-        BehaviorCase {
             id: "collision_resolution_disabled",
             name: "Sem resolução posicional de colisão",
             purpose: "Mantém o steering atual, mas desativa a fase que corrige as posições sobrepostas.",
@@ -360,108 +303,6 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Correção de colisão limitada",
             purpose: "Reduz a correção posicional máxima por atualização de 8 para 3 unidades.",
             config: soft_collision,
-        },
-        BehaviorCase {
-            id: "separation_and_collision_disabled",
-            name: "Sem separação nem colisão",
-            purpose: "Desativa os dois mecanismos como limite inferior de custo e referência de movimento sem repulsão.",
-            config: all_off,
-        },
-        BehaviorCase {
-            id: "pbd_1_iteration",
-            name: "PBD — 1 iteração",
-            purpose: "Resolve sobreposições como restrições posicionais com uma iteração Jacobi.",
-            config: pbd_1,
-        },
-        BehaviorCase {
-            id: "pbd_2_iterations",
-            name: "PBD — 2 iterações",
-            purpose: "Resolve sobreposições como restrições posicionais com duas iterações Jacobi.",
-            config: pbd_2,
-        },
-        BehaviorCase {
-            id: "pbd_4_iterations",
-            name: "PBD — 4 iterações",
-            purpose: "Resolve sobreposições como restrições posicionais com quatro iterações Jacobi.",
-            config: pbd_4,
-        },
-        BehaviorCase {
-            id: "sph_pressure_only",
-            name: "SPH — pressão",
-            purpose: "Usa densidade local e pressão de curto alcance, sem colisão posicional ou viscosidade.",
-            config: sph_pressure,
-        },
-        BehaviorCase {
-            id: "sph_pressure_viscosity",
-            name: "SPH — pressão + viscosidade",
-            purpose: "Adiciona suavização de velocidade local à resposta de pressão SPH.",
-            config: sph_pressure_viscosity,
-        },
-        BehaviorCase {
-            id: "pbd_sph_hybrid",
-            name: "PBD + SPH",
-            purpose: "Combina pressão/viscosidade local com duas iterações de resolução posicional.",
-            config: pbd_sph,
-        },
-        BehaviorCase {
-            id: "orca_inspired",
-            name: "ORCA-inspired — desvio preditivo",
-            purpose: "Prediz a aproximação relativa em um horizonte temporal e divide a correção de desvio entre pares; aproximação própria, não implementação oficial RVO2.",
-            config: orca_inspired,
-        },
-        BehaviorCase {
-            id: "orca_rvo2",
-            name: "ORCA / RVO2 — restrições recíprocas",
-            purpose: "Constrói semiplanos de velocidade recíprocos para vizinhos próximos e resolve a velocidade viável por programação linear 2D, limitado a 16 vizinhos.",
-            config: orca_rvo2,
-        },
-        BehaviorCase {
-            id: "density_pressure",
-            name: "Pressão por densidade",
-            purpose: "Resposta local à compressão sem viscosidade nem correção posicional.",
-            config: density_pressure,
-        },
-        BehaviorCase {
-            id: "aggregate_dynamics",
-            name: "Aggregate Dynamics — fluxo coletivo",
-            purpose: "Combina direção do alvo com alinhamento ao fluxo médio local e pressão de densidade, sem separação ou colisão.",
-            config: aggregate_dynamics,
-        },
-        BehaviorCase {
-            id: "continuum_congestion",
-            name: "Continuum-inspired — gradiente de congestionamento",
-            purpose: "Usa gradiente de densidade local para desviar de regiões comprimidas; não é um solver completo de Continuum Crowds com campo global de custo.",
-            config: continuum_congestion,
-        },
-        BehaviorCase {
-            id: "aggregate_uic_hybrid",
-            name: "Aggregate UIC — híbrido",
-            purpose: "Grade coletiva 32x32 com pressão unilateral relaxada por Jacobi; mantém separação e colisão do sistema atual.",
-            config: aggregate_uic_hybrid,
-        },
-        BehaviorCase {
-            id: "aggregate_uic_no_separation",
-            name: "Aggregate UIC — sem separação",
-            purpose: "Isola a pressão coletiva mantendo a correção posicional de colisões.",
-            config: aggregate_uic_no_separation,
-        },
-        BehaviorCase {
-            id: "aggregate_uic_no_collision",
-            name: "Aggregate UIC — sem colisão",
-            purpose: "Controle para medir a contribuição da grade coletiva sem separação nem correção posicional.",
-            config: aggregate_uic_no_collision,
-        },
-        BehaviorCase {
-            id: "hard_body_solid_contacts",
-            name: "HardBody — corpos sólidos",
-            purpose: "Sem força de repulsão/steering: somente contatos posicionais iterativos. Consulta todos os candidatos nos buckets, considera até 16 contatos e executa 8 iterações para reduzir penetração.",
-            config: hard_body,
-        },
-        BehaviorCase {
-            id: "aggregate_uic_four_iterations",
-            name: "Aggregate UIC — 4 iterações",
-            purpose: "Compara quatro passagens de relaxamento com a configuração híbrida padrão de seis.",
-            config: aggregate_uic_four_iterations,
         },
     ]
 }
