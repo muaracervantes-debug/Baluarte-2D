@@ -4300,6 +4300,23 @@ mod tests {
     }
 
     #[test]
+    fn staggered_updates_can_be_disabled_without_disabling_lod() {
+        // LOD still schedules one update every N ticks when phase staggering is off.
+        let unstaggered = (0..FAR_UPDATE_INTERVAL)
+            .filter(|tick| ZombieCrowd::should_update(3, *tick, FAR_UPDATE_INTERVAL, false))
+            .count();
+        assert_eq!(unstaggered, 1);
+        assert!(ZombieCrowd::should_update(3, 0, FAR_UPDATE_INTERVAL, false));
+        assert!(ZombieCrowd::should_update(0, 0, FAR_UPDATE_INTERVAL, false));
+
+        // With staggering enabled, stable indices are distributed across ticks.
+        assert_ne!(
+            ZombieCrowd::should_update(0, 0, FAR_UPDATE_INTERVAL, true),
+            ZombieCrowd::should_update(1, 0, FAR_UPDATE_INTERVAL, true)
+        );
+    }
+
+    #[test]
     fn simulation_lod_staggers_medium_and_far_updates() {
         let medium_updates = (0..MEDIUM_UPDATE_INTERVAL)
             .filter(|tick| ZombieCrowd::should_update(0, *tick, MEDIUM_UPDATE_INTERVAL, true))
