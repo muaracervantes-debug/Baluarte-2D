@@ -130,9 +130,10 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     // sleeping zombie on the same interval; the second staggers checks by index.
     let mut steering_stuck_sleep = baseline;
     steering_stuck_sleep.stuck_sleep_enabled = true;
-    steering_stuck_sleep.stuck_wake_interval_ticks = 1;
+    steering_stuck_sleep.stuck_wake_interval_ticks = 8;
+    steering_stuck_sleep.stuck_wake_staggered = false;
     let mut steering_stuck_sleep_staggered = steering_stuck_sleep;
-    steering_stuck_sleep_staggered.stuck_wake_interval_ticks = 8;
+    steering_stuck_sleep_staggered.stuck_wake_staggered = true;
 
     let mut collision_off = baseline;
     collision_off.collision_enabled = false;
@@ -269,7 +270,7 @@ fn behavior_cases() -> Vec<BehaviorCase> {
         BehaviorCase {
             id: "steering_stuck_sleep",
             name: "Steering — espera de zumbis presos",
-            purpose: "Após 10 atualizações bloqueadas, suspende steering e colisão local; verifica novamente a cada tick. Os zumbis continuam na grade espacial.",
+            purpose: "Após 10 atualizações bloqueadas, suspende steering e colisão local por 8 ticks; todos verificam o despertar no mesmo tick. Os zumbis continuam na grade espacial.",
             config: steering_stuck_sleep,
         },
         BehaviorCase {
