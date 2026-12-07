@@ -932,7 +932,7 @@ fn run_case(
         case_name: case.name,
         purpose: case.purpose,
         status: "completed",
-        behavior_config: case.config,
+        behavior_config: crowd.behavior_config(),
         zombie_count: crowd.len(),
         horde_count: crowd.horde_count(),
         initial_layout,
