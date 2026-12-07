@@ -8,7 +8,7 @@ on:
     paths:
       - .github/workflows/crowd-optimization-matrix.yml
       - src/zombies.rs
-      - src/bin/crowd_optimization_matrix.rs
+      - src/bin/crowd_behavior_benchmark.rs
       - Cargo.toml
       - Cargo.lock
 
