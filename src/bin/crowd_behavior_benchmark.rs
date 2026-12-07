@@ -51,6 +51,7 @@ enum Scenario {
     ConvergingCenter,
     OneWayFlow,
     SpawnOverlap,
+    NarrowPassage,
 }
 
 impl Scenario {
@@ -59,6 +60,7 @@ impl Scenario {
             Self::ConvergingCenter => "converging_center",
             Self::OneWayFlow => "one_way_flow_control",
             Self::SpawnOverlap => "spawn_overlap_recovery",
+            Self::NarrowPassage => "narrow_passage_bottleneck",
         }
     }
 
@@ -72,6 +74,9 @@ impl Scenario {
             }
             Self::SpawnOverlap => {
                 "A small controlled population starts at exactly the same position, isolating recovery from initial deep overlap before moving toward a distant target."
+            }
+            Self::NarrowPassage => {
+                "100k zombies start on one side of a long wall and must cross a three-navigation-cell opening; the wall extends beyond the spawn formation to prevent routing around its ends."
             }
         }
     }
@@ -87,6 +92,7 @@ impl Scenario {
         match self {
             Self::ConvergingCenter => Vec2::ZERO,
             Self::OneWayFlow | Self::SpawnOverlap => Vec2::new(12_000.0, 0.0),
+            Self::NarrowPassage => Vec2::new(6_000.0, 0.0),
         }
     }
 }
@@ -152,6 +158,10 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     steering_stuck_sleep.stuck_wake_staggered = false;
     let mut steering_stuck_sleep_staggered = steering_stuck_sleep;
     steering_stuck_sleep_staggered.stuck_wake_staggered = true;
+    let mut soft_separation_and_sleep = steering_stuck_sleep;
+    soft_separation_and_sleep.soft_separation = true;
+    let mut soft_separation_and_staggered_sleep = steering_stuck_sleep_staggered;
+    soft_separation_and_staggered_sleep.soft_separation = true;
 
     let mut collision_off = baseline;
     collision_off.collision_enabled = false;
@@ -320,6 +330,18 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Steering — espera com despertar escalonado",
             purpose: "Mesma detecção e espera, mas distribui as verificações de despertar em oito fases por índice para reduzir picos simultâneos.",
             config: steering_stuck_sleep_staggered,
+        },
+        BehaviorCase {
+            id: "soft_separation_plus_sleep",
+            name: "Separação suave + espera sincronizada",
+            purpose: "Combina separação suave e espera sincronizada em congestionamento persistente.",
+            config: soft_separation_and_sleep,
+        },
+        BehaviorCase {
+            id: "soft_separation_plus_staggered_sleep",
+            name: "Separação suave + espera escalonada",
+            purpose: "Combina separação suave e despertar escalonado em congestionamento persistente.",
+            config: soft_separation_and_staggered_sleep,
         },
         BehaviorCase {
             id: "collision_resolution_disabled",
@@ -857,18 +879,29 @@ fn run_case(
     let mut crowd = ZombieCrowd::default();
     crowd.set_behavior_config(case.config);
     crowd.set_parallel_min_zombies_override(parallel_min_zombies_override);
-    let spawned = crowd.spawn_debug_zombies(Vec2::ZERO, population)?;
+    let spawn_center = if matches!(scenario, Scenario::NarrowPassage) { Vec2::new(-6_000.0, 0.0) } else { Vec2::ZERO };
+    let spawned = crowd.spawn_debug_zombies(spawn_center, population)?;
     if spawned != population {
         return Err(
             format!("spawn incompleto: solicitados {population}, criados {spawned}").into(),
         );
     }
     let initial_layout = if matches!(scenario, Scenario::SpawnOverlap) {
-        crowd.stack_debug_zombies(Vec2::ZERO);
+        crowd.stack_debug_zombies(spawn_center);
         "all_zombies_at_identical_position"
     } else {
-        crowd.spread_debug_zombies(Vec2::ZERO, SPAWN_SPACING_WORLD_UNITS);
-        "deterministic_centered_square_grid"
+        crowd.spread_debug_zombies(spawn_center, SPAWN_SPACING_WORLD_UNITS);
+        if matches!(scenario, Scenario::NarrowPassage) {
+            // A 3-cell (96 world-unit) opening; the wall extends beyond the spawn grid.
+            for wall_y in -160..=160 {
+                if !(-1..=1).contains(&wall_y) {
+                    crowd.set_navigation_cell_blocked(0, wall_y, true);
+                }
+            }
+            "100k_zombies_left_of_wall_three_cell_opening"
+        } else {
+            "deterministic_centered_square_grid"
+        }
     };
     let setup_ms = setup_started.elapsed().as_secs_f64() * 1_000.0;
     let target = scenario.target();
@@ -989,7 +1022,7 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
             }
             "--scenario" => options.scenarios = match args
                 .next()
-                .ok_or("--scenario exige convergence, one-way, both, all ou spawn-overlap")?
+                .ok_or("--scenario exige convergence, one-way, both, all, spawn-overlap ou bottleneck")?
                 .as_str()
             {
                 "convergence" | "converge" => vec![Scenario::ConvergingCenter],
@@ -999,10 +1032,12 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
                     Scenario::ConvergingCenter,
                     Scenario::OneWayFlow,
                     Scenario::SpawnOverlap,
+                    Scenario::NarrowPassage,
                 ],
                 "spawn-overlap" => vec![Scenario::SpawnOverlap],
+                "bottleneck" | "narrow-passage" => vec![Scenario::NarrowPassage],
                 _ => return Err(
-                    "--scenario inválido (use convergence, one-way, both, all ou spawn-overlap)"
+                    "--scenario inválido (use convergence, one-way, both, all, spawn-overlap ou bottleneck)"
                         .into(),
                 ),
             },
