@@ -121,6 +121,11 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     let mut steering_exhaustive_neighbors = baseline;
     steering_exhaustive_neighbors.exhaustive_separation_search = true;
 
+    // Experimental soft response: ignore shallow contacts, preserve force magnitude,
+    // and low-pass the separation vector over time.
+    let mut steering_soft_separation = baseline;
+    steering_soft_separation.soft_separation = true;
+
     let mut collision_off = baseline;
     collision_off.collision_enabled = false;
 
@@ -246,6 +251,12 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Steering — busca exaustiva de vizinhos",
             purpose: "Mantém todos os parâmetros do sistema atual, mas examina todos os candidatos nas 9 células próximas em vez de amostrar no máximo 8 por célula. Teste diagnóstico, com risco de custo quadrático em aglomerações densas.",
             config: steering_exhaustive_neighbors,
+        },
+        BehaviorCase {
+            id: "steering_soft_separation",
+            name: "Steering — separação suave",
+            purpose: "Aplica zona morta de penetração, força proporcional à profundidade da sobreposição e suavização temporal; mantém colisão posicional e demais parâmetros do baseline.",
+            config: steering_soft_separation,
         },
         BehaviorCase {
             id: "collision_resolution_disabled",
