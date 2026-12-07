@@ -985,6 +985,7 @@ mod benchmark_scenario_tests {
             10_000,
             zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
             None,
+            false,
         )
         .unwrap();
 
