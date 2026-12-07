@@ -3321,8 +3321,7 @@ impl ZombieCrowd {
                     continue;
                 }
                 let progress_squared = position.distance_squared(self.previous_positions[index]);
-                let forward =
-                    position + attempted_direction * behavior_config.collision_diameter;
+                let forward = position + attempted_direction * behavior_config.collision_diameter;
                 let blocked_by_wall = !self.navigation.is_walkable(NavCell::from_world(forward));
                 let blocked_by_crowd = Self::has_crowd_blocking_neighbors(
                     &self.positions,
