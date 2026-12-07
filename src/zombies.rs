@@ -2205,193 +2205,202 @@ impl ZombieCrowd {
                 .zip(self.collision_due[..zombie_count].par_chunks_mut(chunk_size))
                 .zip(self.separation_memory[..zombie_count].par_chunks_mut(chunk_size))
                 .enumerate()
-                .for_each(|(chunk_index, ((velocity_chunk, due_chunk), separation_chunk))| {
-                    let start = chunk_index * chunk_size;
-                    for (offset, ((next_velocity, due), separation_state)) in velocity_chunk
-                        .iter_mut()
-                        .zip(due_chunk.iter_mut())
-                        .zip(separation_chunk.iter_mut())
-                        .enumerate()
-                    {
-                        let index = start + offset;
-                        if alive[index] == 0 {
-                            *next_velocity = Vec2::ZERO;
-                            *separation_state = Vec2::ZERO;
-                            *due = 0;
-                            continue;
-                        }
-                        let position = positions[index];
-                        let (zombie_target, special_target) =
-                            Self::preferred_target(position, target, structure_targets);
-                        let to_target = zombie_target - position;
-                        let distance_squared = to_target.length_squared();
-                        let interval = Self::update_interval(distance_squared);
-                        if !Self::should_update(index, tick, interval) {
-                            *next_velocity = velocities[index];
-                            *due = 0;
-                            continue;
-                        }
-
-                        let mut desired = if special_target || !has_navigation_obstacles {
-                            to_target.normalize_or_zero()
-                        } else {
-                            let field = flow_field.expect("obstacle navigation has a flow field");
-                            if FlowField::index_in(field.origin, NavCell::from_world(position))
-                                .is_some()
-                            {
-                                field.sample_direction(position)
-                            } else {
-                                source_nodes[index]
-                                    .and_then(|node| {
-                                        portal_field_lookup
-                                            .get(&node)
-                                            .map(|(_, field_index)| {
-                                                portal_flow_fields[*field_index]
-                                                    .sample_direction(position)
-                                            })
-                                            .or_else(|| {
-                                                portal_targets.get(&node).map(|portal| {
-                                                    (SectorNavigator::cell_center(*portal)
-                                                        - position)
-                                                        .normalize_or_zero()
-                                                })
-                                            })
-                                    })
-                                    .unwrap_or_else(|| to_target.normalize_or_zero())
-                            }
-                        };
-                        if !special_target
-                            && (NavCell::from_world(position) == target_cell
-                                || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
-                            && navigation.has_clear_line(NavCell::from_world(position), target_cell)
+                .for_each(
+                    |(chunk_index, ((velocity_chunk, due_chunk), separation_chunk))| {
+                        let start = chunk_index * chunk_size;
+                        for (offset, ((next_velocity, due), separation_state)) in velocity_chunk
+                            .iter_mut()
+                            .zip(due_chunk.iter_mut())
+                            .zip(separation_chunk.iter_mut())
+                            .enumerate()
                         {
-                            desired = to_target.normalize_or_zero();
-                        }
-                        // Keep target attraction active in every solver. Experimental
-                        // responses modify only local motion; pathfinding and target choice
-                        // remain identical across benchmark variants.
-                        let mut computed_velocity = desired * ZOMBIE_SPEED;
-                        match behavior_config.solver {
-                            CrowdSolver::Steering => {
-                                let raw_separation = Self::separation_direction_from(
-                                    positions,
-                                    spatial_buckets,
-                                    index,
-                                    position,
-                                    behavior_config,
-                                );
-                                let separation = if behavior_config.soft_separation {
-                                    let alpha = if behavior_config.separation_smoothing <= 0.0 {
-                                        1.0
-                                    } else {
-                                        (delta_seconds / (behavior_config.separation_smoothing + delta_seconds)).clamp(0.0, 1.0)
-                                    };
-                                    let smoothed = separation_state.lerp(raw_separation, alpha);
-                                    *separation_state = smoothed;
-                                    smoothed
+                            let index = start + offset;
+                            if alive[index] == 0 {
+                                *next_velocity = Vec2::ZERO;
+                                *separation_state = Vec2::ZERO;
+                                *due = 0;
+                                continue;
+                            }
+                            let position = positions[index];
+                            let (zombie_target, special_target) =
+                                Self::preferred_target(position, target, structure_targets);
+                            let to_target = zombie_target - position;
+                            let distance_squared = to_target.length_squared();
+                            let interval = Self::update_interval(distance_squared);
+                            if !Self::should_update(index, tick, interval) {
+                                *next_velocity = velocities[index];
+                                *due = 0;
+                                continue;
+                            }
+
+                            let mut desired = if special_target || !has_navigation_obstacles {
+                                to_target.normalize_or_zero()
+                            } else {
+                                let field =
+                                    flow_field.expect("obstacle navigation has a flow field");
+                                if FlowField::index_in(field.origin, NavCell::from_world(position))
+                                    .is_some()
+                                {
+                                    field.sample_direction(position)
                                 } else {
-                                    *separation_state = Vec2::ZERO;
-                                    raw_separation
-                                };
-                                computed_velocity = (desired
-                                    + separation * behavior_config.separation_weight)
-                                    .normalize_or_zero()
-                                    * ZOMBIE_SPEED;
+                                    source_nodes[index]
+                                        .and_then(|node| {
+                                            portal_field_lookup
+                                                .get(&node)
+                                                .map(|(_, field_index)| {
+                                                    portal_flow_fields[*field_index]
+                                                        .sample_direction(position)
+                                                })
+                                                .or_else(|| {
+                                                    portal_targets.get(&node).map(|portal| {
+                                                        (SectorNavigator::cell_center(*portal)
+                                                            - position)
+                                                            .normalize_or_zero()
+                                                    })
+                                                })
+                                        })
+                                        .unwrap_or_else(|| to_target.normalize_or_zero())
+                                }
+                            };
+                            if !special_target
+                                && (NavCell::from_world(position) == target_cell
+                                    || distance_squared < DIRECT_TARGET_STEERING_RADIUS.powi(2))
+                                && navigation
+                                    .has_clear_line(NavCell::from_world(position), target_cell)
+                            {
+                                desired = to_target.normalize_or_zero();
                             }
-                            CrowdSolver::Pbd | CrowdSolver::HardBody => {}
-                            CrowdSolver::Sph | CrowdSolver::PbdSph => {
-                                let (pressure, viscosity) = Self::sph_crowd_response_from(
-                                    positions,
-                                    velocities,
-                                    spatial_buckets,
-                                    index,
-                                    position,
-                                );
-                                computed_velocity = (desired
-                                    + pressure * behavior_config.sph_pressure
-                                    + viscosity * behavior_config.sph_viscosity)
-                                    .normalize_or_zero()
-                                    * ZOMBIE_SPEED;
+                            // Keep target attraction active in every solver. Experimental
+                            // responses modify only local motion; pathfinding and target choice
+                            // remain identical across benchmark variants.
+                            let mut computed_velocity = desired * ZOMBIE_SPEED;
+                            match behavior_config.solver {
+                                CrowdSolver::Steering => {
+                                    let raw_separation = Self::separation_direction_from(
+                                        positions,
+                                        spatial_buckets,
+                                        index,
+                                        position,
+                                        behavior_config,
+                                    );
+                                    let separation = if behavior_config.soft_separation {
+                                        let alpha = if behavior_config.separation_smoothing <= 0.0 {
+                                            1.0
+                                        } else {
+                                            (delta_seconds
+                                                / (behavior_config.separation_smoothing
+                                                    + delta_seconds))
+                                                .clamp(0.0, 1.0)
+                                        };
+                                        let smoothed = separation_state.lerp(raw_separation, alpha);
+                                        *separation_state = smoothed;
+                                        smoothed
+                                    } else {
+                                        *separation_state = Vec2::ZERO;
+                                        raw_separation
+                                    };
+                                    computed_velocity = (desired
+                                        + separation * behavior_config.separation_weight)
+                                        .normalize_or_zero()
+                                        * ZOMBIE_SPEED;
+                                }
+                                CrowdSolver::Pbd | CrowdSolver::HardBody => {}
+                                CrowdSolver::Sph | CrowdSolver::PbdSph => {
+                                    let (pressure, viscosity) = Self::sph_crowd_response_from(
+                                        positions,
+                                        velocities,
+                                        spatial_buckets,
+                                        index,
+                                        position,
+                                    );
+                                    computed_velocity = (desired
+                                        + pressure * behavior_config.sph_pressure
+                                        + viscosity * behavior_config.sph_viscosity)
+                                        .normalize_or_zero()
+                                        * ZOMBIE_SPEED;
+                                }
+                                CrowdSolver::DensityPressure => {
+                                    let (pressure, _) = Self::sph_crowd_response_from(
+                                        positions,
+                                        velocities,
+                                        spatial_buckets,
+                                        index,
+                                        position,
+                                    );
+                                    computed_velocity = (desired
+                                        + pressure * behavior_config.sph_pressure)
+                                        .normalize_or_zero()
+                                        * ZOMBIE_SPEED;
+                                }
+                                CrowdSolver::OrcaInspired => {
+                                    computed_velocity = Self::orca_inspired_velocity_from(
+                                        positions,
+                                        velocities,
+                                        spatial_buckets,
+                                        index,
+                                        position,
+                                        computed_velocity,
+                                        behavior_config,
+                                    );
+                                }
+                                CrowdSolver::OrcaRvo2 => {
+                                    computed_velocity = Self::orca_rvo2_velocity_from(
+                                        positions,
+                                        velocities,
+                                        spatial_buckets,
+                                        index,
+                                        position,
+                                        computed_velocity,
+                                        delta_seconds,
+                                        behavior_config,
+                                    );
+                                }
+                                CrowdSolver::AggregateDynamics => {
+                                    let (local_flow, pressure) =
+                                        Self::aggregate_crowd_response_from(
+                                            positions,
+                                            velocities,
+                                            spatial_buckets,
+                                            index,
+                                            position,
+                                        );
+                                    computed_velocity = (desired
+                                        + local_flow * behavior_config.aggregate_alignment
+                                        + pressure * behavior_config.aggregate_pressure)
+                                        .normalize_or_zero()
+                                        * ZOMBIE_SPEED;
+                                }
+                                CrowdSolver::AggregateUic => {
+                                    computed_velocity = Self::aggregate_uic_velocity_from(
+                                        aggregate_uic_grid,
+                                        positions,
+                                        spatial_buckets,
+                                        index,
+                                        position,
+                                        desired,
+                                        behavior_config,
+                                    );
+                                }
+                                CrowdSolver::ContinuumCongestion => {
+                                    let (_, density_gradient) = Self::aggregate_crowd_response_from(
+                                        positions,
+                                        velocities,
+                                        spatial_buckets,
+                                        index,
+                                        position,
+                                    );
+                                    computed_velocity = (desired
+                                        + density_gradient
+                                            * behavior_config.continuum_density_weight)
+                                        .normalize_or_zero()
+                                        * ZOMBIE_SPEED;
+                                }
                             }
-                            CrowdSolver::DensityPressure => {
-                                let (pressure, _) = Self::sph_crowd_response_from(
-                                    positions,
-                                    velocities,
-                                    spatial_buckets,
-                                    index,
-                                    position,
-                                );
-                                computed_velocity = (desired
-                                    + pressure * behavior_config.sph_pressure)
-                                    .normalize_or_zero()
-                                    * ZOMBIE_SPEED;
-                            }
-                            CrowdSolver::OrcaInspired => {
-                                computed_velocity = Self::orca_inspired_velocity_from(
-                                    positions,
-                                    velocities,
-                                    spatial_buckets,
-                                    index,
-                                    position,
-                                    computed_velocity,
-                                    behavior_config,
-                                );
-                            }
-                            CrowdSolver::OrcaRvo2 => {
-                                computed_velocity = Self::orca_rvo2_velocity_from(
-                                    positions,
-                                    velocities,
-                                    spatial_buckets,
-                                    index,
-                                    position,
-                                    computed_velocity,
-                                    delta_seconds,
-                                    behavior_config,
-                                );
-                            }
-                            CrowdSolver::AggregateDynamics => {
-                                let (local_flow, pressure) = Self::aggregate_crowd_response_from(
-                                    positions,
-                                    velocities,
-                                    spatial_buckets,
-                                    index,
-                                    position,
-                                );
-                                computed_velocity = (desired
-                                    + local_flow * behavior_config.aggregate_alignment
-                                    + pressure * behavior_config.aggregate_pressure)
-                                    .normalize_or_zero()
-                                    * ZOMBIE_SPEED;
-                            }
-                            CrowdSolver::AggregateUic => {
-                                computed_velocity = Self::aggregate_uic_velocity_from(
-                                    aggregate_uic_grid,
-                                    positions,
-                                    spatial_buckets,
-                                    index,
-                                    position,
-                                    desired,
-                                    behavior_config,
-                                );
-                            }
-                            CrowdSolver::ContinuumCongestion => {
-                                let (_, density_gradient) = Self::aggregate_crowd_response_from(
-                                    positions,
-                                    velocities,
-                                    spatial_buckets,
-                                    index,
-                                    position,
-                                );
-                                computed_velocity = (desired
-                                    + density_gradient * behavior_config.continuum_density_weight)
-                                    .normalize_or_zero()
-                                    * ZOMBIE_SPEED;
-                            }
+                            *due = 1;
+                            *next_velocity = computed_velocity;
                         }
-                        *due = 1;
-                        *next_velocity = computed_velocity;
-                    }
-                });
+                    },
+                );
         } else {
             for index in 0..zombie_count {
                 if self.alive[index] == 0 {
@@ -2458,9 +2467,12 @@ impl ZombieCrowd {
                             let alpha = if behavior_config.separation_smoothing <= 0.0 {
                                 1.0
                             } else {
-                                (delta_seconds / (behavior_config.separation_smoothing + delta_seconds)).clamp(0.0, 1.0)
+                                (delta_seconds
+                                    / (behavior_config.separation_smoothing + delta_seconds))
+                                    .clamp(0.0, 1.0)
                             };
-                            let smoothed = self.separation_memory[index].lerp(raw_separation, alpha);
+                            let smoothed =
+                                self.separation_memory[index].lerp(raw_separation, alpha);
                             self.separation_memory[index] = smoothed;
                             smoothed
                         } else {
