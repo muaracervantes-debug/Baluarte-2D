@@ -126,6 +126,14 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     let mut steering_soft_separation = baseline;
     steering_soft_separation.soft_separation = true;
 
+    // Sleep after 10 consecutive blocked updates. The first case checks every
+    // sleeping zombie on the same interval; the second staggers checks by index.
+    let mut steering_stuck_sleep = baseline;
+    steering_stuck_sleep.stuck_sleep_enabled = true;
+    steering_stuck_sleep.stuck_wake_interval_ticks = 1;
+    let mut steering_stuck_sleep_staggered = steering_stuck_sleep;
+    steering_stuck_sleep_staggered.stuck_wake_interval_ticks = 8;
+
     let mut collision_off = baseline;
     collision_off.collision_enabled = false;
 
@@ -257,6 +265,18 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Steering — separação suave",
             purpose: "Aplica zona morta de penetração, força proporcional à profundidade da sobreposição e suavização temporal; mantém colisão posicional e demais parâmetros do baseline.",
             config: steering_soft_separation,
+        },
+        BehaviorCase {
+            id: "steering_stuck_sleep",
+            name: "Steering — espera de zumbis presos",
+            purpose: "Após 10 atualizações bloqueadas, suspende steering e colisão local; verifica novamente a cada tick. Os zumbis continuam na grade espacial.",
+            config: steering_stuck_sleep,
+        },
+        BehaviorCase {
+            id: "steering_stuck_sleep_staggered",
+            name: "Steering — espera com despertar escalonado",
+            purpose: "Mesma detecção e espera, mas distribui as verificações de despertar em oito fases por índice para reduzir picos simultâneos.",
+            config: steering_stuck_sleep_staggered,
         },
         BehaviorCase {
             id: "collision_resolution_disabled",
@@ -518,6 +538,7 @@ struct StageSummary {
     total_update: TimingSummary,
     spatial_hash: TimingSummary,
     steering_and_separation: TimingSummary,
+    stuck_detection: TimingSummary,
     movement_integration: TimingSummary,
     collision_resolution: TimingSummary,
 }
@@ -531,6 +552,7 @@ impl StageSummary {
             total_update: collect(|sample| sample.total_update_ms),
             spatial_hash: collect(|sample| sample.spatial_hash_ms),
             steering_and_separation: collect(|sample| sample.steering_ms),
+            stuck_detection: collect(|sample| sample.stuck_detection_ms),
             movement_integration: collect(|sample| sample.integration_ms),
             collision_resolution: collect(|sample| sample.collision_ms),
         }
