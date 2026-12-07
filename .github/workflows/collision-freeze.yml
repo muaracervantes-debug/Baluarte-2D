@@ -1,0 +1,74 @@
+name: Collision Freeze - Validation and Benchmark
+
+on:
+  push:
+    branches:
+      - feat/collision-freeze-sleep-wake
+    paths:
+      - src/zombies.rs
+      - src/bin/collision_freeze_benchmark.rs
+      - .github/workflows/collision-freeze.yml
+      - Cargo.toml
+      - Cargo.lock
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit to validate"
+        required: true
+        default: "feat/collision-freeze-sleep-wake"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Compile and run Rust tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Record checked-out revision
+        run: echo "BALUARTE_GIT_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Compile all targets
+        run: cargo test --all-targets --no-run
+      - name: Run all tests
+        run: cargo test --all-targets
+
+  benchmark:
+    name: Collision Freeze A/B - 10k, 50k, 100k
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Record benchmark machine and revision
+        run: |
+          echo "BALUARTE_GIT_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "## Collision Freeze benchmark" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- CPU: $(lscpu | grep -m1 'Model name' | cut -d: -f2 | xargs)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Logical CPUs: $(nproc)" >> "$GITHUB_STEP_SUMMARY"
+          free -h >> "$GITHUB_STEP_SUMMARY"
+      - name: Run matched A/B scenarios at all populations
+        run: |
+          set -euo pipefail
+          for population in 10000 50000 100000; do
+            cargo run --release --bin collision_freeze_benchmark -- --tests-passed --zombies "$population" --scenario all --warmup-seconds 3 --measure-seconds 20 --threads 8 --output "benchmark-results/collision-freeze-${population}.json"
+          done
+      - name: Publish JSON reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: collision-freeze-ab-${{ github.run_number }}
+          path: benchmark-results/collision-freeze-*.json
+          if-no-files-found: warn
+          retention-days: 30
