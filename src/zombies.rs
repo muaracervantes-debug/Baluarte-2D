@@ -135,6 +135,8 @@ pub struct CrowdBehaviorConfig {
     pub separation_smoothing: f32,
     /// Benchmark-only: skip expensive local steering/collision work for persistently blocked zombies.
     pub stuck_sleep_enabled: bool,
+    /// Recompute steering only when the zombie changes navigation cell, its target changes, or navigation changes.
+    pub event_driven_movement: bool,
     /// Consecutive blocked updates required before entering the sleeping state.
     pub stuck_sleep_threshold_ticks: usize,
     /// Period between wake checks.
@@ -178,6 +180,7 @@ impl Default for CrowdBehaviorConfig {
             separation_dead_zone: 1.0,
             separation_smoothing: 0.12,
             stuck_sleep_enabled: false,
+            event_driven_movement: false,
             stuck_sleep_threshold_ticks: 10,
             stuck_wake_interval_ticks: 8,
             stuck_wake_staggered: true,
@@ -1137,6 +1140,8 @@ pub struct ZombieCrowd {
     previous_positions: Vec<Vec2>,
     velocities: Vec<Vec2>,
     next_velocities: Vec<Vec2>,
+    // Last event state used to invalidate cached steering decisions.
+    event_steering_state: Vec<(NavCell, NavCell, u64)>,
     // Low-pass state for the experimental soft-separation response.
     separation_memory: Vec<Vec2>,
     // Consecutive congestion ticks and next scheduled wake tick for experimental sleeping.
@@ -1518,6 +1523,7 @@ impl ZombieCrowd {
                 self.previous_positions[write] = self.previous_positions[read];
                 self.velocities[write] = self.velocities[read];
                 self.next_velocities[write] = self.next_velocities[read];
+                self.event_steering_state[write] = self.event_steering_state[read];
                 self.separation_memory[write] = self.separation_memory[read];
                 self.stuck_ticks[write] = self.stuck_ticks[read];
                 self.sleeping_until_tick[write] = self.sleeping_until_tick[read];
@@ -1532,6 +1538,7 @@ impl ZombieCrowd {
         self.previous_positions.truncate(write);
         self.velocities.truncate(write);
         self.next_velocities.truncate(write);
+        self.event_steering_state.truncate(write);
         self.separation_memory.truncate(write);
         self.stuck_ticks.truncate(write);
         self.sleeping_until_tick.truncate(write);
@@ -2013,6 +2020,7 @@ impl ZombieCrowd {
             self.alive_count += 1;
             self.velocities.push(Vec2::ZERO);
             self.next_velocities.push(Vec2::ZERO);
+            self.event_steering_state.push((NavCell { x: i32::MIN, y: i32::MIN }, NavCell { x: i32::MIN, y: i32::MIN }, u64::MAX));
             self.stuck_ticks.push(0);
             self.sleeping_until_tick.push(0);
             self.collision_due.push(0);
@@ -2061,6 +2069,7 @@ impl ZombieCrowd {
         self.previous_positions.clear();
         self.velocities.clear();
         self.next_velocities.clear();
+        self.event_steering_state.clear();
         self.stuck_ticks.clear();
         self.sleeping_until_tick.clear();
         self.collision_due.clear();
@@ -2354,7 +2363,8 @@ impl ZombieCrowd {
 
         // Steering decisions are staggered across ticks by stable zombie index.
         // Rayon reuses a persistent worker pool; workers write disjoint slices.
-        let parallel = zombie_count >= self.parallel_min_zombies();
+        let parallel = zombie_count >= self.parallel_min_zombies()
+            && !self.behavior_config.event_driven_movement;
         diagnostics.parallel_execution = parallel;
         let behavior_config = self.behavior_config;
         let aggregate_uic_grid = &self.aggregate_uic_grid;
@@ -2618,7 +2628,16 @@ impl ZombieCrowd {
                 let to_target = zombie_target - position;
                 let distance_squared = to_target.length_squared();
                 let interval = Self::update_interval(distance_squared);
-                if !Self::should_update(index, tick, interval) {
+                if behavior_config.event_driven_movement {
+                    let event_state = (NavCell::from_world(position), target_cell, navigation.revision);
+                    if self.event_steering_state[index] == event_state {
+                        self.next_velocities[index] = self.velocities[index];
+                        self.collision_due[index] = 0;
+                        continue;
+                    }
+                    self.event_steering_state[index] = event_state;
+                }
+                if !behavior_config.event_driven_movement && !Self::should_update(index, tick, interval) {
                     self.next_velocities[index] = self.velocities[index];
                     self.collision_due[index] = 0;
                     continue;
