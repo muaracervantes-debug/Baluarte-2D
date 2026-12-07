@@ -139,6 +139,14 @@ pub struct CrowdBehaviorConfig {
     pub stuck_sleep_threshold_ticks: usize,
     /// Period between wake checks.
     pub stuck_wake_interval_ticks: usize,
+    /// Benchmark-only: bias steering away from crowded spatial cells.
+    pub cell_capacity_enabled: bool,
+    /// Occupancy at which the destination cell starts receiving a cost penalty.
+    pub cell_capacity_soft_start: usize,
+    /// Destination cells at or above this occupancy are treated as unavailable.
+    pub cell_capacity_hard_limit: usize,
+    /// Additional world-distance cost per zombie above the soft-start threshold.
+    pub cell_capacity_penalty_per_zombie: f32,
     /// Distribute wake checks across stable per-zombie phases.
     pub stuck_wake_staggered: bool,
     pub collision_enabled: bool,
@@ -173,6 +181,10 @@ impl Default for CrowdBehaviorConfig {
             stuck_sleep_threshold_ticks: 10,
             stuck_wake_interval_ticks: 8,
             stuck_wake_staggered: true,
+            cell_capacity_enabled: false,
+            cell_capacity_soft_start: 5,
+            cell_capacity_hard_limit: 8,
+            cell_capacity_penalty_per_zombie: 12.0,
             collision_enabled: true,
             collision_diameter: COLLISION_DIAMETER,
             max_collision_neighbors: MAX_COLLISION_NEIGHBORS,
@@ -226,6 +238,15 @@ impl CrowdBehaviorConfig {
         if !self.separation_smoothing.is_finite() {
             self.separation_smoothing = defaults.separation_smoothing;
         }
+        if !self.cell_capacity_penalty_per_zombie.is_finite() {
+            self.cell_capacity_penalty_per_zombie = defaults.cell_capacity_penalty_per_zombie;
+        }
+
+        self.cell_capacity_soft_start = self.cell_capacity_soft_start.clamp(1, 64);
+        self.cell_capacity_hard_limit = self.cell_capacity_hard_limit
+            .clamp(self.cell_capacity_soft_start.saturating_add(1), 128);
+        self.cell_capacity_penalty_per_zombie =
+            self.cell_capacity_penalty_per_zombie.clamp(0.0, 128.0);
 
         self.stuck_sleep_threshold_ticks = self.stuck_sleep_threshold_ticks.clamp(1, 120);
         self.stuck_wake_interval_ticks = self.stuck_wake_interval_ticks.clamp(1, 120);
@@ -2408,6 +2429,18 @@ impl ZombieCrowd {
                             {
                                 desired = to_target.normalize_or_zero();
                             }
+                            // Benchmark-only cell capacity: choose a less crowded adjacent
+                            // spatial cell before applying the normal local crowd solver.
+                            // The current cell is never blocked, so agents can always leave it.
+                            if behavior_config.cell_capacity_enabled {
+                                desired = Self::capacity_aware_direction_from(
+                                    spatial_buckets,
+                                    position,
+                                    zombie_target,
+                                    desired,
+                                    behavior_config,
+                                );
+                            }
                             // Keep target attraction active in every solver. Experimental
                             // responses modify only local motion; pathfinding and target choice
                             // remain identical across benchmark variants.
@@ -3896,6 +3929,72 @@ impl ZombieCrowd {
         NavCell {
             x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
             y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
+        }
+    }
+
+    /// Selects an adjacent spatial cell with a lower target cost. Occupancy is
+    /// read directly from the already-built spatial hash; no extra neighbor scan
+    /// or per-zombie allocation is required. A full destination is never selected.
+    fn capacity_aware_direction_from(
+        spatial_buckets: &HashMap<NavCell, Vec<usize>>,
+        position: Vec2,
+        target: Vec2,
+        fallback_direction: Vec2,
+        config: CrowdBehaviorConfig,
+    ) -> Vec2 {
+        let current_cell = Self::spatial_cell(position);
+        let current_center = Vec2::new(
+            (current_cell.x as f32 + 0.5) * SPATIAL_CELL_SIZE,
+            (current_cell.y as f32 + 0.5) * SPATIAL_CELL_SIZE,
+        );
+        let current_distance = current_center.distance(target);
+
+        // If the target is already inside this cell, retain normal continuous steering.
+        if Self::spatial_cell(target) == current_cell {
+            return fallback_direction;
+        }
+
+        let mut best_score = f32::INFINITY;
+        let mut best_direction = Vec2::ZERO;
+        for offset_y in -1..=1 {
+            for offset_x in -1..=1 {
+                if offset_x == 0 && offset_y == 0 {
+                    continue;
+                }
+                let candidate = NavCell {
+                    x: current_cell.x + offset_x,
+                    y: current_cell.y + offset_y,
+                };
+                let center = Vec2::new(
+                    (candidate.x as f32 + 0.5) * SPATIAL_CELL_SIZE,
+                    (candidate.y as f32 + 0.5) * SPATIAL_CELL_SIZE,
+                );
+                let distance = center.distance(target);
+                // Avoid lateral/backward detours that do not improve target progress.
+                if distance >= current_distance {
+                    continue;
+                }
+                let occupancy = spatial_buckets.get(&candidate).map_or(0, Vec::len);
+                if occupancy >= config.cell_capacity_hard_limit {
+                    continue;
+                }
+                let excess = occupancy.saturating_add(1)
+                    .saturating_sub(config.cell_capacity_soft_start);
+                let occupancy_cost =
+                    excess as f32 * config.cell_capacity_penalty_per_zombie;
+                let score = distance + occupancy_cost;
+                if score < best_score {
+                    best_score = score;
+                    best_direction = (center - position).normalize_or_zero();
+                }
+            }
+        }
+
+        if best_direction == Vec2::ZERO {
+            // No admissible forward cell: wait rather than enter a full cell.
+            Vec2::ZERO
+        } else {
+            best_direction
         }
     }
 
