@@ -1565,6 +1565,16 @@ impl ZombieCrowd {
     /// Returns bounded-cost diagnostics about current crowd density and motion.
     /// Spatial-neighbor statistics sample at most 4,096 zombies and use the same
     /// bounded, spatially distributed bucket sampling as the simulation queries.
+    /// Counts living zombies at or beyond a world-space X coordinate.
+    /// Used by the independent bottleneck benchmark to measure actual passage throughput.
+    pub fn count_alive_at_or_beyond_x(&self, world_x: f32) -> usize {
+        self.positions
+            .iter()
+            .zip(self.alive.iter())
+            .filter(|(position, alive)| **alive != 0 && position.x >= world_x)
+            .count()
+    }
+
     pub fn behavior_metrics(&self, target: Vec2) -> ZombieBehaviorMetrics {
         const MAX_SAMPLED_ZOMBIES: usize = 4_096;
         const STOPPED_SPEED: f32 = ZOMBIE_SPEED * 0.1;
