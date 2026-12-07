@@ -1128,6 +1128,16 @@ fn fill_portal_flow_field_lookup(
     }
 }
 
+/// Benchmark-only navigation variants. Production keeps the integrated hierarchical mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BenchmarkNavigationMode {
+    Steering,
+    FlowField,
+    FlowFieldPortal,
+    #[default]
+    FlowFieldHierarchical,
+}
+
 /// Data-oriented crowd storage. Positions are contiguous and hordes are ranges
 /// into those arrays, keeping iteration cache-friendly and avoiding one heap
 /// allocation per zombie.
@@ -1156,8 +1166,8 @@ pub struct ZombieCrowd {
     spatial_entries: Vec<(NavCell, usize)>,
     // None uses the production default; benchmarks can force serial or Rayon.
     parallel_min_zombies_override: Option<usize>,
-    // Benchmark-only baseline: bypass pathfinding and steer directly toward the target.
-    force_direct_steering_for_benchmark: bool,
+    // Benchmark-only selector; Default preserves the current production navigation.
+    benchmark_navigation_mode: BenchmarkNavigationMode,
     navigation: NavigationGrid,
     flow_fields: VecDeque<FlowField>,
     portal_flow_fields: VecDeque<PortalFlowField>,
@@ -1196,10 +1206,10 @@ impl ZombieCrowd {
         self.parallel_min_zombies_override = minimum;
     }
 
-    /// Benchmark-only comparison against the original direct-to-target steering.
-    /// Solid navigation cells still block movement; only path planning is bypassed.
-    pub fn set_benchmark_force_direct_steering(&mut self, enabled: bool) {
-        self.force_direct_steering_for_benchmark = enabled;
+    /// Selects an isolated navigation implementation for reproducible benchmarks.
+    /// This setting is benchmark-only; normal gameplay retains the default hierarchy.
+    pub fn set_benchmark_navigation_mode(&mut self, mode: BenchmarkNavigationMode) {
+        self.benchmark_navigation_mode = mode;
     }
 
     fn parallel_min_zombies(&self) -> usize {
@@ -2153,8 +2163,12 @@ impl ZombieCrowd {
         let mut diagnostics = ZombieFrameDiagnostics::default();
         let target_cell = NavCell::from_world(target);
         let flow_anchor = target_cell.flow_anchor();
-        let has_navigation_obstacles =
-            self.navigation.has_obstacles() && !self.force_direct_steering_for_benchmark;
+        let navigation_mode = self.benchmark_navigation_mode;
+        let has_navigation_obstacles = self.navigation.has_obstacles()
+            && navigation_mode != BenchmarkNavigationMode::Steering;
+        let use_hierarchical_routing = has_navigation_obstacles
+            && matches!(navigation_mode, BenchmarkNavigationMode::FlowFieldPortal | BenchmarkNavigationMode::FlowFieldHierarchical);
+        let use_portal_flow_fields = navigation_mode == BenchmarkNavigationMode::FlowFieldHierarchical;
 
         // On an open map the shortest path is always the direct segment to the
         // current target. Building grid gradients and hierarchical routes in
@@ -2216,7 +2230,7 @@ impl ZombieCrowd {
         self.source_nodes.clear();
         let mut portal_targets: HashMap<SectorNode, NavCell> = HashMap::new();
 
-        if has_navigation_obstacles {
+        if use_hierarchical_routing {
             // Allocate only when this update actually needs hierarchical routing.
             // resize reuses capacity retained from previous obstacle-heavy updates.
             self.source_nodes.resize(zombie_count, None);
@@ -2295,10 +2309,12 @@ impl ZombieCrowd {
                 if let Some(waypoint) = waypoint {
                     let portal_cell = NavCell::from_world(*waypoint);
                     portal_targets.insert(source_node, portal_cell);
-                    if self.ensure_portal_flow_field(source_node, portal_cell) {
-                        diagnostics.portal_cache_hits += 1;
-                    } else {
-                        diagnostics.portal_cache_misses += 1;
+                    if use_portal_flow_fields {
+                        if self.ensure_portal_flow_field(source_node, portal_cell) {
+                            diagnostics.portal_cache_hits += 1;
+                        } else {
+                            diagnostics.portal_cache_misses += 1;
+                        }
                     }
                 }
             }
@@ -2439,23 +2455,27 @@ impl ZombieCrowd {
                                 {
                                     field.sample_direction(position)
                                 } else {
-                                    source_nodes[index]
-                                        .and_then(|node| {
-                                            portal_field_lookup
-                                                .get(&node)
-                                                .map(|(_, field_index)| {
-                                                    portal_flow_fields[*field_index]
-                                                        .sample_direction(position)
-                                                })
-                                                .or_else(|| {
-                                                    portal_targets.get(&node).map(|portal| {
-                                                        (SectorNavigator::cell_center(*portal)
-                                                            - position)
-                                                            .normalize_or_zero()
+                                    if navigation_mode == BenchmarkNavigationMode::FlowField {
+                                        to_target.normalize_or_zero()
+                                    } else {
+                                        source_nodes[index]
+                                            .and_then(|node| {
+                                                portal_field_lookup
+                                                    .get(&node)
+                                                    .map(|(_, field_index)| {
+                                                        portal_flow_fields[*field_index]
+                                                            .sample_direction(position)
                                                     })
-                                                })
-                                        })
-                                        .unwrap_or_else(|| to_target.normalize_or_zero())
+                                                    .or_else(|| {
+                                                        portal_targets.get(&node).map(|portal| {
+                                                            (SectorNavigator::cell_center(*portal)
+                                                                - position)
+                                                                .normalize_or_zero()
+                                                        })
+                                                    })
+                                            })
+                                            .unwrap_or_else(|| to_target.normalize_or_zero())
+                                    }
                                 }
                             };
                             if !special_target
