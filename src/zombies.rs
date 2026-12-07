@@ -1170,6 +1170,14 @@ fn fill_portal_flow_field_lookup(
 pub struct ZombieCrowd {
     positions: Vec<Vec2>,
     previous_positions: Vec<Vec2>,
+    strengths: Vec<u8>,
+    displacements: Vec<u8>,
+    health: Vec<f32>,
+    spawn_stats_remaining: u8,
+    spawn_stats_group_index: u64,
+    current_spawn_strength: u8,
+    current_spawn_displacement: u8,
+    current_spawn_health: f32,
     velocities: Vec<Vec2>,
     next_velocities: Vec<Vec2>,
     // Last event state used to invalidate cached steering decisions.
@@ -1227,6 +1235,53 @@ impl ZombieCrowd {
     /// than shifting every following entity whenever a turret scores a kill.
     pub fn len(&self) -> usize {
         self.alive_count
+    }
+
+    /// Current health for a live zombie at its dense storage index.
+    pub fn zombie_health(&self, index: usize) -> Option<f32> {
+        (index < self.health.len() && self.alive[index] != 0).then_some(self.health[index])
+    }
+
+    /// Sum of the strength values of at most two zombies attacking one block face.
+    pub fn zombie_attack_damage_on_face(&self, cell_x: i32, cell_y: i32, face: u8) -> u16 {
+        const FACE_DEPTH: f32 = 20.0;
+        const FACE_INSET: f32 = 6.0;
+        let min_x = cell_x as f32 * NAV_CELL_WORLD_SIZE;
+        let min_y = cell_y as f32 * NAV_CELL_WORLD_SIZE;
+        let max_x = min_x + NAV_CELL_WORLD_SIZE;
+        let max_y = min_y + NAV_CELL_WORLD_SIZE;
+
+        let (query_min, query_max) = match face {
+            0 => (Vec2::new(min_x - FACE_DEPTH, min_y + FACE_INSET), Vec2::new(min_x, max_y - FACE_INSET)),
+            1 => (Vec2::new(max_x, min_y + FACE_INSET), Vec2::new(max_x + FACE_DEPTH, max_y - FACE_INSET)),
+            2 => (Vec2::new(min_x + FACE_INSET, min_y - FACE_DEPTH), Vec2::new(max_x - FACE_INSET, min_y)),
+            3 => (Vec2::new(min_x + FACE_INSET, max_y), Vec2::new(max_x - FACE_INSET, max_y + FACE_DEPTH)),
+            _ => return 0,
+        };
+
+        let first = Self::spatial_cell(query_min);
+        let last = Self::spatial_cell(query_max);
+        let mut damage = 0u16;
+        let mut attackers = 0usize;
+        for bucket_y in first.y..=last.y {
+            for bucket_x in first.x..=last.x {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell { x: bucket_x, y: bucket_y }) else {
+                    continue;
+                };
+                for &index in bucket {
+                    if self.alive[index] == 0 { continue; }
+                    let position = self.positions[index];
+                    if position.x >= query_min.x && position.x <= query_max.x
+                        && position.y >= query_min.y && position.y <= query_max.y
+                    {
+                        damage = damage.saturating_add(self.strengths[index] as u16);
+                        attackers += 1;
+                        if attackers == 2 { return damage; }
+                    }
+                }
+            }
+        }
+        damage
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1495,14 +1550,13 @@ impl ZombieCrowd {
         nearest.map(|(position, _)| position)
     }
 
-    /// Kills one living zombie touched by the projectile's swept segment.
-    /// Testing the whole segment prevents fast projectiles from tunnelling through targets.
-    pub fn kill_zombie_intersecting_segment(
-        &mut self,
+    /// Finds the closest living zombie touched by a swept projectile segment.
+    fn zombie_intersecting_segment_index(
+        &self,
         start: Vec2,
         end: Vec2,
         hit_radius: f32,
-    ) -> Option<Vec2> {
+    ) -> Option<usize> {
         let radius = hit_radius.max(0.0);
         let padding = Vec2::splat(radius);
         let min_cell = Self::spatial_cell(start.min(end) - padding);
@@ -1514,22 +1568,15 @@ impl ZombieCrowd {
 
         for cell_y in min_cell.y..=max_cell.y {
             for cell_x in min_cell.x..=max_cell.x {
-                let Some(bucket) = self.spatial_buckets.get(&NavCell {
-                    x: cell_x,
-                    y: cell_y,
-                }) else {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell { x: cell_x, y: cell_y }) else {
                     continue;
                 };
                 for &index in bucket {
-                    if self.alive[index] == 0 {
-                        continue;
-                    }
+                    if self.alive[index] == 0 { continue; }
                     let position = self.positions[index];
                     let t = if segment_length_squared > 0.0001 {
                         ((position - start).dot(segment) / segment_length_squared).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
+                    } else { 0.0 };
                     let closest = start + segment * t;
                     let distance_squared = position.distance_squared(closest);
                     if distance_squared <= radius_squared
@@ -1540,7 +1587,35 @@ impl ZombieCrowd {
                 }
             }
         }
-        let (index, _) = hit?;
+        hit.map(|(index, _)| index)
+    }
+
+    /// Applies projectile damage to the closest intersected zombie. Returns its position
+    /// whenever a hit occurs, even if the zombie survives and the projectile is consumed.
+    pub fn damage_zombie_intersecting_segment(
+        &mut self,
+        start: Vec2,
+        end: Vec2,
+        hit_radius: f32,
+        damage: f32,
+    ) -> Option<Vec2> {
+        let index = self.zombie_intersecting_segment_index(start, end, hit_radius)?;
+        let hit_position = self.positions[index];
+        self.health[index] = (self.health[index] - damage.max(0.0)).max(0.0);
+        if self.health[index] <= 0.0 {
+            self.mark_zombie_dead(index);
+        }
+        Some(hit_position)
+    }
+
+    /// Instant-kill variant retained for benchmarks and explicit one-hit effects.
+    pub fn kill_zombie_intersecting_segment(
+        &mut self,
+        start: Vec2,
+        end: Vec2,
+        hit_radius: f32,
+    ) -> Option<Vec2> {
+        let index = self.zombie_intersecting_segment_index(start, end, hit_radius)?;
         Some(self.mark_zombie_dead(index))
     }
 
@@ -1574,6 +1649,9 @@ impl ZombieCrowd {
             if write != read {
                 self.positions[write] = self.positions[read];
                 self.previous_positions[write] = self.previous_positions[read];
+                self.strengths[write] = self.strengths[read];
+                self.displacements[write] = self.displacements[read];
+                self.health[write] = self.health[read];
                 self.velocities[write] = self.velocities[read];
                 self.next_velocities[write] = self.next_velocities[read];
                 self.event_steering_state[write] = self.event_steering_state[read];
@@ -1598,6 +1676,9 @@ impl ZombieCrowd {
 
         self.positions.truncate(write);
         self.previous_positions.truncate(write);
+        self.strengths.truncate(write);
+        self.displacements.truncate(write);
+        self.health.truncate(write);
         self.velocities.truncate(write);
         self.next_velocities.truncate(write);
         self.event_steering_state.truncate(write);
@@ -1955,6 +2036,9 @@ impl ZombieCrowd {
 
         self.positions.try_reserve(requested)?;
         self.previous_positions.try_reserve(requested)?;
+        self.strengths.try_reserve(requested)?;
+        self.displacements.try_reserve(requested)?;
+        self.health.try_reserve(requested)?;
         self.alive.try_reserve(requested)?;
         self.custom_targets.try_reserve(requested)?;
         self.velocities.try_reserve(requested)?;
@@ -2098,6 +2182,28 @@ impl ZombieCrowd {
                 });
             }
 
+            if self.spawn_stats_remaining == 0 {
+                let seed = self.spawn_stats_group_index.wrapping_add(1);
+                let pick = |salt: u64, count: u64| -> u64 {
+                    let mut value = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(salt);
+                    value ^= value >> 30;
+                    value = value.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                    value ^= value >> 27;
+                    value = value.wrapping_mul(0x94D0_49BB_1331_11EB);
+                    value ^= value >> 31;
+                    value % count
+                };
+                self.current_spawn_strength = (10 + pick(0xA076_1D64_78BD_642F, 5) * 10) as u8;
+                self.current_spawn_displacement = (10 + pick(0xE703_7ED1_A0B4_28DB, 5) * 5) as u8;
+                self.current_spawn_health = (20 + pick(0x8EBC_6AF0_9C88_C6E3, 5) * 10) as f32;
+                self.spawn_stats_group_index = self.spawn_stats_group_index.wrapping_add(1);
+                self.spawn_stats_remaining = 5;
+            }
+            self.strengths.push(self.current_spawn_strength);
+            self.displacements.push(self.current_spawn_displacement);
+            self.health.push(self.current_spawn_health);
+            self.spawn_stats_remaining -= 1;
+
             self.positions.push(position);
             self.previous_positions.push(position);
             self.alive.push(1);
@@ -2168,6 +2274,14 @@ impl ZombieCrowd {
     pub fn clear(&mut self) {
         self.positions.clear();
         self.previous_positions.clear();
+        self.strengths.clear();
+        self.displacements.clear();
+        self.health.clear();
+        self.spawn_stats_remaining = 0;
+        self.spawn_stats_group_index = 0;
+        self.current_spawn_strength = 0;
+        self.current_spawn_displacement = 0;
+        self.current_spawn_health = 0.0;
         self.velocities.clear();
         self.next_velocities.clear();
         self.event_steering_state.clear();
@@ -2596,6 +2710,7 @@ impl ZombieCrowd {
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
+        let displacements = &self.displacements;
         let sleeping_until_tick = &self.sleeping_until_tick;
         let collision_freeze_sleeping = &self.collision_freeze_sleeping;
         // Build once per update after all LRU promotions/insertions. Steering
@@ -2873,6 +2988,9 @@ impl ZombieCrowd {
                                         * ZOMBIE_SPEED;
                                 }
                             }
+                            let individual_speed =
+                                displacements[index] as f32 * (NAV_CELL_WORLD_SIZE / 10.0);
+                            computed_velocity *= individual_speed / ZOMBIE_SPEED;
                             *due = 1;
                             *next_velocity = computed_velocity;
                         }
@@ -3090,6 +3208,9 @@ impl ZombieCrowd {
                             * ZOMBIE_SPEED;
                     }
                 }
+                let individual_speed =
+                    self.displacements[index] as f32 * (NAV_CELL_WORLD_SIZE / 10.0);
+                computed_velocity *= individual_speed / ZOMBIE_SPEED;
                 self.collision_due[index] = 1;
                 self.next_velocities[index] = computed_velocity;
             }
@@ -3318,7 +3439,7 @@ impl ZombieCrowd {
             }
 
             let progress_epsilon = behavior_config.collision_freeze_progress_epsilon;
-            let attempted_speed_squared = (ZOMBIE_SPEED * 0.1).powi(2);
+            let attempted_speed_squared = (NAV_CELL_WORLD_SIZE * 0.1).powi(2);
             let sleep_after_seconds = behavior_config.collision_freeze_stuck_ticks as f32 * 0.05;
             for index in 0..zombie_count {
                 if self.alive[index] == 0
@@ -3334,7 +3455,9 @@ impl ZombieCrowd {
                 // `next_velocities` is reused as collision-correction scratch; velocities
                 // still contains the steering intent for this integration step.
                 let intended = self.velocities[index];
-                let attempted_direction = if intended.length_squared() > attempted_speed_squared {
+                let zombie_attempted_speed_squared =
+                    (self.displacements[index] as f32 * (NAV_CELL_WORLD_SIZE / 10.0) * 0.1).powi(2);
+                let attempted_direction = if intended.length_squared() > zombie_attempted_speed_squared.max(attempted_speed_squared * 0.01) {
                     intended.normalize_or_zero()
                 } else {
                     (selected_target - position).normalize_or_zero()
@@ -4557,6 +4680,39 @@ mod tests {
         let direction = field.sample_direction(Vec2::new(20_000.0, 0.0));
         assert!(direction.x < -0.9);
         assert!(direction.y.abs() < 0.1);
+    }
+
+    #[test]
+    fn zombie_stats_are_shared_by_each_consecutive_group_of_five_across_spawn_calls() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 2).unwrap();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 3).unwrap();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 5).unwrap();
+
+        for start in [0usize, 5] {
+            for index in (start + 1)..(start + 5) {
+                assert_eq!(crowd.strengths[index], crowd.strengths[start]);
+                assert_eq!(crowd.displacements[index], crowd.displacements[start]);
+                assert_eq!(crowd.health[index], crowd.health[start]);
+            }
+        }
+        assert!([10, 20, 30, 40, 50].contains(&crowd.strengths[0]));
+        assert!([10, 15, 20, 25, 30].contains(&crowd.displacements[0]));
+        assert!([20.0, 30.0, 40.0, 50.0, 60.0].contains(&crowd.health[0]));
+    }
+
+    #[test]
+    fn displacement_ten_means_one_world_block_per_second() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.displacements[0] = 10;
+        crowd.set_behavior_config(CrowdBehaviorConfig {
+            separation_mode: SeparationMode::Disabled,
+            collision_enabled: false,
+            ..CrowdBehaviorConfig::default()
+        });
+        crowd.update(0.05, Vec2::new(10_000.0, 0.0));
+        assert!((crowd.velocities[0].length() - NAV_CELL_WORLD_SIZE).abs() < 0.01);
     }
 
     #[test]
