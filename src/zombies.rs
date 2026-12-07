@@ -4308,6 +4308,26 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn stuck_detection_and_sleep_wake_are_independently_configurable() {
+        let mut config = CrowdBehaviorConfig::default();
+        assert!(!config.stuck_detection_enabled);
+        assert!(!config.sleep_wake_enabled);
+
+        config.stuck_detection_enabled = true;
+        config.sleep_wake_enabled = false;
+        let detection_only = config.sanitized();
+        assert!(detection_only.stuck_detection_enabled);
+        assert!(!detection_only.sleep_wake_enabled);
+
+        config.stuck_detection_enabled = false;
+        config.sleep_wake_enabled = true;
+        let sleep_only = config.sanitized();
+        assert!(!sleep_only.stuck_detection_enabled);
+        assert!(sleep_only.sleep_wake_enabled);
+    }
+
     #[test]
     fn event_driven_steering_is_cached_until_a_navigation_event() {
         let mut crowd = ZombieCrowd::default();
