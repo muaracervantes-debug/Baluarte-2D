@@ -243,7 +243,9 @@ impl CrowdBehaviorConfig {
         }
 
         self.cell_capacity_hard_limit = self.cell_capacity_hard_limit.clamp(1, 128);
-        self.cell_capacity_soft_start = self.cell_capacity_soft_start.clamp(1, self.cell_capacity_hard_limit);
+        self.cell_capacity_soft_start = self
+            .cell_capacity_soft_start
+            .clamp(1, self.cell_capacity_hard_limit);
         self.cell_capacity_penalty_per_zombie =
             self.cell_capacity_penalty_per_zombie.clamp(0.0, 128.0);
 
