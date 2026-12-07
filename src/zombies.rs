@@ -5645,6 +5645,22 @@ mod tests {
     }
 
     #[test]
+    fn turret_damage_reduces_health_and_kills_only_after_three_hits_on_sixty_hp() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.health[0] = 60.0;
+        let target = crowd.positions[0];
+        crowd.rebuild_spatial_hash();
+
+        assert_eq!(crowd.damage_zombie_intersecting_segment(target, target, 1.0, 20.0), Some(target));
+        assert_eq!(crowd.zombie_health(0), Some(40.0));
+        crowd.damage_zombie_intersecting_segment(target, target, 1.0, 20.0);
+        assert_eq!(crowd.zombie_health(0), Some(20.0));
+        crowd.damage_zombie_intersecting_segment(target, target, 1.0, 20.0);
+        assert!(crowd.is_empty());
+    }
+
+    #[test]
     fn projectile_segment_can_miss_a_zombie() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
@@ -5793,6 +5809,21 @@ mod tests {
         crowd.positions[2] = Vec2::new(-8.0, 18.0);
         crowd.rebuild_spatial_hash();
         assert_eq!(crowd.zombie_attackers_on_face(0, 0, 0), 2);
+    }
+
+    #[test]
+    fn zombie_strength_controls_building_damage_with_two_attackers_per_face() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 3).unwrap();
+        crowd.positions[0] = Vec2::new(-8.0, 10.0);
+        crowd.positions[1] = Vec2::new(-8.0, 24.0);
+        crowd.positions[2] = Vec2::new(-8.0, 18.0);
+        crowd.strengths[0] = 10;
+        crowd.strengths[1] = 20;
+        crowd.strengths[2] = 50;
+        crowd.rebuild_spatial_hash();
+
+        assert_eq!(crowd.zombie_attack_damage_on_face(0, 0, 0), 30);
     }
 
     #[test]
