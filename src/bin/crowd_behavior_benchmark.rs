@@ -881,7 +881,11 @@ fn run_case(
     let mut crowd = ZombieCrowd::default();
     crowd.set_behavior_config(case.config);
     crowd.set_parallel_min_zombies_override(parallel_min_zombies_override);
-    let spawn_center = if matches!(scenario, Scenario::NarrowPassage) { Vec2::new(-6_000.0, 0.0) } else { Vec2::ZERO };
+    let spawn_center = if matches!(scenario, Scenario::NarrowPassage) {
+        Vec2::new(-6_000.0, 0.0)
+    } else {
+        Vec2::ZERO
+    };
     let spawned = crowd.spawn_debug_zombies(spawn_center, population)?;
     if spawned != population {
         return Err(
