@@ -545,6 +545,12 @@ struct BehaviorSample {
     crowd: ZombieBehaviorMetrics,
     /// Cumulative number of zombies that have crossed the bottleneck wall.
     bottleneck_crossed_zombies: Option<usize>,
+    source_sector_count: usize,
+    distinct_portal_count: usize,
+    unresolved_source_zombies: usize,
+    portal_flow_cache_entries: usize,
+    route_planning_ms: f64,
+    portal_flow_build_ms: f64,
     metric_collection_ms: f64,
 }
 
@@ -802,6 +808,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(|scenario| {
             if matches!(scenario, Scenario::SpawnOverlap) {
                 2
+            } else if matches!(scenario, Scenario::NarrowPassage) {
+                6
             } else {
                 cases.len()
             }
@@ -815,6 +823,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .iter()
                 .filter(|case| {
                     case.id == "baseline_current" || case.id == "hard_body_solid_contacts"
+                })
+                .collect()
+        } else if matches!(scenario, Scenario::NarrowPassage) {
+            // Keep the bottleneck matrix focused on the baseline, each individual
+            // technique, and the two combinations being evaluated.
+            cases
+                .iter()
+                .filter(|case| {
+                    matches!(
+                        case.id,
+                        "baseline_current"
+                            | "steering_soft_separation"
+                            | "steering_stuck_sleep"
+                            | "steering_stuck_sleep_staggered"
+                            | "soft_separation_plus_sleep"
+                            | "soft_separation_plus_staggered_sleep"
+                    )
                 })
                 .collect()
         } else {
@@ -954,6 +979,12 @@ fn run_case(
                 crowd: crowd_metrics,
                 bottleneck_crossed_zombies: matches!(scenario, Scenario::NarrowPassage)
                     .then(|| crowd.count_alive_at_or_beyond_x(0.0)),
+                source_sector_count: crowd.diagnostics().source_sector_count,
+                distinct_portal_count: crowd.diagnostics().distinct_portal_count,
+                unresolved_source_zombies: crowd.diagnostics().unresolved_source_zombies,
+                portal_flow_cache_entries: crowd.diagnostics().portal_flow_cache_entries,
+                route_planning_ms: crowd.diagnostics().route_planning_ms,
+                portal_flow_build_ms: crowd.diagnostics().portal_flow_build_ms,
                 metric_collection_ms,
             });
             window_times.clear();
