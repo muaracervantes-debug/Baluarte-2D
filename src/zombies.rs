@@ -137,8 +137,10 @@ pub struct CrowdBehaviorConfig {
     pub stuck_sleep_enabled: bool,
     /// Consecutive blocked updates required before entering the sleeping state.
     pub stuck_sleep_threshold_ticks: usize,
-    /// Period between wake checks; per-zombie phase offsets stagger wakeups.
+    /// Period between wake checks.
     pub stuck_wake_interval_ticks: usize,
+    /// Distribute wake checks across stable per-zombie phases.
+    pub stuck_wake_staggered: bool,
     pub collision_enabled: bool,
     pub collision_diameter: f32,
     pub max_collision_neighbors: usize,
@@ -170,6 +172,7 @@ impl Default for CrowdBehaviorConfig {
             stuck_sleep_enabled: false,
             stuck_sleep_threshold_ticks: 10,
             stuck_wake_interval_ticks: 8,
+            stuck_wake_staggered: true,
             collision_enabled: true,
             collision_diameter: COLLISION_DIAMETER,
             max_collision_neighbors: MAX_COLLISION_NEIGHBORS,
@@ -2263,7 +2266,11 @@ impl ZombieCrowd {
                 if blocked {
                     self.stuck_ticks[index] = self.stuck_ticks[index].saturating_add(1);
                     if self.stuck_ticks[index] >= threshold {
-                        let phase = (index as u64) % wake_interval;
+                        let phase = if self.behavior_config.stuck_wake_staggered {
+                            (index as u64) % wake_interval
+                        } else {
+                            0
+                        };
                         self.sleeping_until_tick[index] = tick + wake_interval + phase;
                         self.stuck_ticks[index] = 0;
                     }
