@@ -1156,6 +1156,8 @@ pub struct ZombieCrowd {
     spatial_entries: Vec<(NavCell, usize)>,
     // None uses the production default; benchmarks can force serial or Rayon.
     parallel_min_zombies_override: Option<usize>,
+    // Benchmark-only baseline: bypass pathfinding and steer directly toward the target.
+    force_direct_steering_for_benchmark: bool,
     navigation: NavigationGrid,
     flow_fields: VecDeque<FlowField>,
     portal_flow_fields: VecDeque<PortalFlowField>,
@@ -1192,6 +1194,12 @@ impl ZombieCrowd {
     /// default, Some(0) to force Rayon, or Some(usize::MAX) to force serial work.
     pub fn set_parallel_min_zombies_override(&mut self, minimum: Option<usize>) {
         self.parallel_min_zombies_override = minimum;
+    }
+
+    /// Benchmark-only comparison against the original direct-to-target steering.
+    /// Solid navigation cells still block movement; only path planning is bypassed.
+    pub fn set_benchmark_force_direct_steering(&mut self, enabled: bool) {
+        self.force_direct_steering_for_benchmark = enabled;
     }
 
     fn parallel_min_zombies(&self) -> usize {
@@ -2145,7 +2153,8 @@ impl ZombieCrowd {
         let mut diagnostics = ZombieFrameDiagnostics::default();
         let target_cell = NavCell::from_world(target);
         let flow_anchor = target_cell.flow_anchor();
-        let has_navigation_obstacles = self.navigation.has_obstacles();
+        let has_navigation_obstacles =
+            self.navigation.has_obstacles() && !self.force_direct_steering_for_benchmark;
 
         // On an open map the shortest path is always the direct segment to the
         // current target. Building grid gradients and hierarchical routes in
