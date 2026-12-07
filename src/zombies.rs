@@ -2197,6 +2197,75 @@ impl ZombieCrowd {
         false
     }
 
+    fn collision_freeze_can_wake(&self, index: usize, target: Vec2) -> bool {
+        if self.alive.get(index).copied().unwrap_or(0) == 0 {
+            return false;
+        }
+        let position = self.positions[index];
+        let (selected_target, _) = Self::preferred_target(position, target, &self.structure_targets);
+        let direction = (selected_target - position).normalize_or_zero();
+        if direction == Vec2::ZERO {
+            return false;
+        }
+        let candidate = position + direction * self.behavior_config.collision_diameter;
+        if !self.navigation.is_walkable(NavCell::from_world(candidate)) {
+            return false;
+        }
+        let cell = Self::spatial_cell(candidate);
+        let radius_squared = self.behavior_config.collision_diameter.powi(2);
+        let mut blockers = 0usize;
+        for oy in -1..=1 {
+            for ox in -1..=1 {
+                if let Some(bucket) = self.spatial_buckets.get(&NavCell { x: cell.x + ox, y: cell.y + oy }) {
+                    for &other in bucket {
+                        if other != index && self.alive[other] != 0
+                            && candidate.distance_squared(self.positions[other]) < radius_squared {
+                            blockers += 1;
+                            if blockers >= 2 { return false; }
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Local event wake: inspect only the nine Spatial Hash buckets around a death,
+    /// a departing neighbor, or a newly opened obstacle cell.
+    fn wake_sleepers_near(&mut self, event_position: Vec2, target: Vec2) -> usize {
+        if !self.behavior_config.collision_freeze_enabled {
+            return 0;
+        }
+        let center = Self::spatial_cell(event_position);
+        let radius_squared = (SPATIAL_CELL_SIZE * 2.0).powi(2);
+        let mut woken = 0usize;
+        for oy in -1..=1 {
+            for ox in -1..=1 {
+                let cell = NavCell { x: center.x + ox, y: center.y + oy };
+                let Some(bucket) = self.spatial_buckets.get(&cell) else { continue; };
+                for &index in bucket {
+                    if self.collision_freeze_sleeping[index] == 0
+                        || self.alive[index] == 0
+                        || self.positions[index].distance_squared(event_position) > radius_squared {
+                        continue;
+                    }
+                    if self.collision_freeze_can_wake(index, target) {
+                        self.collision_freeze_sleeping[index] = 0;
+                        self.collision_freeze_stuck_ticks[index] = 0;
+                        self.collision_freeze_cooldown_until[index] =
+                            self.simulation_tick + self.behavior_config.collision_freeze_wake_cooldown_ticks as u64;
+                        self.velocities[index] = Vec2::ZERO;
+                        self.next_velocities[index] = Vec2::ZERO;
+                        self.collision_due[index] = 0;
+                        woken += 1;
+                    }
+                }
+            }
+        }
+        self.collision_freeze_wakeups_pending += woken;
+        woken
+    }
+
     pub fn update(&mut self, delta_seconds: f32, target: Vec2) {
         let update_started = Instant::now();
 
