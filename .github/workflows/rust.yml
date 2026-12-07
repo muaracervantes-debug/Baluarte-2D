@@ -1,0 +1,65 @@
+name: Rust checks
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux window-system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxi-dev \
+            libxrandr-dev \
+            libxcursor-dev \
+            libxinerama-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format Rust sources
+        run: cargo fmt --all
+      - name: Commit formatting on branch pushes
+        if: github.event_name == 'push'
+        run: |
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .
+            git commit -m "Apply rustfmt formatting"
+            git push
+          fi
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run tests
+        run: cargo test --all-targets
+      - name: Smoke-test independent crowd behavior benchmark
+        run: cargo run --release --bin crowd_behavior_benchmark -- --quick --zombies 1000 --output target/crowd-behavior-smoke.json
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Windows executable
+        env:
+          BALUARTE_GIT_COMMIT: ${{ github.sha }}
+        run: cargo build --release --bin baluarte-2d --bin crowd_behavior_benchmark
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Baluarte-2D-Windows-x64
+          path: target/release/baluarte-2d.exe
+          if-no-files-found: error
+          retention-days: 30
