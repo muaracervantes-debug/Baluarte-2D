@@ -126,6 +126,24 @@ fn behavior_cases() -> Vec<BehaviorCase> {
     let mut steering_soft_separation = baseline;
     steering_soft_separation.soft_separation = true;
 
+    // Cell-capacity variants use the existing 32x32 spatial hash cells. They
+    // change only destination-cell selection; collision and separation stay enabled.
+    let mut cell_capacity_5 = baseline;
+    cell_capacity_5.cell_capacity_enabled = true;
+    cell_capacity_5.cell_capacity_soft_start = 5;
+    cell_capacity_5.cell_capacity_hard_limit = 5;
+    let mut cell_capacity_7 = baseline;
+    cell_capacity_7.cell_capacity_enabled = true;
+    cell_capacity_7.cell_capacity_soft_start = 7;
+    cell_capacity_7.cell_capacity_hard_limit = 7;
+    let mut cell_capacity_5_to_7 = baseline;
+    cell_capacity_5_to_7.cell_capacity_enabled = true;
+    cell_capacity_5_to_7.cell_capacity_soft_start = 5;
+    cell_capacity_5_to_7.cell_capacity_hard_limit = 8;
+    cell_capacity_5_to_7.cell_capacity_penalty_per_zombie = 12.0;
+    let mut cell_capacity_progressive = cell_capacity_5_to_7;
+    cell_capacity_progressive.cell_capacity_penalty_per_zombie = 24.0;
+
     // Sleep after 10 consecutive blocked updates. The first case checks every
     // sleeping zombie on the same interval; the second staggers checks by index.
     let mut steering_stuck_sleep = baseline;
@@ -266,6 +284,30 @@ fn behavior_cases() -> Vec<BehaviorCase> {
             name: "Steering — separação suave",
             purpose: "Aplica zona morta de penetração, força proporcional à profundidade da sobreposição e suavização temporal; mantém colisão posicional e demais parâmetros do baseline.",
             config: steering_soft_separation,
+        },
+        BehaviorCase {
+            id: "cell_capacity_hard_5",
+            name: "Capacidade por célula — limite rígido 5",
+            purpose: "Impede escolher uma célula espacial de destino com 5 ou mais zumbis; não bloqueia a saída da célula atual. Controle de capacidade estrita.",
+            config: cell_capacity_5,
+        },
+        BehaviorCase {
+            id: "cell_capacity_hard_7",
+            name: "Capacidade por célula — limite rígido 7",
+            purpose: "Impede escolher uma célula espacial de destino com 7 ou mais zumbis; não bloqueia a saída da célula atual. Controle de capacidade estrita.",
+            config: cell_capacity_7,
+        },
+        BehaviorCase {
+            id: "cell_capacity_soft_5_hard_8",
+            name: "Capacidade por célula — preferência 5, bloqueio 8",
+            purpose: "A partir de 5 ocupantes, adiciona custo crescente à escolha da célula; com 8 ou mais, a célula deixa de ser elegível.",
+            config: cell_capacity_5_to_7,
+        },
+        BehaviorCase {
+            id: "cell_capacity_progressive_5_hard_8",
+            name: "Capacidade por célula — penalidade progressiva forte",
+            purpose: "Mesma faixa de preferência 5 a 7 e bloqueio em 8, mas com o dobro do custo por ocupante excedente para comparar a intensidade do desvio.",
+            config: cell_capacity_progressive,
         },
         BehaviorCase {
             id: "steering_stuck_sleep",
