@@ -502,6 +502,8 @@ impl BuildMenu {
             self.structures.remove(&anchor);
             for cell in kind.footprint_cells(anchor) {
                 self.occupied_cells.remove(&cell);
+                // Mounted turrets are attached to the wall and are destroyed with it.
+                self.mounted_turrets.remove(&cell);
             }
         }
         destroyed
