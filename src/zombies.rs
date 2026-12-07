@@ -3320,7 +3320,9 @@ impl ZombieCrowd {
                 let position = self.positions[index];
                 let (selected_target, _) =
                     Self::preferred_target(position, target, &self.structure_targets);
-                let intended = self.next_velocities[index];
+                // `next_velocities` is reused as collision-correction scratch; velocities
+                // still contains the steering intent for this integration step.
+                let intended = self.velocities[index];
                 let attempted_direction = if intended.length_squared() > attempted_speed_squared {
                     intended.normalize_or_zero()
                 } else {
