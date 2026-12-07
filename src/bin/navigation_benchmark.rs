@@ -20,7 +20,7 @@ use std::{
 use glam::Vec2;
 use serde::Serialize;
 use sysinfo::{get_current_pid, ProcessesToUpdate, System};
-use zombies::{ZombieCrowd, ZombieFrameDiagnostics};
+use zombies::{BenchmarkNavigationMode, ZombieCrowd, ZombieFrameDiagnostics};
 
 const FIXED_STEP_SECONDS: f32 = 1.0 / 20.0;
 const SIMULATION_BUDGET_MS: f64 = 50.0;
@@ -461,10 +461,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     system.refresh_memory();
 
     let mut results = Vec::new();
-    // Run both methods against identical deterministic scenarios, populations and targets.
-    // The direct baseline bypasses path planning but still respects solid-cell collision.
-    for force_direct_steering in [true, false] {
-        let method = if force_direct_steering { "direct_steering_baseline" } else { "flow_field_hierarchical" };
+    // Every method gets a fresh deterministic crowd with identical spawn, target and obstacles.
+    let methods = [
+        (BenchmarkNavigationMode::Steering, "steering"),
+        (BenchmarkNavigationMode::FlowField, "flow_field"),
+        (BenchmarkNavigationMode::FlowFieldPortal, "flow_field_portal_navigation"),
+        (BenchmarkNavigationMode::FlowFieldHierarchical, "flow_field_hierarchical_navigation"),
+    ];
+    for (navigation_mode, method) in methods {
         for scenario in &options.scenarios {
             for &population in &options.populations {
                 println!(
@@ -479,7 +483,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     options.warmup_frames,
                     options.portal_cache_capacity,
                     options.parallel_min_zombies_override,
-                    force_direct_steering,
+                    navigation_mode,
                 )?;
             println!(
                 "  média: {:.3} ms | p95: {:.3} ms | CPU do processo: {:?}% | RAM do processo: {:?} MB",
@@ -723,12 +727,12 @@ fn prepare_scenario(
     population: usize,
     portal_cache_capacity: usize,
     parallel_min_zombies_override: Option<usize>,
-    force_direct_steering: bool,
+    navigation_mode: BenchmarkNavigationMode,
 ) -> Result<ScenarioSetup, Box<dyn Error>> {
     let mut crowd = ZombieCrowd::default();
     crowd.set_portal_flow_field_cache_capacity(portal_cache_capacity);
     crowd.set_parallel_min_zombies_override(parallel_min_zombies_override);
-    crowd.set_benchmark_force_direct_steering(force_direct_steering);
+    crowd.set_benchmark_navigation_mode(navigation_mode);
     crowd.spawn_debug_zombies(Vec2::ZERO, population)?;
 
     let (target, blocked_cells, layout, spacing_world_units, notes) = match scenario {
@@ -803,7 +807,7 @@ fn run_scenario(
     warmup_frames: usize,
     portal_cache_capacity: usize,
     parallel_min_zombies_override: Option<usize>,
-    force_direct_steering: bool,
+    navigation_mode: BenchmarkNavigationMode,
 ) -> Result<ScenarioReport, Box<dyn Error>> {
     let setup_started = Instant::now();
     let mut setup = prepare_scenario(
@@ -811,7 +815,7 @@ fn run_scenario(
         population,
         portal_cache_capacity,
         parallel_min_zombies_override,
-        force_direct_steering,
+        navigation_mode,
     )?;
     let setup_ms = setup_started.elapsed().as_secs_f64() * 1_000.0;
 
@@ -860,7 +864,12 @@ fn run_scenario(
 
     Ok(ScenarioReport {
         scenario: scenario.name(),
-        navigation_method: if force_direct_steering { "direct_steering_baseline" } else { "flow_field_hierarchical" },
+        navigation_method: match navigation_mode {
+            BenchmarkNavigationMode::Steering => "steering",
+            BenchmarkNavigationMode::FlowField => "flow_field",
+            BenchmarkNavigationMode::FlowFieldPortal => "flow_field_portal_navigation",
+            BenchmarkNavigationMode::FlowFieldHierarchical => "flow_field_hierarchical_navigation",
+        },
         description: scenario.description(),
         status: "completed",
         zombie_count: setup.crowd.len(),
@@ -977,7 +986,7 @@ mod benchmark_scenario_tests {
             10_000,
             zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
             None,
-            false,
+            BenchmarkNavigationMode::FlowFieldHierarchical,
         )
         .unwrap();
         let obstacles = prepare_scenario(
@@ -1005,7 +1014,7 @@ mod benchmark_scenario_tests {
         // proves eviction/overflow behavior while production can use a larger LRU.
         let test_cache_capacity = 8;
         let mut setup =
-            prepare_scenario(Scenario::ManyPortals, 20_000, test_cache_capacity, None, false).unwrap();
+            prepare_scenario(Scenario::ManyPortals, 20_000, test_cache_capacity, None, BenchmarkNavigationMode::FlowFieldHierarchical).unwrap();
         setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
         let diagnostics = setup.crowd.diagnostics();
         let capacity = test_cache_capacity;
