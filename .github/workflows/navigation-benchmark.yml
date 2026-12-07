@@ -1,4 +1,4 @@
-name: Flow Field + Hierarchical Navigation Benchmark
+name: Four-Way Navigation Benchmark
 
 on:
   workflow_dispatch:
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   navigation-benchmark:
-    name: Flow Field + Hierarchical Navigation - 100k zombies
+    name: Four-Way Navigation Comparison - 100k zombies
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -53,7 +53,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: flow-field-hierarchical-navigation-${{ github.run_number }}
+          name: four-way-navigation-${{ github.run_number }}
           path: benchmark-results/navigation-benchmark.json
           if-no-files-found: warn
           retention-days: 30
