@@ -779,9 +779,8 @@ mod tests {
         assert!(menu.add_structure(BuildingKind::Turret, mount));
 
         // Use a world-to-screen cursor at the mounted tile center.
-        let world = Vec2::new((mount.x as f32 + 0.5) * NAV_CELL_WORLD_SIZE,
-                              (mount.y as f32 + 0.5) * NAV_CELL_WORLD_SIZE);
-        menu.set_cursor_position(camera.world_to_screen(world, viewport));
+        let world = mount.world_center();
+        menu.set_cursor_position(viewport * 0.5 + Vec2::new(world.x, -world.y));
         assert_eq!(menu.left_click(viewport, &camera),
                    BuildMenuAction::RemoveStructure(BuildingKind::Turret, mount));
         assert!(menu.is_cell_occupied(mount));
@@ -789,9 +788,8 @@ mod tests {
 
         // Removing the wall footprint also clears any remaining mounted turrets.
         assert!(menu.add_structure(BuildingKind::Turret, mount));
-        let world = Vec2::new((wall.x as f32 + 0.5) * NAV_CELL_WORLD_SIZE,
-                              (wall.y as f32 + 0.5) * NAV_CELL_WORLD_SIZE);
-        menu.set_cursor_position(camera.world_to_screen(world, viewport));
+        let world = wall.world_center();
+        menu.set_cursor_position(viewport * 0.5 + Vec2::new(world.x, -world.y));
         assert_eq!(menu.left_click(viewport, &camera),
                    BuildMenuAction::RemoveStructure(BuildingKind::Wall, wall));
         assert_eq!(menu.structures().count(), 0);
