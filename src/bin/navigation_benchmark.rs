@@ -88,7 +88,17 @@ struct Report {
     configuration: ReportConfiguration,
     system: SystemInfo,
     results: Vec<ScenarioReport>,
+    method_comparison: Vec<MethodComparison>,
     interpretation: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+struct MethodComparison {
+    navigation_method: &'static str,
+    cases: usize,
+    average_update_mean_ms: f64,
+    average_update_p95_ms: f64,
+    fastest_cases: usize,
 }
 
 #[derive(Serialize)]
@@ -507,8 +517,43 @@ fn main() -> Result<(), Box<dyn Error>> {
     let total_ram = system.total_memory();
     let available_ram = system.available_memory();
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+    let method_names = [
+        "steering",
+        "flow_field",
+        "flow_field_portal_navigation",
+        "flow_field_hierarchical_navigation",
+    ];
+    let mut method_comparison = method_names
+        .iter()
+        .map(|&method| {
+            let cases = results.iter().filter(|result| result.navigation_method == method).collect::<Vec<_>>();
+            let count = cases.len().max(1) as f64;
+            MethodComparison {
+                navigation_method: method,
+                cases: cases.len(),
+                average_update_mean_ms: cases.iter().map(|result| result.update_time.mean_ms).sum::<f64>() / count,
+                average_update_p95_ms: cases.iter().map(|result| result.update_time.p95_ms).sum::<f64>() / count,
+                fastest_cases: 0,
+            }
+        })
+        .collect::<Vec<_>>();
+    for scenario in &options.scenarios {
+        for &population in &options.populations {
+            if let Some(fastest) = results
+                .iter()
+                .filter(|result| result.scenario == scenario.name() && result.zombie_count == population)
+                .min_by(|left, right| left.update_time.mean_ms.total_cmp(&right.update_time.mean_ms))
+            {
+                if let Some(summary) = method_comparison.iter_mut().find(|item| item.navigation_method == fastest.navigation_method) {
+                    summary.fastest_cases += 1;
+                }
+            }
+        }
+    }
+    method_comparison.sort_by(|left, right| left.average_update_mean_ms.total_cmp(&right.average_update_mean_ms));
+
     let report = Report {
-        schema_version: 4,
+        schema_version: 5,
         generated_at_unix_ms: now,
         project: "Baluarte 2D".to_owned(),
         project_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -547,6 +592,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             available_ram_at_start_bytes: available_ram,
         },
         results,
+        method_comparison,
         interpretation: vec![
             "Compare reports on the same computer, power mode, build profile and background workload.",
             "A simulation update has a 50 ms budget because the crowd simulation targets 20 Hz.",
@@ -560,6 +606,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "many_portals stresses portal demand above the bounded portal Flow Field cache capacity; compare distinct_portal_count, misses and cache entries.",
             "average_zombies_per_spatial_bucket is an approximate density indicator derived from average population and occupied bucket count.",
             "frame_samples stores every steady-state measured update; resources.raw_samples stores system/process telemetry with its frame index.",
+            "method_comparison ranks navigation variants by average simulation update mean across all configured cases; fastest_cases counts per-scenario wins.",
             "The benchmark does not measure FPS or GPU rendering performance.",
             "Use --parallel-min-zombies serial for the sequential baseline and --parallel-min-zombies rayon to force Rayon; keep --threads identical when comparing reports.",
             "A non-zero unresolved_source_zombies value means some zombies outside the main flow field had no sector route/portal available during that update.",
@@ -994,7 +1041,7 @@ mod benchmark_scenario_tests {
             10_000,
             zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
             None,
-            false,
+            BenchmarkNavigationMode::FlowFieldHierarchical,
         )
         .unwrap();
 
