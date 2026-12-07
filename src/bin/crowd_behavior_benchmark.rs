@@ -543,6 +543,8 @@ struct BehaviorSample {
     window_update_time: TimingSummary,
     window_stages: StageSummary,
     crowd: ZombieBehaviorMetrics,
+    /// Cumulative number of zombies that have crossed the bottleneck wall.
+    bottleneck_crossed_zombies: Option<usize>,
     metric_collection_ms: f64,
 }
 
@@ -950,6 +952,8 @@ fn run_case(
                 window_update_time: TimingSummary::from_samples(&window_times),
                 window_stages: StageSummary::from_diagnostics(&window_diagnostics),
                 crowd: crowd_metrics,
+                bottleneck_crossed_zombies: matches!(scenario, Scenario::NarrowPassage)
+                    .then(|| crowd.count_alive_at_or_beyond_x(0.0)),
                 metric_collection_ms,
             });
             window_times.clear();
