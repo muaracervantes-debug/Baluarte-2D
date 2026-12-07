@@ -6,10 +6,14 @@ use winit::keyboard::KeyCode;
 const MAX_INPUT_DIGITS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PauseMenuAction {
-    None,
-    Resume,
-    Spawn(usize),
+pub enum PauseMenuAction { None, Resume, Spawn(usize) }
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PauseTab { #[default] Zombies, Player, Structures, Time, Resources, System }
+
+impl PauseTab {
+    pub const ALL: [Self; 6] = [Self::Zombies, Self::Player, Self::Structures, Self::Time, Self::Resources, Self::System];
+    pub const fn label(self) -> &'static str { match self { Self::Zombies => "ZUMBIS", Self::Player => "PLAYER", Self::Structures => "ESTRUTURAS", Self::Time => "TEMPO", Self::Resources => "RECURSOS", Self::System => "SISTEMA" } }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,6 +40,9 @@ impl UiRect {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PauseMenuLayout {
     pub panel: UiRect,
+    pub sidebar: UiRect,
+    pub tab_buttons: [UiRect; 6],
+    pub content: UiRect,
     pub input_field: UiRect,
     pub spawn_button: UiRect,
     pub resume_button: UiRect,
@@ -52,40 +59,38 @@ impl PauseMenuLayout {
         let scale = (viewport.x / 1280.0)
             .min(viewport.y / 720.0)
             .clamp(0.65, 1.0);
-        let panel_width = 540.0 * scale;
-        let panel_height = 430.0 * scale;
+        let panel_width = 900.0 * scale;
+        let panel_height = 560.0 * scale;
         let left = (viewport.x - panel_width) * 0.5;
         let top = (viewport.y - panel_height) * 0.5;
 
         Self {
-            panel: UiRect {
-                left,
-                top,
-                width: panel_width,
-                height: panel_height,
-            },
+            panel: UiRect { left, top, width: panel_width, height: panel_height },
+            sidebar: UiRect { left: left + 12.0 * scale, top: top + 54.0 * scale, width: 190.0 * scale, height: 490.0 * scale },
+            tab_buttons: std::array::from_fn(|i| UiRect { left: left + 20.0 * scale, top: top + (66.0 + i as f32 * 72.0) * scale, width: 174.0 * scale, height: 58.0 * scale }),
+            content: UiRect { left: left + 220.0 * scale, top: top + 54.0 * scale, width: 668.0 * scale, height: 490.0 * scale },
             input_field: UiRect {
-                left: left + 55.0 * scale,
-                top: top + 165.0 * scale,
-                width: 430.0 * scale,
+                left: left + 270.0 * scale,
+                top: top + 210.0 * scale,
+                width: 560.0 * scale,
                 height: 54.0 * scale,
             },
             spawn_button: UiRect {
-                left: left + 55.0 * scale,
-                top: top + 238.0 * scale,
-                width: 430.0 * scale,
+                left: left + 270.0 * scale,
+                top: top + 286.0 * scale,
+                width: 560.0 * scale,
                 height: 52.0 * scale,
             },
             resume_button: UiRect {
-                left: left + 55.0 * scale,
-                top: top + 350.0 * scale,
-                width: 430.0 * scale,
+                left: left + 270.0 * scale,
+                top: top + 480.0 * scale,
+                width: 560.0 * scale,
                 height: 50.0 * scale,
             },
-            heading_y: top + 38.0 * scale,
-            count_y: top + 101.0 * scale,
-            input_label_y: top + 139.0 * scale,
-            message_y: top + 313.0 * scale,
+            heading_y: top + 24.0 * scale,
+            count_y: top + 130.0 * scale,
+            input_label_y: top + 178.0 * scale,
+            message_y: top + 370.0 * scale,
             scale,
         }
     }
@@ -99,6 +104,7 @@ pub struct PauseMenu {
     input_overflowed: bool,
     cursor_position: Vec2,
     message: String,
+    selected_tab: PauseTab,
 }
 
 impl PauseMenu {
@@ -117,6 +123,8 @@ impl PauseMenu {
     pub fn cursor_position(&self) -> Vec2 {
         self.cursor_position
     }
+
+    pub fn selected_tab(&self) -> PauseTab { self.selected_tab }
 
     pub fn message(&self) -> &str {
         &self.message
@@ -186,6 +194,10 @@ impl PauseMenu {
         }
 
         let layout = PauseMenuLayout::new(viewport);
+        for (index, rect) in layout.tab_buttons.iter().enumerate() {
+            if rect.contains(self.cursor_position) { self.selected_tab = PauseTab::ALL[index]; self.input_focused = false; return PauseMenuAction::None; }
+        }
+
         if layout.spawn_button.contains(self.cursor_position) {
             return self.request_spawn();
         }
@@ -216,7 +228,7 @@ impl PauseMenu {
         }
 
         let amount = match self.quantity_input.parse::<usize>() {
-            Ok(amount) if amount > 0 => amount,
+            Ok(amount) => amount,
             _ => {
                 self.message = "VALOR INVALIDO OU MUITO GRANDE".to_owned();
                 return PauseMenuAction::None;
@@ -282,12 +294,11 @@ mod tests {
     }
 
     #[test]
-    fn zero_and_unrepresentable_quantities_are_rejected() {
+    fn zero_is_a_valid_exact_population_and_unrepresentable_quantities_are_rejected() {
         let mut menu = PauseMenu::default();
         menu.toggle();
 
-        assert_eq!(menu.handle_key(KeyCode::Enter, true), PauseMenuAction::None);
-        assert!(!menu.message().is_empty());
+        assert_eq!(menu.handle_key(KeyCode::Enter, true), PauseMenuAction::Spawn(0));
 
         for _ in 0..5 {
             menu.handle_key(KeyCode::Digit9, true);
