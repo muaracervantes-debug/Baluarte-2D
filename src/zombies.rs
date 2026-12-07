@@ -3298,25 +3298,38 @@ impl ZombieCrowd {
             let attempted_speed_squared = (ZOMBIE_SPEED * 0.1).powi(2);
             let threshold = behavior_config.collision_freeze_stuck_ticks as u8;
             for index in 0..zombie_count {
-                if self.alive[index] == 0 || self.collision_freeze_sleeping[index] != 0 {
+                if self.alive[index] == 0
+                    || self.collision_freeze_sleeping[index] != 0
+                    // LOD/staggered frames are not fresh blocked movement attempts.
+                    || self.collision_due[index] == 0
+                {
                     continue;
                 }
+                let position = self.positions[index];
                 let intended = self.next_velocities[index];
-                if intended.length_squared() <= attempted_speed_squared {
+                let (selected_target, _) =
+                    Self::preferred_target(position, target, &self.structure_targets);
+                // Obstacle-aware steering may return ZERO when its next route cell
+                // is blocked. Use target direction only to test that obstruction.
+                let attempted_direction = if intended.length_squared() > attempted_speed_squared {
+                    intended.normalize_or_zero()
+                } else {
+                    (selected_target - position).normalize_or_zero()
+                };
+                if attempted_direction == Vec2::ZERO {
                     self.collision_freeze_stuck_ticks[index] = 0;
                     continue;
                 }
-                let progress_squared =
-                    self.positions[index].distance_squared(self.previous_positions[index]);
-                let forward = self.positions[index]
-                    + intended.normalize_or_zero() * behavior_config.collision_diameter;
+                let progress_squared = position.distance_squared(self.previous_positions[index]);
+                let forward =
+                    position + attempted_direction * behavior_config.collision_diameter;
                 let blocked_by_wall = !self.navigation.is_walkable(NavCell::from_world(forward));
                 let blocked_by_crowd = Self::has_crowd_blocking_neighbors(
                     &self.positions,
                     &self.alive,
                     &self.spatial_buckets,
                     index,
-                    self.positions[index],
+                    position,
                     behavior_config.collision_diameter * 1.5,
                 );
                 if progress_squared <= epsilon_squared && (blocked_by_wall || blocked_by_crowd) {
@@ -5734,13 +5747,13 @@ mod tests {
         crowd.set_behavior_config(config);
 
         for _ in 0..3 {
-            crowd.update(0.05, Vec2::new(500.0, 0.0));
+            crowd.update(0.05, Vec2::new(300.0, 0.0));
         }
         assert_eq!(crowd.collision_freeze_sleeping[0], 1);
         let frozen_position = crowd.positions[0];
 
         for _ in 0..10 {
-            crowd.update(0.05, Vec2::new(500.0, 0.0));
+            crowd.update(0.05, Vec2::new(300.0, 0.0));
         }
         assert_eq!(crowd.positions[0], frozen_position);
         assert_eq!(crowd.collision_freeze_sleeping_count, 1);
@@ -5760,14 +5773,14 @@ mod tests {
         config.collision_freeze_stuck_ticks = 2;
         crowd.set_behavior_config(config);
         for _ in 0..3 {
-            crowd.update(0.05, Vec2::new(500.0, 0.0));
+            crowd.update(0.05, Vec2::new(300.0, 0.0));
         }
         assert_eq!(crowd.collision_freeze_sleeping_count, 1);
 
         assert!(crowd.set_navigation_cell_blocked(0, 0, false));
         assert_eq!(crowd.collision_freeze_sleeping[0], 0);
         assert_eq!(crowd.collision_freeze_sleeping_count, 0);
-        crowd.update(0.05, Vec2::new(500.0, 0.0));
+        crowd.update(0.05, Vec2::new(300.0, 0.0));
         assert!(crowd.positions[0].x > -5.0);
     }
 }
