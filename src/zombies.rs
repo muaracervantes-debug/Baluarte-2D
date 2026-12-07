@@ -2629,7 +2629,11 @@ impl ZombieCrowd {
                 let distance_squared = to_target.length_squared();
                 let interval = Self::update_interval(distance_squared);
                 if behavior_config.event_driven_movement {
-                    let event_state = (NavCell::from_world(position), target_cell, navigation.revision);
+                    let event_state = (
+                        NavCell::from_world(position),
+                        NavCell::from_world(zombie_target),
+                        navigation.revision,
+                    );
                     if self.event_steering_state[index] == event_state {
                         self.next_velocities[index] = self.velocities[index];
                         self.collision_due[index] = 0;
@@ -4322,6 +4326,25 @@ mod tests {
         let before_target_change = crowd.event_steering_state[0];
         crowd.update(0.05, Vec2::new(NAV_CELL_SIZE * 4.0, 0.0));
         assert_ne!(crowd.event_steering_state[0].1, before_target_change.1);
+    }
+
+    #[test]
+    fn event_driven_steering_tracks_the_selected_structure_target() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.positions[0] = Vec2::new(100.0, 0.0);
+        crowd.previous_positions[0] = crowd.positions[0];
+        crowd.set_structure_targets(vec![(Vec2::new(320.0, 0.0), 1_000.0, 1)]);
+
+        let mut config = CrowdBehaviorConfig::default();
+        config.event_driven_movement = true;
+        crowd.set_behavior_config(config);
+        crowd.update(0.05, Vec2::ZERO);
+
+        assert_eq!(
+            crowd.event_steering_state[0].1,
+            NavCell::from_world(Vec2::new(320.0, 0.0))
+        );
     }
 
     #[test]
