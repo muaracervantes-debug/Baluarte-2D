@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   benchmark:
-    name: 100k zombies - 30 cases x 2 scenarios + overlap controls
+    name: 100k zombies - behavior matrix across 4 scenarios
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
