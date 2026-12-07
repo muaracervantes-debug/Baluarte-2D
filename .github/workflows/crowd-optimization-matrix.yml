@@ -6,7 +6,7 @@ on:
     branches:
       - benchmark/full-stack-hierarchical-vs-steering
     paths:
-      - .github/workflows/full-stack-hierarchical-vs-steering.yml
+      - .github/workflows/crowd-optimization-matrix.yml
       - src/zombies.rs
       - src/bin/crowd_behavior_benchmark.rs
       - Cargo.toml
@@ -56,7 +56,7 @@ jobs:
           echo "- Logical CPUs: $(nproc)" >> "$GITHUB_STEP_SUMMARY"
           echo "- RAM:" >> "$GITHUB_STEP_SUMMARY"
           free -h >> "$GITHUB_STEP_SUMMARY"
-      - name: Run complete crowd optimization matrix
+      - name: Run Steering vs full-stack comparison
         env:
           BALUARTE_GIT_COMMIT: ${{ github.sha }}
         run: |
@@ -65,7 +65,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: crowd-optimization-matrix-${{ github.run_number }}
-          path: benchmark-results/crowd-optimization-matrix.json
+          name: full-stack-hierarchical-vs-steering-${{ github.run_number }}
+          path: benchmark-results/full-stack-hierarchical-vs-steering.json
           if-no-files-found: warn
           retention-days: 30
