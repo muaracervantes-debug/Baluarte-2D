@@ -137,16 +137,22 @@ pub struct CrowdBehaviorConfig {
     pub stuck_sleep_enabled: bool,
     /// Detect persistently blocked zombies without putting them to sleep.
     pub stuck_detection_enabled: bool,
-    /// Skip steering/collision work for detected zombies and periodically wake them.
+    /// Legacy experimental sleep/wake switch.
     pub sleep_wake_enabled: bool,
+    /// Freeze persistently blocked zombies while keeping them solid in the Spatial Hash.
+    pub collision_freeze_enabled: bool,
     /// Recompute steering only when the zombie changes navigation cell, its target changes, or navigation changes.
     pub event_driven_movement: bool,
     /// Distribute LOD steering updates across ticks instead of updating all due zombies together.
     pub staggered_updates_enabled: bool,
     /// Consecutive blocked updates required before entering the sleeping state.
     pub stuck_sleep_threshold_ticks: usize,
-    /// Period between wake checks.
+    /// Period between legacy wake checks.
     pub stuck_wake_interval_ticks: usize,
+    pub collision_freeze_stuck_ticks: usize,
+    pub collision_freeze_progress_epsilon: f32,
+    pub collision_freeze_safety_phases: usize,
+    pub collision_freeze_wake_cooldown_ticks: usize,
     /// Benchmark-only: bias steering away from crowded spatial cells.
     pub cell_capacity_enabled: bool,
     /// Occupancy at which the destination cell starts receiving a cost penalty.
@@ -188,10 +194,15 @@ impl Default for CrowdBehaviorConfig {
             stuck_sleep_enabled: false,
             stuck_detection_enabled: false,
             sleep_wake_enabled: false,
+            collision_freeze_enabled: false,
             event_driven_movement: false,
             staggered_updates_enabled: true,
             stuck_sleep_threshold_ticks: 10,
             stuck_wake_interval_ticks: 8,
+            collision_freeze_stuck_ticks: 8,
+            collision_freeze_progress_epsilon: 0.5,
+            collision_freeze_safety_phases: 32,
+            collision_freeze_wake_cooldown_ticks: 12,
             stuck_wake_staggered: true,
             cell_capacity_enabled: false,
             cell_capacity_soft_start: 5,
@@ -263,6 +274,11 @@ impl CrowdBehaviorConfig {
 
         self.stuck_sleep_threshold_ticks = self.stuck_sleep_threshold_ticks.clamp(1, 120);
         self.stuck_wake_interval_ticks = self.stuck_wake_interval_ticks.clamp(1, 120);
+        self.collision_freeze_stuck_ticks = self.collision_freeze_stuck_ticks.clamp(2, 120);
+        if !self.collision_freeze_progress_epsilon.is_finite() { self.collision_freeze_progress_epsilon = defaults.collision_freeze_progress_epsilon; }
+        self.collision_freeze_progress_epsilon = self.collision_freeze_progress_epsilon.clamp(0.05, 8.0);
+        self.collision_freeze_safety_phases = self.collision_freeze_safety_phases.clamp(4, 256);
+        self.collision_freeze_wake_cooldown_ticks = self.collision_freeze_wake_cooldown_ticks.clamp(1, 240);
         self.pbd_iterations = self.pbd_iterations.clamp(1, 8);
         self.sph_pressure = self.sph_pressure.clamp(0.0, 4.0);
         self.sph_viscosity = self.sph_viscosity.clamp(0.0, 2.0);
@@ -875,7 +891,10 @@ pub struct ZombieFrameDiagnostics {
     pub integration_ms: f64,
     pub collision_ms: f64,
     pub stuck_detection_ms: f64,
+    pub collision_freeze_ms: f64,
+    pub awake_zombies: usize,
     pub sleeping_zombies: usize,
+    pub collision_freeze_wakeups: usize,
     pub wakeups_this_update: usize,
     /// True when Rayon was selected for the per-zombie simulation phases.
     pub parallel_execution: bool,
@@ -1156,6 +1175,11 @@ pub struct ZombieCrowd {
     // Consecutive congestion ticks and next scheduled wake tick for experimental sleeping.
     stuck_ticks: Vec<u8>,
     sleeping_until_tick: Vec<u64>,
+    collision_freeze_sleeping: Vec<u8>,
+    collision_freeze_stuck_ticks: Vec<u8>,
+    collision_freeze_cooldown_until: Vec<u64>,
+    last_target: Vec2,
+    collision_freeze_wakeups_pending: usize,
     collision_due: Vec<u8>,
     alive: Vec<u8>,
     alive_count: usize,
@@ -1338,7 +1362,12 @@ impl ZombieCrowd {
     /// Marks one world-space navigation cell as blocked/unblocked by a building.
     /// The normal navigation revision mechanism invalidates dependent caches.
     pub fn set_navigation_cell_blocked(&mut self, cell_x: i32, cell_y: i32, blocked: bool) -> bool {
-        self.navigation.set_blocked(cell_x, cell_y, blocked)
+        let changed = self.navigation.set_blocked(cell_x, cell_y, blocked);
+        if changed && !blocked {
+            let center = Vec2::new((cell_x as f32 + 0.5) * NAV_CELL_WORLD_SIZE, (cell_y as f32 + 0.5) * NAV_CELL_WORLD_SIZE);
+            self.wake_sleepers_near(center, self.last_target);
+        }
+        changed
     }
 
     /// Building placement calls this only on a click. The construction and
@@ -1509,6 +1538,7 @@ impl ZombieCrowd {
         let killed_position = self.positions[index];
         self.alive[index] = 0;
         self.alive_count = self.alive_count.saturating_sub(1);
+        self.wake_sleepers_near(killed_position, self.last_target);
 
         // Keep the spatial hash and dense arrays untouched during turret
         // projectile processing. Queries already skip dead slots via alive[];
@@ -1535,6 +1565,9 @@ impl ZombieCrowd {
                 self.separation_memory[write] = self.separation_memory[read];
                 self.stuck_ticks[write] = self.stuck_ticks[read];
                 self.sleeping_until_tick[write] = self.sleeping_until_tick[read];
+                self.collision_freeze_sleeping[write] = self.collision_freeze_sleeping[read];
+                self.collision_freeze_stuck_ticks[write] = self.collision_freeze_stuck_ticks[read];
+                self.collision_freeze_cooldown_until[write] = self.collision_freeze_cooldown_until[read];
                 self.collision_due[write] = self.collision_due[read];
                 self.custom_targets[write] = self.custom_targets[read];
             }
@@ -1550,6 +1583,9 @@ impl ZombieCrowd {
         self.separation_memory.truncate(write);
         self.stuck_ticks.truncate(write);
         self.sleeping_until_tick.truncate(write);
+        self.collision_freeze_sleeping.truncate(write);
+        self.collision_freeze_stuck_ticks.truncate(write);
+        self.collision_freeze_cooldown_until.truncate(write);
         self.collision_due.truncate(write);
         self.alive.truncate(write);
         self.custom_targets.truncate(write);
@@ -1892,6 +1928,9 @@ impl ZombieCrowd {
         self.next_velocities.try_reserve(requested)?;
         self.stuck_ticks.try_reserve(requested)?;
         self.sleeping_until_tick.try_reserve(requested)?;
+        self.collision_freeze_sleeping.try_reserve(requested)?;
+        self.collision_freeze_stuck_ticks.try_reserve(requested)?;
+        self.collision_freeze_cooldown_until.try_reserve(requested)?;
         self.collision_due.try_reserve(requested)?;
         self.hordes
             .try_reserve(requested.div_ceil(HORDE_MAX_SIZE))?;
@@ -2040,6 +2079,9 @@ impl ZombieCrowd {
             ));
             self.stuck_ticks.push(0);
             self.sleeping_until_tick.push(0);
+            self.collision_freeze_sleeping.push(0);
+            self.collision_freeze_stuck_ticks.push(0);
+            self.collision_freeze_cooldown_until.push(0);
             self.collision_due.push(0);
 
             self.spatial_buckets.entry(cell).or_default().push(index);
@@ -2089,6 +2131,10 @@ impl ZombieCrowd {
         self.event_steering_state.clear();
         self.stuck_ticks.clear();
         self.sleeping_until_tick.clear();
+        self.collision_freeze_sleeping.clear();
+        self.collision_freeze_stuck_ticks.clear();
+        self.collision_freeze_cooldown_until.clear();
+        self.collision_freeze_wakeups_pending = 0;
         self.collision_due.clear();
         self.alive.clear();
         self.custom_targets.clear();
