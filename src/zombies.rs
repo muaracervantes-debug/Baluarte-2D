@@ -2270,7 +2270,7 @@ impl ZombieCrowd {
                 }
                 let blocked = self.velocities[index].length_squared()
                     < (ZOMBIE_SPEED * 0.1).powi(2)
-                    && self.has_crowd_blocking_neighbors(
+                    && Self::has_crowd_blocking_neighbors(
                         &self.positions,
                         &self.alive,
                         &self.spatial_buckets,
