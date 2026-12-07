@@ -20,7 +20,7 @@ use std::{
 use glam::Vec2;
 use serde::Serialize;
 use sysinfo::{get_current_pid, ProcessesToUpdate, System};
-use zombies::{ZombieCrowd, ZombieFrameDiagnostics};
+use zombies::{BenchmarkNavigationMode, ZombieCrowd, ZombieFrameDiagnostics};
 
 const FIXED_STEP_SECONDS: f32 = 1.0 / 20.0;
 const SIMULATION_BUDGET_MS: f64 = 50.0;
@@ -88,7 +88,17 @@ struct Report {
     configuration: ReportConfiguration,
     system: SystemInfo,
     results: Vec<ScenarioReport>,
+    method_comparison: Vec<MethodComparison>,
     interpretation: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+struct MethodComparison {
+    navigation_method: &'static str,
+    cases: usize,
+    average_update_mean_ms: f64,
+    average_update_p95_ms: f64,
+    fastest_cases: usize,
 }
 
 #[derive(Serialize)]
@@ -125,6 +135,7 @@ struct SystemInfo {
 #[derive(Serialize)]
 struct ScenarioReport {
     scenario: &'static str,
+    navigation_method: &'static str,
     description: &'static str,
     status: &'static str,
     zombie_count: usize,
@@ -460,21 +471,30 @@ fn main() -> Result<(), Box<dyn Error>> {
     system.refresh_memory();
 
     let mut results = Vec::new();
-    for scenario in &options.scenarios {
-        for &population in &options.populations {
-            println!(
-                "Benchmark {} com {population} zumbis ({} frames medidos)...",
-                scenario.name(),
-                options.frames
-            );
-            let result = run_scenario(
-                *scenario,
-                population,
-                options.frames,
-                options.warmup_frames,
-                options.portal_cache_capacity,
-                options.parallel_min_zombies_override,
-            )?;
+    // Every method gets a fresh deterministic crowd with identical spawn, target and obstacles.
+    let methods = [
+        (BenchmarkNavigationMode::Steering, "steering"),
+        (BenchmarkNavigationMode::FlowField, "flow_field"),
+        (BenchmarkNavigationMode::FlowFieldPortal, "flow_field_portal_navigation"),
+        (BenchmarkNavigationMode::FlowFieldHierarchical, "flow_field_hierarchical_navigation"),
+    ];
+    for (navigation_mode, method) in methods {
+        for scenario in &options.scenarios {
+            for &population in &options.populations {
+                println!(
+                    "Benchmark {method} / {} com {population} zumbis ({} frames medidos)...",
+                    scenario.name(),
+                    options.frames
+                );
+                let result = run_scenario(
+                    *scenario,
+                    population,
+                    options.frames,
+                    options.warmup_frames,
+                    options.portal_cache_capacity,
+                    options.parallel_min_zombies_override,
+                    navigation_mode,
+                )?;
             println!(
                 "  média: {:.3} ms | p95: {:.3} ms | CPU do processo: {:?}% | RAM do processo: {:?} MB",
                 result.update_time.mean_ms,
@@ -489,15 +509,51 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .parallel_min_zombies_override
                     .unwrap_or(zombies::DEFAULT_PARALLEL_MIN_ZOMBIES)
             );
-            results.push(result);
+                results.push(result);
+            }
         }
     }
 
     let total_ram = system.total_memory();
     let available_ram = system.available_memory();
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+    let method_names = [
+        "steering",
+        "flow_field",
+        "flow_field_portal_navigation",
+        "flow_field_hierarchical_navigation",
+    ];
+    let mut method_comparison = method_names
+        .iter()
+        .map(|&method| {
+            let cases = results.iter().filter(|result| result.navigation_method == method).collect::<Vec<_>>();
+            let count = cases.len().max(1) as f64;
+            MethodComparison {
+                navigation_method: method,
+                cases: cases.len(),
+                average_update_mean_ms: cases.iter().map(|result| result.update_time.mean_ms).sum::<f64>() / count,
+                average_update_p95_ms: cases.iter().map(|result| result.update_time.p95_ms).sum::<f64>() / count,
+                fastest_cases: 0,
+            }
+        })
+        .collect::<Vec<_>>();
+    for scenario in &options.scenarios {
+        for &population in &options.populations {
+            if let Some(fastest) = results
+                .iter()
+                .filter(|result| result.scenario == scenario.name() && result.zombie_count == population)
+                .min_by(|left, right| left.update_time.mean_ms.total_cmp(&right.update_time.mean_ms))
+            {
+                if let Some(summary) = method_comparison.iter_mut().find(|item| item.navigation_method == fastest.navigation_method) {
+                    summary.fastest_cases += 1;
+                }
+            }
+        }
+    }
+    method_comparison.sort_by(|left, right| left.average_update_mean_ms.total_cmp(&right.average_update_mean_ms));
+
     let report = Report {
-        schema_version: 4,
+        schema_version: 5,
         generated_at_unix_ms: now,
         project: "Baluarte 2D".to_owned(),
         project_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -536,6 +592,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             available_ram_at_start_bytes: available_ram,
         },
         results,
+        method_comparison,
         interpretation: vec![
             "Compare reports on the same computer, power mode, build profile and background workload.",
             "A simulation update has a 50 ms budget because the crowd simulation targets 20 Hz.",
@@ -549,6 +606,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "many_portals stresses portal demand above the bounded portal Flow Field cache capacity; compare distinct_portal_count, misses and cache entries.",
             "average_zombies_per_spatial_bucket is an approximate density indicator derived from average population and occupied bucket count.",
             "frame_samples stores every steady-state measured update; resources.raw_samples stores system/process telemetry with its frame index.",
+            "method_comparison ranks navigation variants by average simulation update mean across all configured cases; fastest_cases counts per-scenario wins.",
             "The benchmark does not measure FPS or GPU rendering performance.",
             "Use --parallel-min-zombies serial for the sequential baseline and --parallel-min-zombies rayon to force Rayon; keep --threads identical when comparing reports.",
             "A non-zero unresolved_source_zombies value means some zombies outside the main flow field had no sector route/portal available during that update.",
@@ -716,10 +774,12 @@ fn prepare_scenario(
     population: usize,
     portal_cache_capacity: usize,
     parallel_min_zombies_override: Option<usize>,
+    navigation_mode: BenchmarkNavigationMode,
 ) -> Result<ScenarioSetup, Box<dyn Error>> {
     let mut crowd = ZombieCrowd::default();
     crowd.set_portal_flow_field_cache_capacity(portal_cache_capacity);
     crowd.set_parallel_min_zombies_override(parallel_min_zombies_override);
+    crowd.set_benchmark_navigation_mode(navigation_mode);
     crowd.spawn_debug_zombies(Vec2::ZERO, population)?;
 
     let (target, blocked_cells, layout, spacing_world_units, notes) = match scenario {
@@ -794,6 +854,7 @@ fn run_scenario(
     warmup_frames: usize,
     portal_cache_capacity: usize,
     parallel_min_zombies_override: Option<usize>,
+    navigation_mode: BenchmarkNavigationMode,
 ) -> Result<ScenarioReport, Box<dyn Error>> {
     let setup_started = Instant::now();
     let mut setup = prepare_scenario(
@@ -801,6 +862,7 @@ fn run_scenario(
         population,
         portal_cache_capacity,
         parallel_min_zombies_override,
+        navigation_mode,
     )?;
     let setup_ms = setup_started.elapsed().as_secs_f64() * 1_000.0;
 
@@ -849,6 +911,12 @@ fn run_scenario(
 
     Ok(ScenarioReport {
         scenario: scenario.name(),
+        navigation_method: match navigation_mode {
+            BenchmarkNavigationMode::Steering => "steering",
+            BenchmarkNavigationMode::FlowField => "flow_field",
+            BenchmarkNavigationMode::FlowFieldPortal => "flow_field_portal_navigation",
+            BenchmarkNavigationMode::FlowFieldHierarchical => "flow_field_hierarchical_navigation",
+        },
         description: scenario.description(),
         status: "completed",
         zombie_count: setup.crowd.len(),
@@ -965,6 +1033,7 @@ mod benchmark_scenario_tests {
             10_000,
             zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
             None,
+            BenchmarkNavigationMode::FlowFieldHierarchical,
         )
         .unwrap();
         let obstacles = prepare_scenario(
@@ -972,6 +1041,7 @@ mod benchmark_scenario_tests {
             10_000,
             zombies::PORTAL_FLOW_FIELD_CACHE_CAPACITY,
             None,
+            BenchmarkNavigationMode::FlowFieldHierarchical,
         )
         .unwrap();
 
@@ -991,7 +1061,7 @@ mod benchmark_scenario_tests {
         // proves eviction/overflow behavior while production can use a larger LRU.
         let test_cache_capacity = 8;
         let mut setup =
-            prepare_scenario(Scenario::ManyPortals, 20_000, test_cache_capacity, None).unwrap();
+            prepare_scenario(Scenario::ManyPortals, 20_000, test_cache_capacity, None, BenchmarkNavigationMode::FlowFieldHierarchical).unwrap();
         setup.crowd.update(FIXED_STEP_SECONDS, setup.target);
         let diagnostics = setup.crowd.diagnostics();
         let capacity = test_cache_capacity;
