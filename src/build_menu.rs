@@ -770,6 +770,29 @@ mod tests {
     }
 
     #[test]
+    fn turret_projectile_deals_twenty_damage_per_hit() {
+        let mut menu = BuildMenu::default();
+        let mut zombies = ZombieCrowd::default();
+        zombies.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        let initial_health = zombies.zombie_health(0).unwrap();
+        assert!(menu.add_structure(BuildingKind::Turret, GridCell::new(0, 0)));
+
+        for _ in 0..9 {
+            menu.update_turrets(0.05, &mut zombies);
+            if zombies.zombie_health(0) != Some(initial_health) {
+                break;
+            }
+        }
+
+        let expected_health = (initial_health - TURRET_PROJECTILE_DAMAGE).max(0.0);
+        if expected_health == 0.0 {
+            assert!(zombies.is_empty(), "20 damage should kill a zombie with 20 health");
+        } else {
+            assert_eq!(zombies.zombie_health(0), Some(expected_health));
+        }
+    }
+
+    #[test]
     fn turret_projectile_advances_between_simulation_steps() {
         let mut menu = BuildMenu::default();
         let mut zombies = ZombieCrowd::default();
