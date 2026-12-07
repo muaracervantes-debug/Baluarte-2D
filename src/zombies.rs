@@ -4295,6 +4295,36 @@ mod tests {
     }
 
     #[test]
+    fn event_driven_steering_is_cached_until_a_navigation_event() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.positions[0] = Vec2::new(100.0, 0.0);
+        crowd.previous_positions[0] = crowd.positions[0];
+        let mut config = CrowdBehaviorConfig::default();
+        config.event_driven_movement = true;
+        crowd.set_behavior_config(config);
+
+        crowd.update(0.05, Vec2::ZERO);
+        let cached = crowd.event_steering_state[0];
+        assert_eq!(cached.0, NavCell::from_world(crowd.positions[0]));
+
+        // A second update in the same navigation cell must retain the event cache.
+        crowd.update(0.05, Vec2::ZERO);
+        assert_eq!(crowd.event_steering_state[0], cached);
+
+        // Crossing a navigation-cell boundary invalidates and refreshes the cache.
+        crowd.positions[0].x += NAV_CELL_SIZE * 2.0;
+        crowd.rebuild_spatial_hash();
+        crowd.update(0.05, Vec2::ZERO);
+        assert_ne!(crowd.event_steering_state[0].0, cached.0);
+
+        // A target-cell change is also an invalidation event.
+        let before_target_change = crowd.event_steering_state[0];
+        crowd.update(0.05, Vec2::new(NAV_CELL_SIZE * 4.0, 0.0));
+        assert_ne!(crowd.event_steering_state[0].1, before_target_change.1);
+    }
+
+    #[test]
     fn zombies_keep_moving_between_far_steering_updates() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
