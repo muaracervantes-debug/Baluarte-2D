@@ -133,8 +133,12 @@ pub struct CrowdBehaviorConfig {
     pub separation_dead_zone: f32,
     /// Time constant (seconds) for smoothing the separation response.
     pub separation_smoothing: f32,
-    /// Benchmark-only: skip expensive local steering/collision work for persistently blocked zombies.
+    /// Legacy combined switch retained for the existing behavior benchmark.
     pub stuck_sleep_enabled: bool,
+    /// Detect persistently blocked zombies without putting them to sleep.
+    pub stuck_detection_enabled: bool,
+    /// Skip steering/collision work for detected zombies and periodically wake them.
+    pub sleep_wake_enabled: bool,
     /// Recompute steering only when the zombie changes navigation cell, its target changes, or navigation changes.
     pub event_driven_movement: bool,
     /// Consecutive blocked updates required before entering the sleeping state.
@@ -180,6 +184,8 @@ impl Default for CrowdBehaviorConfig {
             separation_dead_zone: 1.0,
             separation_smoothing: 0.12,
             stuck_sleep_enabled: false,
+            stuck_detection_enabled: false,
+            sleep_wake_enabled: false,
             event_driven_movement: false,
             stuck_sleep_threshold_ticks: 10,
             stuck_wake_interval_ticks: 8,
@@ -2309,7 +2315,10 @@ impl ZombieCrowd {
         // Optional congestion sleeping is deliberately benchmark-only by default.
         // Detection is a cheap bounded neighborhood check; sleeping zombies remain
         // in the spatial hash and are periodically reactivated with stable phase offsets.
-        if self.behavior_config.stuck_sleep_enabled {
+        if self.behavior_config.stuck_sleep_enabled
+            || self.behavior_config.stuck_detection_enabled
+            || self.behavior_config.sleep_wake_enabled
+        {
             let detection_started = Instant::now();
             let wake_interval = self.behavior_config.stuck_wake_interval_ticks as u64;
             let threshold = self.behavior_config.stuck_sleep_threshold_ticks as u8;
@@ -2318,10 +2327,10 @@ impl ZombieCrowd {
                 if self.alive[index] == 0 {
                     continue;
                 }
-                if self.sleeping_until_tick[index] > tick {
+                if self.behavior_config.sleep_wake_enabled && self.sleeping_until_tick[index] > tick {
                     continue;
                 }
-                if self.sleeping_until_tick[index] != 0 {
+                if self.behavior_config.sleep_wake_enabled && self.sleeping_until_tick[index] != 0 {
                     self.sleeping_until_tick[index] = 0;
                     self.stuck_ticks[index] = 0;
                     wakeups += 1;
@@ -2338,7 +2347,7 @@ impl ZombieCrowd {
                     );
                 if blocked {
                     self.stuck_ticks[index] = self.stuck_ticks[index].saturating_add(1);
-                    if self.stuck_ticks[index] >= threshold {
+                    if self.stuck_ticks[index] >= threshold && self.behavior_config.sleep_wake_enabled {
                         let phase = if self.behavior_config.stuck_wake_staggered {
                             (index as u64) % wake_interval
                         } else {
@@ -2411,7 +2420,7 @@ impl ZombieCrowd {
                                 *due = 0;
                                 continue;
                             }
-                            if behavior_config.stuck_sleep_enabled
+                            if (behavior_config.stuck_sleep_enabled || behavior_config.sleep_wake_enabled)
                                 && sleeping_until_tick[index] > tick
                             {
                                 *next_velocity = Vec2::ZERO;
@@ -2617,7 +2626,8 @@ impl ZombieCrowd {
                     self.collision_due[index] = 0;
                     continue;
                 }
-                if behavior_config.stuck_sleep_enabled && self.sleeping_until_tick[index] > tick {
+                if (behavior_config.stuck_sleep_enabled || behavior_config.sleep_wake_enabled)
+                    && self.sleeping_until_tick[index] > tick {
                     self.next_velocities[index] = Vec2::ZERO;
                     self.collision_due[index] = 0;
                     continue;
