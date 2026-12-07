@@ -3241,7 +3241,7 @@ impl ZombieCrowd {
                     for index in 0..zombie_count {
                         if self.alive[index] == 0
                             || (behavior_config.collision_freeze_enabled
-                                && self.collision_sleeping_state[index] != 0)
+                                && self.collision_freeze_sleeping[index] != 0)
                         {
                             continue;
                         }
