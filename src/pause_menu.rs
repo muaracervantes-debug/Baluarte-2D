@@ -6,14 +6,42 @@ use winit::keyboard::KeyCode;
 const MAX_INPUT_DIGITS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PauseMenuAction { None, Resume, Spawn(usize) }
+pub enum PauseMenuAction {
+    None,
+    Resume,
+    Spawn(usize),
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum PauseTab { #[default] Zombies, Player, Structures, Time, Resources, System }
+pub enum PauseTab {
+    #[default]
+    Zombies,
+    Player,
+    Structures,
+    Time,
+    Resources,
+    System,
+}
 
 impl PauseTab {
-    pub const ALL: [Self; 6] = [Self::Zombies, Self::Player, Self::Structures, Self::Time, Self::Resources, Self::System];
-    pub const fn label(self) -> &'static str { match self { Self::Zombies => "ZUMBIS", Self::Player => "PLAYER", Self::Structures => "ESTRUTURAS", Self::Time => "TEMPO", Self::Resources => "RECURSOS", Self::System => "SISTEMA" } }
+    pub const ALL: [Self; 6] = [
+        Self::Zombies,
+        Self::Player,
+        Self::Structures,
+        Self::Time,
+        Self::Resources,
+        Self::System,
+    ];
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Zombies => "ZUMBIS",
+            Self::Player => "PLAYER",
+            Self::Structures => "ESTRUTURAS",
+            Self::Time => "TEMPO",
+            Self::Resources => "RECURSOS",
+            Self::System => "SISTEMA",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,10 +93,30 @@ impl PauseMenuLayout {
         let top = (viewport.y - panel_height) * 0.5;
 
         Self {
-            panel: UiRect { left, top, width: panel_width, height: panel_height },
-            sidebar: UiRect { left: left + 12.0 * scale, top: top + 54.0 * scale, width: 190.0 * scale, height: 490.0 * scale },
-            tab_buttons: std::array::from_fn(|i| UiRect { left: left + 20.0 * scale, top: top + (66.0 + i as f32 * 72.0) * scale, width: 174.0 * scale, height: 58.0 * scale }),
-            content: UiRect { left: left + 220.0 * scale, top: top + 54.0 * scale, width: 668.0 * scale, height: 490.0 * scale },
+            panel: UiRect {
+                left,
+                top,
+                width: panel_width,
+                height: panel_height,
+            },
+            sidebar: UiRect {
+                left: left + 12.0 * scale,
+                top: top + 54.0 * scale,
+                width: 190.0 * scale,
+                height: 490.0 * scale,
+            },
+            tab_buttons: std::array::from_fn(|i| UiRect {
+                left: left + 20.0 * scale,
+                top: top + (66.0 + i as f32 * 72.0) * scale,
+                width: 174.0 * scale,
+                height: 58.0 * scale,
+            }),
+            content: UiRect {
+                left: left + 220.0 * scale,
+                top: top + 54.0 * scale,
+                width: 668.0 * scale,
+                height: 490.0 * scale,
+            },
             input_field: UiRect {
                 left: left + 270.0 * scale,
                 top: top + 210.0 * scale,
@@ -124,7 +172,9 @@ impl PauseMenu {
         self.cursor_position
     }
 
-    pub fn selected_tab(&self) -> PauseTab { self.selected_tab }
+    pub fn selected_tab(&self) -> PauseTab {
+        self.selected_tab
+    }
 
     pub fn message(&self) -> &str {
         &self.message
@@ -195,7 +245,11 @@ impl PauseMenu {
 
         let layout = PauseMenuLayout::new(viewport);
         for (index, rect) in layout.tab_buttons.iter().enumerate() {
-            if rect.contains(self.cursor_position) { self.selected_tab = PauseTab::ALL[index]; self.input_focused = false; return PauseMenuAction::None; }
+            if rect.contains(self.cursor_position) {
+                self.selected_tab = PauseTab::ALL[index];
+                self.input_focused = false;
+                return PauseMenuAction::None;
+            }
         }
 
         if layout.spawn_button.contains(self.cursor_position) {
@@ -298,7 +352,10 @@ mod tests {
         let mut menu = PauseMenu::default();
         menu.toggle();
 
-        assert_eq!(menu.handle_key(KeyCode::Enter, true), PauseMenuAction::Spawn(0));
+        assert_eq!(
+            menu.handle_key(KeyCode::Enter, true),
+            PauseMenuAction::Spawn(0)
+        );
 
         for _ in 0..5 {
             menu.handle_key(KeyCode::Digit9, true);

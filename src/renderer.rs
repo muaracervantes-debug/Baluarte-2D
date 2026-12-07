@@ -2160,70 +2160,324 @@ const PAUSE_RESUME_HOVER_COLOR: [f32; 4] = [0.20, 0.25, 0.31, 1.0];
 const PAUSE_INPUT_COLOR: [f32; 4] = [0.015, 0.022, 0.035, 1.0];
 const PAUSE_INPUT_BORDER_COLOR: [f32; 4] = [0.26, 0.31, 0.38, 1.0];
 
-fn append_pause_menu(vertices: &mut Vec<Vertex>, viewport: Vec2, zombie_count: usize, menu: &PauseMenu) {
+fn append_pause_menu(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    zombie_count: usize,
+    menu: &PauseMenu,
+) {
     let layout = menu.layout(viewport);
     let scale = layout.scale;
     let mouse = menu.cursor_position();
-    append_screen_rect(vertices, viewport, UiRect { left: 0.0, top: 0.0, width: viewport.x, height: viewport.y }, PAUSE_OVERLAY_COLOR);
+    append_screen_rect(
+        vertices,
+        viewport,
+        UiRect {
+            left: 0.0,
+            top: 0.0,
+            width: viewport.x,
+            height: viewport.y,
+        },
+        PAUSE_OVERLAY_COLOR,
+    );
     append_screen_rect(vertices, viewport, layout.panel, PAUSE_PANEL_COLOR);
-    append_screen_rect(vertices, viewport, UiRect { left: layout.panel.left + 8.0 * scale, top: layout.panel.top + 8.0 * scale, width: layout.panel.width - 16.0 * scale, height: 5.0 * scale }, PAUSE_ACCENT_COLOR);
-    append_centered_text(vertices, viewport, layout.panel.center_x(), layout.heading_y, "PAINEL DE DESENVOLVEDOR", 3.0 * scale, PAUSE_TEXT_COLOR);
+    append_screen_rect(
+        vertices,
+        viewport,
+        UiRect {
+            left: layout.panel.left + 8.0 * scale,
+            top: layout.panel.top + 8.0 * scale,
+            width: layout.panel.width - 16.0 * scale,
+            height: 5.0 * scale,
+        },
+        PAUSE_ACCENT_COLOR,
+    );
+    append_centered_text(
+        vertices,
+        viewport,
+        layout.panel.center_x(),
+        layout.heading_y,
+        "PAINEL DE DESENVOLVEDOR",
+        3.0 * scale,
+        PAUSE_TEXT_COLOR,
+    );
     append_screen_rect(vertices, viewport, layout.sidebar, PAUSE_INPUT_COLOR);
 
     for (index, tab) in PauseTab::ALL.iter().enumerate() {
         let rect = layout.tab_buttons[index];
         let selected = menu.selected_tab() == *tab;
-        let color = if selected { PAUSE_ACCENT_COLOR } else if rect.contains(mouse) { PAUSE_BUTTON_HOVER_COLOR } else { PAUSE_BUTTON_COLOR };
+        let color = if selected {
+            PAUSE_ACCENT_COLOR
+        } else if rect.contains(mouse) {
+            PAUSE_BUTTON_HOVER_COLOR
+        } else {
+            PAUSE_BUTTON_COLOR
+        };
         append_screen_rect(vertices, viewport, rect, color);
-        append_centered_text(vertices, viewport, rect.center_x(), rect.top + 20.0 * scale, tab.label(), 2.0 * scale, PAUSE_TEXT_COLOR);
+        append_centered_text(
+            vertices,
+            viewport,
+            rect.center_x(),
+            rect.top + 20.0 * scale,
+            tab.label(),
+            2.0 * scale,
+            PAUSE_TEXT_COLOR,
+        );
     }
 
-    append_screen_rect(vertices, viewport, layout.content, [0.025, 0.034, 0.049, 1.0]);
+    append_screen_rect(
+        vertices,
+        viewport,
+        layout.content,
+        [0.025, 0.034, 0.049, 1.0],
+    );
     let center = layout.content.center_x();
     match menu.selected_tab() {
         PauseTab::Zombies => {
-            append_centered_text(vertices, viewport, center, layout.count_y, &format!("ZUMBIS ATUAIS: {zombie_count}"), 2.2 * scale, PAUSE_MUTED_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.input_label_y, "DEFINIR POPULACAO EXATA (INCLUI ZERO)", 1.8 * scale, PAUSE_TEXT_COLOR);
-            let border = if menu.input_focused() { PAUSE_ACCENT_COLOR } else { PAUSE_INPUT_BORDER_COLOR };
-            append_screen_rect(vertices, viewport, UiRect { left: layout.input_field.left - 2.0 * scale, top: layout.input_field.top - 2.0 * scale, width: layout.input_field.width + 4.0 * scale, height: layout.input_field.height + 4.0 * scale }, border);
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.count_y,
+                &format!("ZUMBIS ATUAIS: {zombie_count}"),
+                2.2 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.input_label_y,
+                "DEFINIR POPULACAO EXATA (INCLUI ZERO)",
+                1.8 * scale,
+                PAUSE_TEXT_COLOR,
+            );
+            let border = if menu.input_focused() {
+                PAUSE_ACCENT_COLOR
+            } else {
+                PAUSE_INPUT_BORDER_COLOR
+            };
+            append_screen_rect(
+                vertices,
+                viewport,
+                UiRect {
+                    left: layout.input_field.left - 2.0 * scale,
+                    top: layout.input_field.top - 2.0 * scale,
+                    width: layout.input_field.width + 4.0 * scale,
+                    height: layout.input_field.height + 4.0 * scale,
+                },
+                border,
+            );
             append_screen_rect(vertices, viewport, layout.input_field, PAUSE_INPUT_COLOR);
-            let value = if menu.quantity_input().is_empty() { "DIGITE A QUANTIDADE" } else { menu.quantity_input() };
-            append_centered_text(vertices, viewport, layout.input_field.center_x(), layout.input_field.top + 17.0 * scale, value, 2.5 * scale, if menu.quantity_input().is_empty() { PAUSE_MUTED_TEXT_COLOR } else { PAUSE_TEXT_COLOR });
-            let color = if layout.spawn_button.contains(mouse) { PAUSE_BUTTON_HOVER_COLOR } else { PAUSE_BUTTON_COLOR };
+            let value = if menu.quantity_input().is_empty() {
+                "DIGITE A QUANTIDADE"
+            } else {
+                menu.quantity_input()
+            };
+            append_centered_text(
+                vertices,
+                viewport,
+                layout.input_field.center_x(),
+                layout.input_field.top + 17.0 * scale,
+                value,
+                2.5 * scale,
+                if menu.quantity_input().is_empty() {
+                    PAUSE_MUTED_TEXT_COLOR
+                } else {
+                    PAUSE_TEXT_COLOR
+                },
+            );
+            let color = if layout.spawn_button.contains(mouse) {
+                PAUSE_BUTTON_HOVER_COLOR
+            } else {
+                PAUSE_BUTTON_COLOR
+            };
             append_screen_rect(vertices, viewport, layout.spawn_button, color);
-            append_centered_text(vertices, viewport, layout.spawn_button.center_x(), layout.spawn_button.top + 16.0 * scale, "APLICAR QUANTIDADE", 2.2 * scale, PAUSE_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.message_y, if menu.message().is_empty() { "FORCA 1.5X  |  DESLOCAMENTO 1.0X  |  VIDA 0.3X" } else { menu.message() }, 1.45 * scale, PAUSE_MUTED_TEXT_COLOR);
+            append_centered_text(
+                vertices,
+                viewport,
+                layout.spawn_button.center_x(),
+                layout.spawn_button.top + 16.0 * scale,
+                "APLICAR QUANTIDADE",
+                2.2 * scale,
+                PAUSE_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.message_y,
+                if menu.message().is_empty() {
+                    "FORCA 1.5X  |  DESLOCAMENTO 1.0X  |  VIDA 0.3X"
+                } else {
+                    menu.message()
+                },
+                1.45 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
         }
         PauseTab::Player => {
-            append_centered_text(vertices, viewport, center, layout.count_y, "PLAYER", 2.5 * scale, PAUSE_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.input_label_y, "CONTROLES DE VELOCIDADE E IMORTALIDADE", 1.6 * scale, PAUSE_MUTED_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.message_y, "CONFIGURACOES EM IMPLEMENTACAO", 1.8 * scale, PAUSE_MUTED_TEXT_COLOR);
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.count_y,
+                "PLAYER",
+                2.5 * scale,
+                PAUSE_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.input_label_y,
+                "CONTROLES DE VELOCIDADE E IMORTALIDADE",
+                1.6 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.message_y,
+                "CONFIGURACOES EM IMPLEMENTACAO",
+                1.8 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
         }
         PauseTab::Structures => {
-            append_centered_text(vertices, viewport, center, layout.count_y, "ESTRUTURAS", 2.5 * scale, PAUSE_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.input_label_y, "REMOCAO, CUSTO E ATRIBUTOS", 1.6 * scale, PAUSE_MUTED_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.message_y, "CONFIGURACOES EM IMPLEMENTACAO", 1.8 * scale, PAUSE_MUTED_TEXT_COLOR);
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.count_y,
+                "ESTRUTURAS",
+                2.5 * scale,
+                PAUSE_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.input_label_y,
+                "REMOCAO, CUSTO E ATRIBUTOS",
+                1.6 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.message_y,
+                "CONFIGURACOES EM IMPLEMENTACAO",
+                1.8 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
         }
         PauseTab::Time => {
-            append_centered_text(vertices, viewport, center, layout.count_y, "TEMPO", 2.5 * scale, PAUSE_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.input_label_y, "CONTROLES DO CICLO DIA/NOITE", 1.6 * scale, PAUSE_MUTED_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.message_y, "OPCOES SERAO ADICIONADAS", 1.8 * scale, PAUSE_MUTED_TEXT_COLOR);
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.count_y,
+                "TEMPO",
+                2.5 * scale,
+                PAUSE_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.input_label_y,
+                "CONTROLES DO CICLO DIA/NOITE",
+                1.6 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.message_y,
+                "OPCOES SERAO ADICIONADAS",
+                1.8 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
         }
         PauseTab::Resources => {
-            append_centered_text(vertices, viewport, center, layout.count_y, "RECURSOS", 2.5 * scale, PAUSE_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.input_label_y, "CONTROLES DE RECURSOS DO JOGADOR", 1.6 * scale, PAUSE_MUTED_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.message_y, "OPCOES SERAO ADICIONADAS", 1.8 * scale, PAUSE_MUTED_TEXT_COLOR);
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.count_y,
+                "RECURSOS",
+                2.5 * scale,
+                PAUSE_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.input_label_y,
+                "CONTROLES DE RECURSOS DO JOGADOR",
+                1.6 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.message_y,
+                "OPCOES SERAO ADICIONADAS",
+                1.8 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
         }
         PauseTab::System => {
-            append_centered_text(vertices, viewport, center, layout.count_y, "SISTEMA", 2.5 * scale, PAUSE_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.input_label_y, "OPCOES DE SELECAO EXCLUSIVA", 1.6 * scale, PAUSE_MUTED_TEXT_COLOR);
-            append_centered_text(vertices, viewport, center, layout.message_y, "GRUPOS E OPCOES SERAO CONFIGURADOS DEPOIS", 1.5 * scale, PAUSE_MUTED_TEXT_COLOR);
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.count_y,
+                "SISTEMA",
+                2.5 * scale,
+                PAUSE_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.input_label_y,
+                "OPCOES DE SELECAO EXCLUSIVA",
+                1.6 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
+            append_centered_text(
+                vertices,
+                viewport,
+                center,
+                layout.message_y,
+                "GRUPOS E OPCOES SERAO CONFIGURADOS DEPOIS",
+                1.5 * scale,
+                PAUSE_MUTED_TEXT_COLOR,
+            );
         }
     }
 
-    let resume_color = if layout.resume_button.contains(mouse) { PAUSE_RESUME_HOVER_COLOR } else { PAUSE_RESUME_COLOR };
+    let resume_color = if layout.resume_button.contains(mouse) {
+        PAUSE_RESUME_HOVER_COLOR
+    } else {
+        PAUSE_RESUME_COLOR
+    };
     append_screen_rect(vertices, viewport, layout.resume_button, resume_color);
-    append_centered_text(vertices, viewport, layout.resume_button.center_x(), layout.resume_button.top + 15.0 * scale, "VOLTAR AO JOGO", 2.0 * scale, PAUSE_TEXT_COLOR);
+    append_centered_text(
+        vertices,
+        viewport,
+        layout.resume_button.center_x(),
+        layout.resume_button.top + 15.0 * scale,
+        "VOLTAR AO JOGO",
+        2.0 * scale,
+        PAUSE_TEXT_COLOR,
+    );
 }
 
 const METRICS_PANEL_COLOR: [f32; 4] = [0.018, 0.025, 0.034, 1.0];
