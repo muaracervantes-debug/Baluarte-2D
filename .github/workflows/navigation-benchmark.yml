@@ -1,0 +1,59 @@
+name: Flow Field + Hierarchical Navigation Benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/terrain-chunk-system
+    paths:
+      - "src/zombies.rs"
+      - "src/bin/navigation_benchmark.rs"
+      - ".github/workflows/navigation-benchmark.yml"
+  pull_request:
+    branches:
+      - feat/terrain-chunk-system
+    paths:
+      - "src/zombies.rs"
+      - "src/bin/navigation_benchmark.rs"
+      - ".github/workflows/navigation-benchmark.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  navigation-benchmark:
+    name: Flow Field + Hierarchical Navigation - 100k zombies
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --all-targets
+
+      - name: Run navigation benchmark
+        run: |
+          cargo run --release --bin navigation_benchmark -- \
+            --tests-passed \
+            --zombies 100000 \
+            --scenario all \
+            --frames 20 \
+            --warmup 3 \
+            --threads 8 \
+            --output benchmark-results/navigation-benchmark.json
+
+      - name: Upload navigation benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flow-field-hierarchical-navigation-${{ github.run_number }}
+          path: benchmark-results/navigation-benchmark.json
+          if-no-files-found: warn
+          retention-days: 30
