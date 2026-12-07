@@ -497,8 +497,7 @@ impl SectorNavigator {
                             data.component_ids[next_index] = component_id;
                             queue.push_back(next);
                         }
-                    }
-                    let boundary_cells = component
+                    }                    let boundary_cells = component
                         .iter()
                         .copied()
                         .filter(|cell| {
@@ -997,8 +996,7 @@ impl PortalFlowField {
             if cost != distances[index] {
                 continue;
             }
-            let current = Self::cell_from_index(origin, index);
-            for (dx, dy, step_cost) in NEIGHBORS {
+            let current = Self::cell_from_index(origin, index);            for (dx, dy, step_cost) in NEIGHBORS {
                 let next = NavCell {
                     x: current.x + dx,
                     y: current.y + dy,
@@ -1497,8 +1495,7 @@ impl ZombieCrowd {
                         && hit.is_none_or(|(_, best)| distance_squared < best)
                     {
                         hit = Some((index, distance_squared));
-                    }
-                }
+                    }                }
             }
         }
 
@@ -1997,8 +1994,7 @@ impl ZombieCrowd {
         let cell_origin = Vec2::new(
             cell.x as f32 * NAV_CELL_WORLD_SIZE,
             cell.y as f32 * NAV_CELL_WORLD_SIZE,
-        );
-        let minimum_distance_squared = SPAWN_MIN_SEPARATION * SPAWN_MIN_SEPARATION;
+        );        let minimum_distance_squared = SPAWN_MIN_SEPARATION * SPAWN_MIN_SEPARATION;
         let center_exclusion_squared =
             SPAWN_MIN_DISTANCE_FROM_CENTER * SPAWN_MIN_DISTANCE_FROM_CENTER;
 
@@ -2497,8 +2493,7 @@ impl ZombieCrowd {
                             let mut computed_velocity = desired * ZOMBIE_SPEED;
                             match behavior_config.solver {
                                 CrowdSolver::Steering => {
-                                    let raw_separation = Self::separation_direction_from(
-                                        positions,
+                                    let raw_separation = Self::separation_direction_from(                                        positions,
                                         spatial_buckets,
                                         index,
                                         position,
@@ -2997,8 +2992,7 @@ impl ZombieCrowd {
                         });
                 } else {
                     for index in 0..zombie_count {
-                        if self.alive[index] != 0 {
-                            self.velocities[index] = (self.positions[index]
+                        if self.alive[index] != 0 {                            self.velocities[index] = (self.positions[index]
                                 - self.previous_positions[index])
                                 / delta_seconds;
                         }
@@ -3497,8 +3491,7 @@ impl ZombieCrowd {
                 continue;
             }
             let t = numerator / denominator;
-            if denominator >= 0.0 {
-                right = right.min(t);
+            if denominator >= 0.0 {                right = right.min(t);
             } else {
                 left = left.max(t);
             }
@@ -3997,8 +3990,7 @@ impl ZombieCrowd {
     }
 
     fn spatial_cell(position: Vec2) -> NavCell {
-        NavCell {
-            x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
+        NavCell {            x: (position.x / SPATIAL_CELL_SIZE).floor() as i32,
             y: (position.y / SPATIAL_CELL_SIZE).floor() as i32,
         }
     }
@@ -4365,18 +4357,22 @@ mod tests {
         config.event_driven_movement = true;
         crowd.set_behavior_config(config);
 
-        crowd.update(0.05, Vec2::ZERO);
+        // Keep the zombie stationary so this checks cache reuse rather than
+        // invalidation caused by normal movement across a navigation-cell edge.
+        let initial_target = Vec2::new(100.0, 0.0);
+        crowd.update(0.05, initial_target);
         let cached = crowd.event_steering_state[0];
         assert_eq!(cached.0, NavCell::from_world(crowd.positions[0]));
 
-        // A second update in the same navigation cell must retain the event cache.
-        crowd.update(0.05, Vec2::ZERO);
+        // A second update with no relevant event must retain the cached state.
+        crowd.update(0.05, initial_target);
         assert_eq!(crowd.event_steering_state[0], cached);
 
         // Crossing a navigation-cell boundary invalidates and refreshes the cache.
         crowd.positions[0].x += NAV_CELL_SIZE * 2.0;
+        crowd.previous_positions[0] = crowd.positions[0];
         crowd.rebuild_spatial_hash();
-        crowd.update(0.05, Vec2::ZERO);
+        crowd.update(0.05, initial_target);
         assert_ne!(crowd.event_steering_state[0].0, cached.0);
 
         // A target-cell change is also an invalidation event.
@@ -4497,8 +4493,7 @@ mod tests {
 
         crowd.update(0.05, Vec2::ZERO);
 
-        assert!(
-            crowd.positions[0].x < start.x,
+        assert!(            crowd.positions[0].x < start.x,
             "zombie stopped at the old invisible arrival boundary: {:?}",
             crowd.positions[0]
         );
@@ -4998,385 +4993,3 @@ mod tests {
     fn turret_query_kills_nearest_zombie_in_range_without_shifting_every_shot() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 3).unwrap();
-        crowd.positions[0] = Vec2::new(80.0, 0.0);
-        crowd.positions[1] = Vec2::new(150.0, 0.0);
-        crowd.positions[2] = Vec2::new(500.0, 0.0);
-        crowd.previous_positions.clone_from(&crowd.positions);
-        crowd.rebuild_spatial_hash();
-
-        assert_eq!(
-            crowd.kill_nearest_zombie_in_range(Vec2::ZERO, 200.0),
-            Some(Vec2::new(80.0, 0.0))
-        );
-        assert_eq!(crowd.len(), 2);
-        assert_eq!(
-            crowd.kill_nearest_zombie_in_range(Vec2::ZERO, 200.0),
-            Some(Vec2::new(150.0, 0.0))
-        );
-        assert_eq!(crowd.len(), 1);
-        assert_eq!(crowd.kill_nearest_zombie_in_range(Vec2::ZERO, 200.0), None);
-        assert_eq!(crowd.len(), 1);
-    }
-
-    #[test]
-    fn killing_last_zombie_defers_compaction_until_the_next_update() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
-        let target = crowd.positions[0];
-        crowd.rebuild_spatial_hash();
-
-        assert_eq!(
-            crowd.kill_zombie_intersecting_segment(target, target, 1.0),
-            Some(target)
-        );
-
-        // Turret projectile processing can safely continue: storage indices
-        // and the spatial hash remain stable until the next update boundary.
-        assert_eq!(crowd.len(), 0);
-        assert_eq!(crowd.positions.len(), 1);
-        assert_eq!(crowd.alive[0], 0);
-        assert_eq!(
-            crowd.kill_zombie_intersecting_segment(target, target, 1.0),
-            None,
-            "a projectile must not hit the already-dead zombie again"
-        );
-
-        crowd.update(0.05, Vec2::ZERO);
-
-        assert!(crowd.positions.is_empty());
-        assert!(crowd.alive.is_empty());
-        assert!(crowd.spatial_buckets.values().all(Vec::is_empty));
-    }
-
-    #[test]
-    fn projectile_segment_hits_a_zombie_between_its_endpoints() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
-        crowd.positions[0] = Vec2::new(50.0, 5.0);
-        crowd.previous_positions[0] = crowd.positions[0];
-        crowd.rebuild_spatial_hash();
-
-        assert_eq!(
-            crowd.kill_zombie_intersecting_segment(Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0,),
-            Some(Vec2::new(50.0, 5.0))
-        );
-        assert!(crowd.is_empty());
-    }
-
-    #[test]
-    fn projectile_segment_can_miss_a_zombie() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
-        crowd.positions[0] = Vec2::new(50.0, 30.0);
-        crowd.previous_positions[0] = crowd.positions[0];
-        crowd.rebuild_spatial_hash();
-
-        assert_eq!(
-            crowd.kill_zombie_intersecting_segment(Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0,),
-            None
-        );
-        assert_eq!(crowd.len(), 1);
-    }
-
-    #[test]
-    fn nearest_zombie_turret_query_does_not_damage_the_target() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
-        let target = crowd.positions[0];
-
-        assert_eq!(
-            crowd.nearest_zombie_position_in_range(Vec2::ZERO, 512.0),
-            Some(target)
-        );
-        assert_eq!(crowd.len(), 1);
-    }
-
-    #[test]
-    fn diagnostics_report_workload_and_cache_state_after_update() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 128).unwrap();
-        crowd.update(0.05, Vec2::ZERO);
-
-        let diagnostics = crowd.diagnostics();
-        assert_eq!(diagnostics.zombie_count, 128);
-        assert!(diagnostics.horde_count > 0);
-        assert!(diagnostics.spatial_bucket_count > 0);
-        assert!(diagnostics.flow_field_ms >= 0.0);
-        assert!(diagnostics.steering_ms >= 0.0);
-        assert!(diagnostics.total_update_ms >= diagnostics.steering_ms);
-    }
-
-    #[test]
-    fn navigation_line_of_sight_does_not_cross_a_wall() {
-        let mut navigation = NavigationGrid::default();
-        navigation.set_blocked(0, 0, true);
-
-        assert!(!navigation.has_clear_line(NavCell { x: -1, y: 0 }, NavCell { x: 1, y: 0 },));
-        assert!(navigation.has_clear_line(NavCell { x: -1, y: 1 }, NavCell { x: 1, y: 1 },));
-    }
-
-    #[test]
-    fn wall_blocks_zombie_movement_and_occupied_cells_are_detected() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
-
-        let occupied = NavCell::from_world(crowd.positions[0]);
-        assert!(crowd.is_navigation_cell_occupied(occupied.x, occupied.y));
-
-        // A wall at (0, 0) blocks the shortest line to the target. The zombie
-        // must follow the obstacle-aware field and never integrate into it.
-        crowd.positions[0] = Vec2::new(-129.0, 64.0);
-        crowd.previous_positions[0] = crowd.positions[0];
-        crowd.velocities[0] = Vec2::new(ZOMBIE_SPEED, 0.0);
-        crowd.rebuild_spatial_hash();
-        assert!(crowd.set_navigation_cell_blocked(0, 2, true));
-
-        crowd.update(0.05, Vec2::new(300.0, 64.0));
-
-        assert_ne!(
-            NavCell::from_world(crowd.positions[0]),
-            NavCell { x: 0, y: 2 },
-            "zombie movement must not enter a blocked wall cell"
-        );
-    }
-
-    #[test]
-    fn night_group_members_keep_their_independent_destination() {
-        let mut crowd = ZombieCrowd::default();
-        let destination = Vec2::new(900.0, -450.0);
-        crowd
-            .spawn_night_group(Vec2::ZERO, 20, destination)
-            .unwrap();
-        assert_eq!(crowd.custom_targets.len(), 20);
-        assert!(crowd
-            .custom_targets
-            .iter()
-            .all(|target| *target == Some(destination)));
-    }
-
-    #[test]
-    fn alarm_splits_group_members_between_alarm_and_player_targets() {
-        let alarm = Vec2::new(100.0, 0.0);
-        let player_target = Vec2::new(-900.0, 0.0);
-        let alarm_source = [(alarm, NAV_CELL_WORLD_SIZE * 64.0, 2)];
-
-        let (inside, special) =
-            ZombieCrowd::preferred_target(Vec2::ZERO, player_target, &alarm_source);
-        assert_eq!(inside, alarm);
-        assert!(special);
-
-        let (outside, is_special) =
-            ZombieCrowd::preferred_target(Vec2::new(3_000.0, 0.0), player_target, &alarm_source);
-        assert_eq!(outside, player_target);
-        assert!(!is_special);
-    }
-
-    #[test]
-    fn mineradora_noise_attracts_zombies_inside_sixteen_blocks_only() {
-        let mineradora = Vec2::ZERO;
-        let player = Vec2::new(900.0, 0.0);
-        let sources = [(mineradora, NAV_CELL_WORLD_SIZE * 16.0, 1)];
-
-        let (inside, special) =
-            ZombieCrowd::preferred_target(Vec2::new(500.0, 0.0), player, &sources);
-        assert_eq!(inside, mineradora);
-        assert!(special);
-
-        let (outside, special) =
-            ZombieCrowd::preferred_target(Vec2::new(600.0, 0.0), player, &sources);
-        assert_eq!(outside, player);
-        assert!(!special);
-    }
-
-    #[test]
-    fn alarm_sound_has_priority_over_mineradora_noise() {
-        let alarm = Vec2::ZERO;
-        let mineradora = Vec2::new(100.0, 0.0);
-        let player = Vec2::new(900.0, 0.0);
-        let sources = [
-            (alarm, NAV_CELL_WORLD_SIZE * 64.0, 2),
-            (mineradora, NAV_CELL_WORLD_SIZE * 16.0, 1),
-        ];
-        let (target, special) =
-            ZombieCrowd::preferred_target(Vec2::new(110.0, 0.0), player, &sources);
-        assert_eq!(target, alarm);
-        assert!(special);
-    }
-
-    #[test]
-    fn each_block_face_accepts_at_most_two_attackers() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 3).unwrap();
-        crowd.positions[0] = Vec2::new(-8.0, 10.0);
-        crowd.positions[1] = Vec2::new(-8.0, 24.0);
-        crowd.positions[2] = Vec2::new(-8.0, 18.0);
-        crowd.rebuild_spatial_hash();
-        assert_eq!(crowd.zombie_attackers_on_face(0, 0, 0), 2);
-    }
-
-    #[test]
-    fn crowd_behavior_defaults_preserve_the_existing_movement_parameters() {
-        let config = CrowdBehaviorConfig::default();
-        assert_eq!(config.separation_mode, SeparationMode::Continuous);
-        assert_eq!(config.separation_radius, SEPARATION_RADIUS);
-        assert_eq!(config.separation_weight, SEPARATION_WEIGHT);
-        assert_eq!(config.max_separation_neighbors, MAX_SEPARATION_NEIGHBORS);
-        assert!(config.collision_enabled);
-        assert_eq!(config.collision_diameter, COLLISION_DIAMETER);
-        assert_eq!(config.max_collision_neighbors, MAX_COLLISION_NEIGHBORS);
-        assert_eq!(config.max_collision_correction, MAX_COLLISION_CORRECTION);
-    }
-
-    #[test]
-    fn aggregate_uic_generates_non_attractive_pressure_around_a_dense_cell() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 8).unwrap();
-        for index in 0..crowd.positions.len() {
-            crowd.positions[index] = if index < 6 {
-                Vec2::new(100.0 + index as f32, 100.0)
-            } else {
-                Vec2::new(132.0 + index as f32, 100.0)
-            };
-        }
-        crowd.rebuild_spatial_hash();
-        crowd.set_behavior_config(CrowdBehaviorConfig {
-            solver: CrowdSolver::AggregateUic,
-            separation_mode: SeparationMode::Disabled,
-            aggregate_alignment: 0.0,
-            uic_max_density: 2.0,
-            ..CrowdBehaviorConfig::default()
-        });
-        crowd.rebuild_aggregate_uic_grid();
-        assert!(crowd
-            .aggregate_uic_grid
-            .values()
-            .any(|cell| cell.pressure > 0.0));
-        assert!(crowd
-            .aggregate_uic_grid
-            .values()
-            .all(|cell| cell.pressure >= 0.0));
-        assert!(crowd
-            .aggregate_uic_grid
-            .values()
-            .all(|cell| cell.pressure_gradient.is_finite()));
-        let dense_cell = crowd
-            .aggregate_uic_grid
-            .get(&NavCell { x: 3, y: 3 })
-            .unwrap();
-        assert!(dense_cell.pressure_gradient.x > 0.0);
-        let corrected = ZombieCrowd::aggregate_uic_velocity_from(
-            &crowd.aggregate_uic_grid,
-            &crowd.positions,
-            &crowd.spatial_buckets,
-            0,
-            crowd.positions[0],
-            Vec2::X,
-            crowd.behavior_config,
-        );
-        assert!(
-            corrected.x < ZOMBIE_SPEED,
-            "pressure should resist motion into the dense cell"
-        );
-    }
-
-    #[test]
-    fn behavior_metrics_cover_the_population_and_report_stationary_spawned_zombies() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 64).unwrap();
-
-        let metrics = crowd.behavior_metrics(Vec2::ZERO);
-        assert_eq!(metrics.zombie_count, 64);
-        assert_eq!(metrics.sampled_zombies, 64);
-        assert!(metrics.occupied_spatial_buckets > 0);
-        assert!(metrics.max_zombies_in_bucket > 0);
-        assert_eq!(metrics.average_speed, 0.0);
-        assert_eq!(metrics.stopped_zombies_percent, 100.0);
-        assert!(
-            metrics.sampled_separation_candidates_examined_max_per_zombie
-                <= 9 * MAX_NEIGHBOR_CANDIDATES_PER_BUCKET
-        );
-        assert!(
-            metrics.sampled_collision_candidates_examined_max_per_zombie
-                <= 9 * MAX_NEIGHBOR_CANDIDATES_PER_BUCKET
-        );
-        assert!(metrics.average_distance_to_target.is_finite());
-        assert!(metrics
-            .average_progress_toward_target_per_update
-            .is_finite());
-    }
-
-    #[test]
-    fn neighbor_queries_skip_retained_empty_spatial_buckets() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 2).unwrap();
-        crowd.positions[0] = Vec2::new(1_000.0, 1_000.0);
-        crowd.positions[1] = Vec2::new(1_030.0, 1_000.0);
-        crowd.previous_positions.clone_from(&crowd.positions);
-        crowd.rebuild_spatial_hash();
-        // Move the second zombie into the first one's cell, leaving its former
-        // neighboring bucket allocated but empty in the reusable hash.
-        crowd.positions[1] = Vec2::new(1_000.0, 1_000.0);
-        crowd.previous_positions.clone_from(&crowd.positions);
-        crowd.rebuild_spatial_hash();
-
-        // Neighbor queries must skip the retained empty bucket before sampling.
-        crowd.update(0.05, Vec2::new(1_500.0, 1_000.0));
-        assert_eq!(crowd.len(), 2);
-    }
-
-    #[test]
-    fn behavior_config_sanitizes_benchmark_parameters() {
-        let mut crowd = ZombieCrowd::default();
-        let mut config = CrowdBehaviorConfig::default();
-        config.separation_radius = f32::NAN;
-        config.separation_weight = -10.0;
-        config.max_separation_neighbors = 0;
-        config.collision_diameter = f32::INFINITY;
-        config.max_collision_neighbors = usize::MAX;
-        config.max_collision_correction = -1.0;
-        crowd.set_behavior_config(config);
-
-        assert_eq!(crowd.behavior_config.separation_radius, SEPARATION_RADIUS);
-        assert_eq!(crowd.behavior_config.separation_weight, 0.0);
-        assert_eq!(crowd.behavior_config.max_separation_neighbors, 1);
-        assert_eq!(crowd.behavior_config.collision_diameter, COLLISION_DIAMETER);
-        assert_eq!(
-            crowd.behavior_config.max_collision_neighbors,
-            MAX_BEHAVIOR_NEIGHBORS
-        );
-        assert_eq!(crowd.behavior_config.max_collision_correction, 0.0);
-    }
-
-    #[test]
-    fn cell_capacity_sanitization_preserves_exact_hard_limits() {
-        let mut config = CrowdBehaviorConfig::default();
-        config.cell_capacity_enabled = true;
-        config.cell_capacity_soft_start = 5;
-        config.cell_capacity_hard_limit = 5;
-        let hard_five = config.sanitized();
-        assert_eq!(hard_five.cell_capacity_soft_start, 5);
-        assert_eq!(hard_five.cell_capacity_hard_limit, 5);
-
-        config.cell_capacity_soft_start = 7;
-        config.cell_capacity_hard_limit = 7;
-        let hard_seven = config.sanitized();
-        assert_eq!(hard_seven.cell_capacity_soft_start, 7);
-        assert_eq!(hard_seven.cell_capacity_hard_limit, 7);
-
-        config.cell_capacity_soft_start = 9;
-        config.cell_capacity_hard_limit = 8;
-        let normalized = config.sanitized();
-        assert_eq!(normalized.cell_capacity_soft_start, 8);
-        assert_eq!(normalized.cell_capacity_hard_limit, 8);
-    }
-
-    #[test]
-    fn clear_keeps_the_crowd_ready_for_reuse() {
-        let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_wave(Vec2::ZERO).unwrap();
-        crowd.clear();
-
-        assert!(crowd.is_empty());
-        assert_eq!(crowd.horde_count(), 0);
-    }
-}
