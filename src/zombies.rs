@@ -243,7 +243,8 @@ impl CrowdBehaviorConfig {
         }
 
         self.cell_capacity_soft_start = self.cell_capacity_soft_start.clamp(1, 64);
-        self.cell_capacity_hard_limit = self.cell_capacity_hard_limit
+        self.cell_capacity_hard_limit = self
+            .cell_capacity_hard_limit
             .clamp(self.cell_capacity_soft_start.saturating_add(1), 128);
         self.cell_capacity_penalty_per_zombie =
             self.cell_capacity_penalty_per_zombie.clamp(0.0, 128.0);
@@ -3978,10 +3979,10 @@ impl ZombieCrowd {
                 if occupancy >= config.cell_capacity_hard_limit {
                     continue;
                 }
-                let excess = occupancy.saturating_add(1)
+                let excess = occupancy
+                    .saturating_add(1)
                     .saturating_sub(config.cell_capacity_soft_start);
-                let occupancy_cost =
-                    excess as f32 * config.cell_capacity_penalty_per_zombie;
+                let occupancy_cost = excess as f32 * config.cell_capacity_penalty_per_zombie;
                 let score = distance + occupancy_cost;
                 if score < best_score {
                     best_score = score;
