@@ -3103,6 +3103,12 @@ impl ZombieCrowd {
         offset_y: i32,
         bucket_len: usize,
     ) -> usize {
+        // Empty buckets must never reach the sampling arithmetic. Keep this
+        // defensive guard because benchmark configurations exercise unusual
+        // population and bucket layouts.
+        if bucket_len == 0 {
+            return 0;
+        }
         // Rotate the starting point per zombie and neighboring cell, then take
         // evenly spaced entries. This avoids systematically favoring the first
         // indices in a dense bucket while bounding each bucket scan.
