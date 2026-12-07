@@ -1163,6 +1163,7 @@ fn fill_portal_flow_field_lookup(
     }
 }
 
+/// Grouped combat/movement attributes are stored in parallel arrays, one value per zombie.
 /// Data-oriented crowd storage. Positions are contiguous and hordes are ranges
 /// into those arrays, keeping iteration cache-friendly and avoiding one heap
 /// allocation per zombie.
