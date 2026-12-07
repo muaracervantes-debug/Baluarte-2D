@@ -133,6 +133,12 @@ pub struct CrowdBehaviorConfig {
     pub separation_dead_zone: f32,
     /// Time constant (seconds) for smoothing the separation response.
     pub separation_smoothing: f32,
+    /// Benchmark-only: skip expensive local steering/collision work for persistently blocked zombies.
+    pub stuck_sleep_enabled: bool,
+    /// Consecutive blocked updates required before entering the sleeping state.
+    pub stuck_sleep_threshold_ticks: usize,
+    /// Period between wake checks; per-zombie phase offsets stagger wakeups.
+    pub stuck_wake_interval_ticks: usize,
     pub collision_enabled: bool,
     pub collision_diameter: f32,
     pub max_collision_neighbors: usize,
@@ -161,6 +167,9 @@ impl Default for CrowdBehaviorConfig {
             soft_separation: false,
             separation_dead_zone: 1.0,
             separation_smoothing: 0.12,
+            stuck_sleep_enabled: false,
+            stuck_sleep_threshold_ticks: 10,
+            stuck_wake_interval_ticks: 8,
             collision_enabled: true,
             collision_diameter: COLLISION_DIAMETER,
             max_collision_neighbors: MAX_COLLISION_NEIGHBORS,
@@ -215,6 +224,8 @@ impl CrowdBehaviorConfig {
             self.separation_smoothing = defaults.separation_smoothing;
         }
 
+        self.stuck_sleep_threshold_ticks = self.stuck_sleep_threshold_ticks.clamp(1, 120);
+        self.stuck_wake_interval_ticks = self.stuck_wake_interval_ticks.clamp(1, 120);
         self.pbd_iterations = self.pbd_iterations.clamp(1, 8);
         self.sph_pressure = self.sph_pressure.clamp(0.0, 4.0);
         self.sph_viscosity = self.sph_viscosity.clamp(0.0, 2.0);
@@ -826,6 +837,9 @@ pub struct ZombieFrameDiagnostics {
     pub steering_ms: f64,
     pub integration_ms: f64,
     pub collision_ms: f64,
+    pub stuck_detection_ms: f64,
+    pub sleeping_zombies: usize,
+    pub wakeups_this_update: usize,
     /// True when Rayon was selected for the per-zombie simulation phases.
     pub parallel_execution: bool,
     pub total_update_ms: f64,
@@ -1096,6 +1110,9 @@ pub struct ZombieCrowd {
     next_velocities: Vec<Vec2>,
     // Low-pass state for the experimental soft-separation response.
     separation_memory: Vec<Vec2>,
+    // Consecutive congestion ticks and next scheduled wake tick for experimental sleeping.
+    stuck_ticks: Vec<u8>,
+    sleeping_until_tick: Vec<u64>,
     collision_due: Vec<u8>,
     alive: Vec<u8>,
     alive_count: usize,
@@ -1473,6 +1490,8 @@ impl ZombieCrowd {
                 self.velocities[write] = self.velocities[read];
                 self.next_velocities[write] = self.next_velocities[read];
                 self.separation_memory[write] = self.separation_memory[read];
+                self.stuck_ticks[write] = self.stuck_ticks[read];
+                self.sleeping_until_tick[write] = self.sleeping_until_tick[read];
                 self.collision_due[write] = self.collision_due[read];
                 self.custom_targets[write] = self.custom_targets[read];
             }
@@ -1485,6 +1504,8 @@ impl ZombieCrowd {
         self.velocities.truncate(write);
         self.next_velocities.truncate(write);
         self.separation_memory.truncate(write);
+        self.stuck_ticks.truncate(write);
+        self.sleeping_until_tick.truncate(write);
         self.collision_due.truncate(write);
         self.alive.truncate(write);
         self.custom_targets.truncate(write);
@@ -1802,6 +1823,8 @@ impl ZombieCrowd {
         self.custom_targets.try_reserve(requested)?;
         self.velocities.try_reserve(requested)?;
         self.next_velocities.try_reserve(requested)?;
+        self.stuck_ticks.try_reserve(requested)?;
+        self.sleeping_until_tick.try_reserve(requested)?;
         self.collision_due.try_reserve(requested)?;
         self.hordes
             .try_reserve(requested.div_ceil(HORDE_MAX_SIZE))?;
@@ -1938,6 +1961,8 @@ impl ZombieCrowd {
             self.alive_count += 1;
             self.velocities.push(Vec2::ZERO);
             self.next_velocities.push(Vec2::ZERO);
+            self.stuck_ticks.push(0);
+            self.sleeping_until_tick.push(0);
             self.collision_due.push(0);
 
             self.spatial_buckets.entry(cell).or_default().push(index);
@@ -1984,6 +2009,8 @@ impl ZombieCrowd {
         self.previous_positions.clear();
         self.velocities.clear();
         self.next_velocities.clear();
+        self.stuck_ticks.clear();
+        self.sleeping_until_tick.clear();
         self.collision_due.clear();
         self.alive.clear();
         self.custom_targets.clear();
@@ -2001,6 +2028,39 @@ impl ZombieCrowd {
         self.aggregate_uic_scratch.clear();
         self.aggregate_uic_gradient_scratch.clear();
         self.last_diagnostics = ZombieFrameDiagnostics::default();
+    }
+
+    /// Detects a persistently blocked unit using a bounded local crowd query.
+    /// Two nearby agents are enough to avoid sleeping isolated units against walls.
+    fn has_crowd_blocking_neighbors(
+        positions: &[Vec2],
+        alive: &[u8],
+        spatial_buckets: &HashMap<NavCell, Vec<usize>>,
+        index: usize,
+        position: Vec2,
+        radius: f32,
+    ) -> bool {
+        let cell = Self::spatial_cell(position);
+        let radius_squared = radius * radius;
+        let mut close_neighbors = 0usize;
+        for offset_y in -1..=1 {
+            for offset_x in -1..=1 {
+                let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
+                let Some(bucket) = spatial_buckets.get(&neighbor_cell) else { continue; };
+                let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                for candidate in 0..count {
+                    let bucket_offset = (start + candidate * bucket.len() / count) % bucket.len();
+                    let other = bucket[bucket_offset];
+                    if other == index || alive[other] == 0 { continue; }
+                    if position.distance_squared(positions[other]) < radius_squared {
+                        close_neighbors += 1;
+                        if close_neighbors >= 2 { return true; }
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub fn update(&mut self, delta_seconds: f32, target: Vec2) {
@@ -2076,6 +2136,8 @@ impl ZombieCrowd {
         }
         self.next_velocities.resize(zombie_count, Vec2::ZERO);
         self.separation_memory.resize(zombie_count, Vec2::ZERO);
+        self.stuck_ticks.resize(zombie_count, 0);
+        self.sleeping_until_tick.resize(zombie_count, 0);
         self.collision_due.resize(zombie_count, 0);
         // Invalidate topology-dependent caches before borrowing the active field.
         self.invalidate_navigation_caches();
@@ -2173,6 +2235,50 @@ impl ZombieCrowd {
             diagnostics.distinct_portal_count = portal_targets.len();
         }
 
+                // Optional congestion sleeping is deliberately benchmark-only by default.
+        // Detection is a cheap bounded neighborhood check; sleeping zombies remain
+        // in the spatial hash and are periodically reactivated with stable phase offsets.
+        if self.behavior_config.stuck_sleep_enabled {
+            let detection_started = Instant::now();
+            let wake_interval = self.behavior_config.stuck_wake_interval_ticks as u64;
+            let threshold = self.behavior_config.stuck_sleep_threshold_ticks as u8;
+            let mut wakeups = 0usize;
+            for index in 0..zombie_count {
+                if self.alive[index] == 0 { continue; }
+                if self.sleeping_until_tick[index] > tick { continue; }
+                if self.sleeping_until_tick[index] != 0 {
+                    self.sleeping_until_tick[index] = 0;
+                    self.stuck_ticks[index] = 0;
+                    wakeups += 1;
+                }
+                let blocked = self.velocities[index].length_squared() < (ZOMBIE_SPEED * 0.1).powi(2)
+                    && self.has_crowd_blocking_neighbors(
+                        &self.positions,
+                        &self.alive,
+                        &self.spatial_buckets,
+                        index,
+                        self.positions[index],
+                        self.behavior_config.separation_radius,
+                    );
+                if blocked {
+                    self.stuck_ticks[index] = self.stuck_ticks[index].saturating_add(1);
+                    if self.stuck_ticks[index] >= threshold {
+                        let phase = (index as u64) % wake_interval;
+                        self.sleeping_until_tick[index] = tick + wake_interval + phase;
+                        self.stuck_ticks[index] = 0;
+                    }
+                } else {
+                    self.stuck_ticks[index] = 0;
+                }
+            }
+            diagnostics.wakeups_this_update = wakeups;
+            diagnostics.sleeping_zombies = self.sleeping_until_tick.iter()
+                .enumerate()
+                .filter(|(index, until)| self.alive[*index] != 0 && **until > tick)
+                .count();
+            diagnostics.stuck_detection_ms = detection_started.elapsed().as_secs_f64() * 1_000.0;
+        }
+
         // Steering decisions are staggered across ticks by stable zombie index.
         // Rayon reuses a persistent worker pool; workers write disjoint slices.
         let parallel = zombie_count >= self.parallel_min_zombies();
@@ -2182,6 +2288,7 @@ impl ZombieCrowd {
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
+        let sleeping_until_tick = &self.sleeping_until_tick;
         // Build once per update after all LRU promotions/insertions. Steering
         // then resolves each zombie's portal field in O(1), not by scanning the LRU.
         fill_portal_flow_field_lookup(
@@ -2218,6 +2325,11 @@ impl ZombieCrowd {
                             if alive[index] == 0 {
                                 *next_velocity = Vec2::ZERO;
                                 *separation_state = Vec2::ZERO;
+                                *due = 0;
+                                continue;
+                            }
+                            if behavior_config.stuck_sleep_enabled && sleeping_until_tick[index] > tick {
+                                *next_velocity = Vec2::ZERO;
                                 *due = 0;
                                 continue;
                             }
@@ -2408,6 +2520,11 @@ impl ZombieCrowd {
                     self.collision_due[index] = 0;
                     continue;
                 }
+                if behavior_config.stuck_sleep_enabled && self.sleeping_until_tick[index] > tick {
+                    self.next_velocities[index] = Vec2::ZERO;
+                    self.collision_due[index] = 0;
+                    continue;
+                }
                 let position = self.positions[index];
                 let (zombie_target, special_target) =
                     Self::preferred_target(position, target, &self.structure_targets);
@@ -2579,6 +2696,11 @@ impl ZombieCrowd {
         }
 
         diagnostics.steering_ms = steering_started.elapsed().as_secs_f64() * 1_000.0;
+        if behavior_config.stuck_sleep_enabled {
+            diagnostics.sleeping_zombies = self.sleeping_until_tick.iter().enumerate()
+                .filter(|(index, until)| self.alive[*index] != 0 && **until > tick)
+                .count();
+        }
 
         // Integrate from the completed steering buffer. No worker reads a
         // position while another worker is changing that same position.
