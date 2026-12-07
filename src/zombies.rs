@@ -4764,6 +4764,40 @@ mod tests {
     }
 
     #[test]
+    fn distant_zombie_follows_hierarchical_route_toward_the_only_wall_opening() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+
+        let start = Vec2::new(-6_000.0, 0.0);
+        crowd.positions[0] = start;
+        crowd.previous_positions[0] = start;
+        crowd.velocities[0] = Vec2::ZERO;
+        for wall_y in -160..=160 {
+            if !(-1..=1).contains(&wall_y) {
+                crowd.set_navigation_cell_blocked(0, wall_y, true);
+            }
+        }
+        crowd.rebuild_spatial_hash();
+
+        crowd.update(0.05, Vec2::new(6_000.0, 0.0));
+
+        let diagnostics = crowd.diagnostics();
+        assert!(diagnostics.source_sector_count > 0);
+        assert_eq!(diagnostics.unresolved_source_zombies, 0);
+        assert!(diagnostics.distinct_portal_count > 0);
+        assert!(
+            crowd.positions[0].x > start.x,
+            "distant zombie did not advance toward the only opening: {:?}",
+            crowd.positions[0]
+        );
+        assert!(
+            crowd.positions[0].x < 0.0,
+            "zombie crossed the wall outside the opening: {:?}",
+            crowd.positions[0]
+        );
+    }
+
+    #[test]
     fn crowd_update_uses_hierarchical_routes_and_portal_fields_for_distant_targets() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 256).unwrap();
