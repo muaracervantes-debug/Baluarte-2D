@@ -242,10 +242,8 @@ impl CrowdBehaviorConfig {
             self.cell_capacity_penalty_per_zombie = defaults.cell_capacity_penalty_per_zombie;
         }
 
-        self.cell_capacity_soft_start = self.cell_capacity_soft_start.clamp(1, 64);
-        self.cell_capacity_hard_limit = self
-            .cell_capacity_hard_limit
-            .clamp(self.cell_capacity_soft_start.saturating_add(1), 128);
+        self.cell_capacity_hard_limit = self.cell_capacity_hard_limit.clamp(1, 128);
+        self.cell_capacity_soft_start = self.cell_capacity_soft_start.clamp(1, self.cell_capacity_hard_limit);
         self.cell_capacity_penalty_per_zombie =
             self.cell_capacity_penalty_per_zombie.clamp(0.0, 128.0);
 
@@ -1555,6 +1553,11 @@ impl ZombieCrowd {
     /// the production defaults; this is primarily used by the isolated benchmark.
     pub fn set_behavior_config(&mut self, config: CrowdBehaviorConfig) {
         self.behavior_config = config.sanitized();
+    }
+
+    /// Returns the effective configuration after runtime sanitization.
+    pub fn behavior_config(&self) -> CrowdBehaviorConfig {
+        self.behavior_config
     }
 
     /// Returns bounded-cost diagnostics about current crowd density and motion.
@@ -5125,6 +5128,29 @@ mod tests {
             MAX_BEHAVIOR_NEIGHBORS
         );
         assert_eq!(crowd.behavior_config.max_collision_correction, 0.0);
+    }
+
+    #[test]
+    fn cell_capacity_sanitization_preserves_exact_hard_limits() {
+        let mut config = CrowdBehaviorConfig::default();
+        config.cell_capacity_enabled = true;
+        config.cell_capacity_soft_start = 5;
+        config.cell_capacity_hard_limit = 5;
+        let hard_five = config.sanitized();
+        assert_eq!(hard_five.cell_capacity_soft_start, 5);
+        assert_eq!(hard_five.cell_capacity_hard_limit, 5);
+
+        config.cell_capacity_soft_start = 7;
+        config.cell_capacity_hard_limit = 7;
+        let hard_seven = config.sanitized();
+        assert_eq!(hard_seven.cell_capacity_soft_start, 7);
+        assert_eq!(hard_seven.cell_capacity_hard_limit, 7);
+
+        config.cell_capacity_soft_start = 9;
+        config.cell_capacity_hard_limit = 8;
+        let normalized = config.sanitized();
+        assert_eq!(normalized.cell_capacity_soft_start, 8);
+        assert_eq!(normalized.cell_capacity_hard_limit, 8);
     }
 
     #[test]
