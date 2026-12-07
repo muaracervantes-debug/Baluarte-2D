@@ -76,7 +76,7 @@ impl Scenario {
                 "A small controlled population starts at exactly the same position, isolating recovery from initial deep overlap before moving toward a distant target."
             }
             Self::NarrowPassage => {
-                "100k zombies start on one side of a long wall and must cross a three-navigation-cell opening; the wall extends beyond the spawn formation to prevent routing around its ends."
+                "100k zombies start 3500 world units before a long wall and must cross its three-navigation-cell opening during the measurement window; the wall extends beyond the spawn formation to prevent routing around its ends."
             }
         }
     }
@@ -92,7 +92,7 @@ impl Scenario {
         match self {
             Self::ConvergingCenter => Vec2::ZERO,
             Self::OneWayFlow | Self::SpawnOverlap => Vec2::new(12_000.0, 0.0),
-            Self::NarrowPassage => Vec2::new(6_000.0, 0.0),
+            Self::NarrowPassage => Vec2::new(3_500.0, 0.0),
         }
     }
 }
@@ -907,7 +907,7 @@ fn run_case(
     crowd.set_behavior_config(case.config);
     crowd.set_parallel_min_zombies_override(parallel_min_zombies_override);
     let spawn_center = if matches!(scenario, Scenario::NarrowPassage) {
-        Vec2::new(-6_000.0, 0.0)
+        Vec2::new(-3_500.0, 0.0)
     } else {
         Vec2::ZERO
     };
