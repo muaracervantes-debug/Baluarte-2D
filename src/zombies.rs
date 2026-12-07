@@ -1180,7 +1180,9 @@ pub struct ZombieCrowd {
     stuck_ticks: Vec<u8>,
     sleeping_until_tick: Vec<u64>,
     collision_freeze_sleeping: Vec<u8>,
-    collision_freeze_stuck_ticks: Vec<u8>,
+    collision_freeze_blocked_seconds: Vec<f32>,
+    collision_freeze_last_check_position: Vec<Vec2>,
+    collision_freeze_last_check_tick: Vec<u64>,
     collision_freeze_cooldown_until: Vec<u64>,
     last_target: Vec2,
     collision_freeze_wakeups_pending: usize,
@@ -1579,7 +1581,9 @@ impl ZombieCrowd {
                 self.stuck_ticks[write] = self.stuck_ticks[read];
                 self.sleeping_until_tick[write] = self.sleeping_until_tick[read];
                 self.collision_freeze_sleeping[write] = self.collision_freeze_sleeping[read];
-                self.collision_freeze_stuck_ticks[write] = self.collision_freeze_stuck_ticks[read];
+                self.collision_freeze_blocked_seconds[write] = self.collision_freeze_blocked_seconds[read];
+                self.collision_freeze_last_check_position[write] = self.collision_freeze_last_check_position[read];
+                self.collision_freeze_last_check_tick[write] = self.collision_freeze_last_check_tick[read];
                 self.collision_freeze_cooldown_until[write] =
                     self.collision_freeze_cooldown_until[read];
                 self.collision_due[write] = self.collision_due[read];
@@ -1598,7 +1602,9 @@ impl ZombieCrowd {
         self.stuck_ticks.truncate(write);
         self.sleeping_until_tick.truncate(write);
         self.collision_freeze_sleeping.truncate(write);
-        self.collision_freeze_stuck_ticks.truncate(write);
+        self.collision_freeze_blocked_seconds.truncate(write);
+        self.collision_freeze_last_check_position.truncate(write);
+        self.collision_freeze_last_check_tick.truncate(write);
         self.collision_freeze_cooldown_until.truncate(write);
         self.collision_due.truncate(write);
         self.alive.truncate(write);
@@ -1631,7 +1637,7 @@ impl ZombieCrowd {
         self.behavior_config = config.sanitized();
         if !self.behavior_config.collision_freeze_enabled {
             self.collision_freeze_sleeping.fill(0);
-            self.collision_freeze_stuck_ticks.fill(0);
+            self.collision_freeze_blocked_seconds.fill(0.0);
             self.collision_freeze_sleeping_count = 0;
         }
     }
@@ -1953,7 +1959,9 @@ impl ZombieCrowd {
         self.stuck_ticks.try_reserve(requested)?;
         self.sleeping_until_tick.try_reserve(requested)?;
         self.collision_freeze_sleeping.try_reserve(requested)?;
-        self.collision_freeze_stuck_ticks.try_reserve(requested)?;
+        self.collision_freeze_blocked_seconds.try_reserve(requested)?;
+        self.collision_freeze_last_check_position.try_reserve(requested)?;
+        self.collision_freeze_last_check_tick.try_reserve(requested)?;
         self.collision_freeze_cooldown_until
             .try_reserve(requested)?;
         self.collision_due.try_reserve(requested)?;
@@ -2105,7 +2113,9 @@ impl ZombieCrowd {
             self.stuck_ticks.push(0);
             self.sleeping_until_tick.push(0);
             self.collision_freeze_sleeping.push(0);
-            self.collision_freeze_stuck_ticks.push(0);
+            self.collision_freeze_blocked_seconds.push(0.0);
+            self.collision_freeze_last_check_position.push(position);
+            self.collision_freeze_last_check_tick.push(self.simulation_tick);
             self.collision_freeze_cooldown_until.push(0);
             self.collision_due.push(0);
 
@@ -2157,7 +2167,9 @@ impl ZombieCrowd {
         self.stuck_ticks.clear();
         self.sleeping_until_tick.clear();
         self.collision_freeze_sleeping.clear();
-        self.collision_freeze_stuck_ticks.clear();
+        self.collision_freeze_blocked_seconds.clear();
+        self.collision_freeze_last_check_position.clear();
+        self.collision_freeze_last_check_tick.clear();
         self.collision_freeze_cooldown_until.clear();
         self.collision_freeze_wakeups_pending = 0;
         self.collision_freeze_sleeping_count = 0;
@@ -2295,7 +2307,9 @@ impl ZombieCrowd {
                         self.collision_freeze_sleeping[index] = 0;
                         self.collision_freeze_sleeping_count =
                             self.collision_freeze_sleeping_count.saturating_sub(1);
-                        self.collision_freeze_stuck_ticks[index] = 0;
+                        self.collision_freeze_blocked_seconds[index] = 0.0;
+                        self.collision_freeze_last_check_position[index] = self.positions[index];
+                        self.collision_freeze_last_check_tick[index] = self.simulation_tick;
                         self.collision_freeze_cooldown_until[index] = self.simulation_tick
                             + self.behavior_config.collision_freeze_wake_cooldown_ticks as u64;
                         self.velocities[index] = Vec2::ZERO;
@@ -2389,7 +2403,9 @@ impl ZombieCrowd {
                     self.collision_freeze_sleeping[index] = 0;
                     self.collision_freeze_sleeping_count =
                         self.collision_freeze_sleeping_count.saturating_sub(1);
-                    self.collision_freeze_stuck_ticks[index] = 0;
+                    self.collision_freeze_blocked_seconds[index] = 0.0;
+                    self.collision_freeze_last_check_position[index] = self.positions[index];
+                    self.collision_freeze_last_check_tick[index] = tick;
                     self.collision_freeze_cooldown_until[index] =
                         tick + self.behavior_config.collision_freeze_wake_cooldown_ticks as u64;
                     self.collision_freeze_wakeups_pending += 1;
@@ -3294,58 +3310,77 @@ impl ZombieCrowd {
                 }
             }
 
-            let epsilon_squared = behavior_config.collision_freeze_progress_epsilon.powi(2);
+            let progress_epsilon = behavior_config.collision_freeze_progress_epsilon;
             let attempted_speed_squared = (ZOMBIE_SPEED * 0.1).powi(2);
-            let threshold = behavior_config.collision_freeze_stuck_ticks as u8;
+            let sleep_after_seconds = behavior_config.collision_freeze_stuck_ticks as f32 * 0.05;
             for index in 0..zombie_count {
-                if self.alive[index] == 0
-                    || self.collision_freeze_sleeping[index] != 0
-                    // LOD/staggered frames are not fresh blocked movement attempts.
-                    || self.collision_due[index] == 0
-                {
-                    continue;
-                }
+                if self.alive[index] == 0 || self.collision_freeze_sleeping[index] != 0
+                    || self.collision_due[index] == 0 { continue; }
+
                 let position = self.positions[index];
-                let intended = self.next_velocities[index];
                 let (selected_target, _) =
                     Self::preferred_target(position, target, &self.structure_targets);
-                // Obstacle-aware steering may return ZERO when its next route cell
-                // is blocked. Use target direction only to test that obstruction.
+                let intended = self.next_velocities[index];
                 let attempted_direction = if intended.length_squared() > attempted_speed_squared {
                     intended.normalize_or_zero()
                 } else {
                     (selected_target - position).normalize_or_zero()
                 };
+                let elapsed_ticks = tick.saturating_sub(self.collision_freeze_last_check_tick[index]).max(1);
+                let elapsed_seconds = delta_seconds * elapsed_ticks as f32;
+                let displacement = position - self.collision_freeze_last_check_position[index];
+                self.collision_freeze_last_check_position[index] = position;
+                self.collision_freeze_last_check_tick[index] = tick;
+
                 if attempted_direction == Vec2::ZERO {
-                    self.collision_freeze_stuck_ticks[index] = 0;
+                    self.collision_freeze_blocked_seconds[index] = 0.0;
                     continue;
                 }
-                let progress_squared = position.distance_squared(self.previous_positions[index]);
+
+                let projected_progress = displacement.dot(attempted_direction);
                 let forward = position + attempted_direction * behavior_config.collision_diameter;
                 let blocked_by_wall = !self.navigation.is_walkable(NavCell::from_world(forward));
-                let blocked_by_crowd = Self::has_crowd_blocking_neighbors(
-                    &self.positions,
-                    &self.alive,
-                    &self.spatial_buckets,
-                    index,
-                    position,
-                    behavior_config.collision_diameter * 1.5,
-                );
-                if progress_squared <= epsilon_squared && (blocked_by_wall || blocked_by_crowd) {
-                    if tick >= self.collision_freeze_cooldown_until[index] {
-                        self.collision_freeze_stuck_ticks[index] =
-                            self.collision_freeze_stuck_ticks[index].saturating_add(1);
+
+                let cell = Self::spatial_cell(position);
+                let radius_squared = (behavior_config.collision_diameter * 1.5).powi(2);
+                let mut close_neighbors = 0usize;
+                let mut stationary_neighbors = 0usize;
+                'neighbor_scan: for offset_y in -1..=1 {
+                    for offset_x in -1..=1 {
+                        let neighbor_cell = NavCell { x: cell.x + offset_x, y: cell.y + offset_y };
+                        let Some(bucket) = self.spatial_buckets.get(&neighbor_cell) else { continue; };
+                        let count = bucket.len().min(MAX_NEIGHBOR_CANDIDATES_PER_BUCKET);
+                        let start = Self::neighbor_sample_start(index, cell, offset_x, offset_y, bucket.len());
+                        for candidate in 0..count {
+                            let bucket_offset = (start + candidate * bucket.len() / count) % bucket.len();
+                            let other = bucket[bucket_offset];
+                            if other == index || self.alive[other] == 0
+                                || position.distance_squared(self.positions[other]) >= radius_squared
+                            { continue; }
+                            close_neighbors += 1;
+                            if self.positions[other].distance_squared(self.previous_positions[other]) <= 0.0625 {
+                                stationary_neighbors += 1;
+                            }
+                            if close_neighbors >= 4 { break 'neighbor_scan; }
+                        }
                     }
-                    if self.collision_freeze_stuck_ticks[index] >= threshold {
+                }
+                let blocked_by_crowd = close_neighbors >= 2 && stationary_neighbors >= 1;
+                let made_forward_progress = projected_progress > progress_epsilon;
+                let persistently_blocked = !made_forward_progress && (blocked_by_wall || blocked_by_crowd);
+
+                if persistently_blocked && tick >= self.collision_freeze_cooldown_until[index] {
+                    self.collision_freeze_blocked_seconds[index] += elapsed_seconds;
+                    if self.collision_freeze_blocked_seconds[index] >= sleep_after_seconds {
                         self.collision_freeze_sleeping[index] = 1;
                         self.collision_freeze_sleeping_count += 1;
-                        self.collision_freeze_stuck_ticks[index] = 0;
+                        self.collision_freeze_blocked_seconds[index] = 0.0;
                         self.velocities[index] = Vec2::ZERO;
                         self.next_velocities[index] = Vec2::ZERO;
                         self.collision_due[index] = 0;
                     }
-                } else if progress_squared > epsilon_squared {
-                    self.collision_freeze_stuck_ticks[index] = 0;
+                } else if made_forward_progress || !(blocked_by_wall || blocked_by_crowd) {
+                    self.collision_freeze_blocked_seconds[index] = 0.0;
                 }
             }
             diagnostics.collision_freeze_ms += freeze_started.elapsed().as_secs_f64() * 1_000.0;
