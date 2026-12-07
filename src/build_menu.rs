@@ -765,7 +765,7 @@ mod tests {
         assert!(menu.is_turret_mounted(mount));
         assert_eq!(menu.structures().count(), 2);
         assert!(!menu.can_place(BuildingKind::Turret, mount));
-        assert!(!menu.can_place(BuildingKind::Wall, GridCell::new(6, 8)));
+        assert!(!menu.can_place(BuildingKind::Wall, GridCell::new(5, 7)));
     }
 
     #[test]
