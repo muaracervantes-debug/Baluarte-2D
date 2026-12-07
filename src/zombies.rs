@@ -5662,4 +5662,56 @@ mod tests {
         assert!(crowd.is_empty());
         assert_eq!(crowd.horde_count(), 0);
     }
+    #[test]
+    fn collision_freeze_sleeps_a_zombie_blocked_by_a_wall_and_keeps_its_position() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.positions[0] = Vec2::new(-5.0, 0.0);
+        crowd.previous_positions[0] = crowd.positions[0];
+        crowd.navigation.set_blocked(0, 0, true);
+
+        let mut config = CrowdBehaviorConfig::default();
+        config.collision_freeze_enabled = true;
+        config.collision_freeze_stuck_ticks = 2;
+        crowd.set_behavior_config(config);
+
+        for _ in 0..3 {
+            crowd.update(0.05, Vec2::new(500.0, 0.0));
+        }
+        assert_eq!(crowd.collision_freeze_sleeping[0], 1);
+        let frozen_position = crowd.positions[0];
+
+        for _ in 0..10 {
+            crowd.update(0.05, Vec2::new(500.0, 0.0));
+        }
+        assert_eq!(crowd.positions[0], frozen_position);
+        assert_eq!(crowd.collision_freeze_sleeping_count, 1);
+        assert_eq!(crowd.velocities[0], Vec2::ZERO);
+    }
+
+    #[test]
+    fn collision_freeze_wakes_locally_when_an_obstacle_is_destroyed() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.positions[0] = Vec2::new(-5.0, 0.0);
+        crowd.previous_positions[0] = crowd.positions[0];
+        crowd.navigation.set_blocked(0, 0, true);
+
+        let mut config = CrowdBehaviorConfig::default();
+        config.collision_freeze_enabled = true;
+        config.collision_freeze_stuck_ticks = 2;
+        crowd.set_behavior_config(config);
+        for _ in 0..3 {
+            crowd.update(0.05, Vec2::new(500.0, 0.0));
+        }
+        assert_eq!(crowd.collision_freeze_sleeping_count, 1);
+
+        assert!(crowd.set_navigation_cell_blocked(0, 0, false));
+        assert_eq!(crowd.collision_freeze_sleeping[0], 0);
+        assert_eq!(crowd.collision_freeze_sleeping_count, 0);
+        crowd.update(0.05, Vec2::new(500.0, 0.0));
+        assert!(crowd.positions[0].x > -5.0);
+    }
+
+
 }
