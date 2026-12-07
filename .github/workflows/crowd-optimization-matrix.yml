@@ -1,12 +1,12 @@
-name: Crowd Optimization Matrix - Validation and Benchmark
+name: Full Stack + Hierarchical Navigation vs Steering
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - benchmark/crowd-optimization-matrix
+      - benchmark/full-stack-hierarchical-vs-steering
     paths:
-      - .github/workflows/crowd-optimization-matrix.yml
+      - .github/workflows/full-stack-hierarchical-vs-steering.yml
       - src/zombies.rs
       - src/bin/crowd_behavior_benchmark.rs
       - Cargo.toml
@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: crowd-optimization-validation-${{ github.ref }}
+  group: crowd-full-stack-hierarchical-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -37,7 +37,7 @@ jobs:
         run: cargo test --all-targets
 
   benchmark:
-    name: 100k zombies - 7 techniques x 4 scenarios
+    name: 100k zombies - Steering vs full stack on hierarchical bottleneck
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -60,7 +60,7 @@ jobs:
         env:
           BALUARTE_GIT_COMMIT: ${{ github.sha }}
         run: |
-          cargo run --release --bin crowd_behavior_benchmark -- --tests-passed --zombies 100000 --scenario all --warmup-seconds 3 --measure-seconds 20 --threads 8 --output benchmark-results/crowd-optimization-matrix.json
+          cargo run --release --bin crowd_behavior_benchmark -- --tests-passed --zombies 100000 --scenario bottleneck --warmup-seconds 3 --measure-seconds 20 --threads 8 --output benchmark-results/full-stack-hierarchical-vs-steering.json
       - name: Publish benchmark artifact
         if: always()
         uses: actions/upload-artifact@v4
