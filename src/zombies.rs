@@ -2654,7 +2654,7 @@ impl ZombieCrowd {
                     }
                     self.event_steering_state[index] = event_state;
                 }
-                if !behavior_config.event_driven_movement && !Self::should_update(index, tick, interval) {
+                if !behavior_config.event_driven_movement && !Self::should_update(index, tick, interval, behavior_config.staggered_updates_enabled) {
                     self.next_velocities[index] = self.velocities[index];
                     self.collision_due[index] = 0;
                     continue;
