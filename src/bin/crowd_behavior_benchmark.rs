@@ -174,7 +174,7 @@ fn behavior_cases() -> Vec<BehaviorCase> {
         BehaviorCase {
             id: "steering_all_techniques",
             name: "Steering + todas as técnicas",
-            purpose: "Combina colisões sólidas, Stuck Detection, Sleep/Wake, Event-Driven Movement e Staggered Updates.",
+            purpose: "Combina colisões sólidas, Stuck Detection, Sleep/Wake, Event-Driven Movement e aplica Staggered Updates quando um evento invalida o steering.",
             config: combined,
         },
     ]
