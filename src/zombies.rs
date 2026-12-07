@@ -127,6 +127,12 @@ pub struct CrowdBehaviorConfig {
     /// Benchmark-only option: inspect every entity in nearby buckets for separation.
     /// Disabled in production because dense buckets can make the query quadratic.
     pub exhaustive_separation_search: bool,
+    /// Uses penetration-only, magnitude-preserving separation with temporal smoothing.
+    pub soft_separation: bool,
+    /// Penetration smaller than this amount is ignored by soft separation.
+    pub separation_dead_zone: f32,
+    /// Time constant (seconds) for smoothing the separation response.
+    pub separation_smoothing: f32,
     pub collision_enabled: bool,
     pub collision_diameter: f32,
     pub max_collision_neighbors: usize,
@@ -152,6 +158,9 @@ impl Default for CrowdBehaviorConfig {
             separation_weight: SEPARATION_WEIGHT,
             max_separation_neighbors: MAX_SEPARATION_NEIGHBORS,
             exhaustive_separation_search: false,
+            soft_separation: false,
+            separation_dead_zone: 1.0,
+            separation_smoothing: 0.12,
             collision_enabled: true,
             collision_diameter: COLLISION_DIAMETER,
             max_collision_neighbors: MAX_COLLISION_NEIGHBORS,
@@ -199,6 +208,12 @@ impl CrowdBehaviorConfig {
         if !self.max_collision_correction.is_finite() {
             self.max_collision_correction = defaults.max_collision_correction;
         }
+        if !self.separation_dead_zone.is_finite() {
+            self.separation_dead_zone = defaults.separation_dead_zone;
+        }
+        if !self.separation_smoothing.is_finite() {
+            self.separation_smoothing = defaults.separation_smoothing;
+        }
 
         self.pbd_iterations = self.pbd_iterations.clamp(1, 8);
         self.sph_pressure = self.sph_pressure.clamp(0.0, 4.0);
@@ -220,6 +235,8 @@ impl CrowdBehaviorConfig {
             .max_collision_neighbors
             .clamp(1, MAX_BEHAVIOR_NEIGHBORS);
         self.max_collision_correction = self.max_collision_correction.clamp(0.0, 32.0);
+        self.separation_dead_zone = self.separation_dead_zone.clamp(0.0, 8.0);
+        self.separation_smoothing = self.separation_smoothing.clamp(0.0, 1.0);
         self
     }
 }
@@ -1077,6 +1094,8 @@ pub struct ZombieCrowd {
     previous_positions: Vec<Vec2>,
     velocities: Vec<Vec2>,
     next_velocities: Vec<Vec2>,
+    // Low-pass state for the experimental soft-separation response.
+    separation_memory: Vec<Vec2>,
     collision_due: Vec<u8>,
     alive: Vec<u8>,
     alive_count: usize,
@@ -1453,6 +1472,7 @@ impl ZombieCrowd {
                 self.previous_positions[write] = self.previous_positions[read];
                 self.velocities[write] = self.velocities[read];
                 self.next_velocities[write] = self.next_velocities[read];
+                self.separation_memory[write] = self.separation_memory[read];
                 self.collision_due[write] = self.collision_due[read];
                 self.custom_targets[write] = self.custom_targets[read];
             }
@@ -1464,6 +1484,7 @@ impl ZombieCrowd {
         self.previous_positions.truncate(write);
         self.velocities.truncate(write);
         self.next_velocities.truncate(write);
+        self.separation_memory.truncate(write);
         self.collision_due.truncate(write);
         self.alive.truncate(write);
         self.custom_targets.truncate(write);
@@ -2054,6 +2075,7 @@ impl ZombieCrowd {
             self.aggregate_uic_grid.clear();
         }
         self.next_velocities.resize(zombie_count, Vec2::ZERO);
+        self.separation_memory.resize(zombie_count, Vec2::ZERO);
         self.collision_due.resize(zombie_count, 0);
         // Invalidate topology-dependent caches before borrowing the active field.
         self.invalidate_navigation_caches();
@@ -2181,17 +2203,20 @@ impl ZombieCrowd {
             self.next_velocities[..zombie_count]
                 .par_chunks_mut(chunk_size)
                 .zip(self.collision_due[..zombie_count].par_chunks_mut(chunk_size))
+                .zip(self.separation_memory[..zombie_count].par_chunks_mut(chunk_size))
                 .enumerate()
-                .for_each(|(chunk_index, (velocity_chunk, due_chunk))| {
+                .for_each(|(chunk_index, ((velocity_chunk, due_chunk), separation_chunk))| {
                     let start = chunk_index * chunk_size;
-                    for (offset, (next_velocity, due)) in velocity_chunk
+                    for (offset, ((next_velocity, due), separation_state)) in velocity_chunk
                         .iter_mut()
                         .zip(due_chunk.iter_mut())
+                        .zip(separation_chunk.iter_mut())
                         .enumerate()
                     {
                         let index = start + offset;
                         if alive[index] == 0 {
                             *next_velocity = Vec2::ZERO;
+                            *separation_state = Vec2::ZERO;
                             *due = 0;
                             continue;
                         }
@@ -2248,13 +2273,26 @@ impl ZombieCrowd {
                         let mut computed_velocity = desired * ZOMBIE_SPEED;
                         match behavior_config.solver {
                             CrowdSolver::Steering => {
-                                let separation = Self::separation_direction_from(
+                                let raw_separation = Self::separation_direction_from(
                                     positions,
                                     spatial_buckets,
                                     index,
                                     position,
                                     behavior_config,
                                 );
+                                let separation = if behavior_config.soft_separation {
+                                    let alpha = if behavior_config.separation_smoothing <= 0.0 {
+                                        1.0
+                                    } else {
+                                        (delta_seconds / (behavior_config.separation_smoothing + delta_seconds)).clamp(0.0, 1.0)
+                                    };
+                                    let smoothed = separation_state.lerp(raw_separation, alpha);
+                                    *separation_state = smoothed;
+                                    smoothed
+                                } else {
+                                    *separation_state = Vec2::ZERO;
+                                    raw_separation
+                                };
                                 computed_velocity = (desired
                                     + separation * behavior_config.separation_weight)
                                     .normalize_or_zero()
@@ -2409,13 +2447,26 @@ impl ZombieCrowd {
                 let mut computed_velocity = desired * ZOMBIE_SPEED;
                 match behavior_config.solver {
                     CrowdSolver::Steering => {
-                        let separation = Self::separation_direction_from(
+                        let raw_separation = Self::separation_direction_from(
                             &self.positions,
                             &self.spatial_buckets,
                             index,
                             position,
                             behavior_config,
                         );
+                        let separation = if behavior_config.soft_separation {
+                            let alpha = if behavior_config.separation_smoothing <= 0.0 {
+                                1.0
+                            } else {
+                                (delta_seconds / (behavior_config.separation_smoothing + delta_seconds)).clamp(0.0, 1.0)
+                            };
+                            let smoothed = self.separation_memory[index].lerp(raw_separation, alpha);
+                            self.separation_memory[index] = smoothed;
+                            smoothed
+                        } else {
+                            self.separation_memory[index] = Vec2::ZERO;
+                            raw_separation
+                        };
                         computed_velocity = (desired
                             + separation * behavior_config.separation_weight)
                             .normalize_or_zero()
@@ -2971,19 +3022,42 @@ impl ZombieCrowd {
         }
 
         let mut separation = Vec2::ZERO;
+        let mut contributing_neighbors = 0usize;
         for (distance_squared, other_index) in nearest.into_iter().take(neighbor_limit) {
             if other_index == usize::MAX {
                 continue;
             }
             let delta = position - positions[other_index];
-            if distance_squared > 0.0001 {
+            if config.soft_separation {
+                let distance = distance_squared.sqrt();
+                let penetration = config.collision_diameter - distance;
+                let effective_penetration = penetration - config.separation_dead_zone;
+                if effective_penetration <= 0.0 {
+                    continue;
+                }
+                let direction = if distance > 0.0001 {
+                    delta / distance
+                } else {
+                    Self::overlap_direction(index, other_index)
+                };
+                separation += direction * (effective_penetration / config.collision_diameter);
+                contributing_neighbors += 1;
+            } else if distance_squared > 0.0001 {
                 let distance = distance_squared.sqrt();
                 separation += delta / distance * (1.0 - distance / radius);
             } else {
                 separation += Self::overlap_direction(index, other_index);
             }
         }
-        separation.normalize_or_zero()
+        if config.soft_separation {
+            if contributing_neighbors == 0 {
+                Vec2::ZERO
+            } else {
+                (separation / contributing_neighbors as f32).clamp_length_max(1.0)
+            }
+        } else {
+            separation.normalize_or_zero()
+        }
     }
 
     fn orca_rvo2_velocity_from(
