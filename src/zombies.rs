@@ -2574,7 +2574,6 @@ impl ZombieCrowd {
         let velocities = &self.velocities;
         let alive = &self.alive;
         let sleeping_until_tick = &self.sleeping_until_tick;
-        let collision_freeze_sleeping = &self.collision_freeze_sleeping;
         // Build once per update after all LRU promotions/insertions. Steering
         // then resolves each zombie's portal field in O(1), not by scanning the LRU.
         fill_portal_flow_field_lookup(
