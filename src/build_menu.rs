@@ -120,6 +120,7 @@ pub const TURRET_RANGE_BLOCKS: f32 = 16.0;
 pub const TURRET_FIRE_INTERVAL_SECONDS: f32 = 0.5;
 pub const TURRET_PROJECTILE_SPEED: f32 = 720.0;
 pub const TURRET_PROJECTILE_HIT_RADIUS: f32 = 10.0;
+pub const TURRET_PROJECTILE_DAMAGE: f32 = 20.0;
 pub const TURRET_PROJECTILE_SIZE: f32 = 7.0;
 const TURRET_PROJECTILE_MAX_AGE_SECONDS: f32 = 0.85;
 const TURRET_AIM_SPREAD_RADIANS: f32 = 0.045;
@@ -431,8 +432,8 @@ impl BuildMenu {
         produced
     }
 
-    /// Zombies deal one damage each per second while assigned to an exposed
-    /// block face. Each individual face is limited to two attackers.
+    /// Each zombie contributes its rolled strength once per second while attacking
+    /// an exposed block face. Each individual face is limited to two attackers.
     pub fn update_zombie_attacks(
         &mut self,
         delta_seconds: f32,
@@ -450,7 +451,7 @@ impl BuildMenu {
             for cell in structure.kind.footprint_cells(anchor) {
                 for face in 0..4 {
                     damage = damage.saturating_add(
-                        zombies.zombie_attackers_on_face(cell.x, cell.y, face) as u16,
+                        zombies.zombie_attack_damage_on_face(cell.x, cell.y, face),
                     );
                 }
             }
@@ -520,10 +521,11 @@ impl BuildMenu {
         for read in 0..self.projectiles.len() {
             let mut projectile = self.projectiles[read];
             let next_position = projectile.position + projectile.velocity * delta;
-            let hit = zombies.kill_zombie_intersecting_segment(
+            let hit = zombies.damage_zombie_intersecting_segment(
                 projectile.position,
                 next_position,
                 TURRET_PROJECTILE_HIT_RADIUS,
+                TURRET_PROJECTILE_DAMAGE,
             );
             if hit.is_some() {
                 continue;
