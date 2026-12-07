@@ -369,7 +369,9 @@ impl BuildMenu {
             }
             return match self.occupied_cells.get(&anchor) {
                 // A turret may be mounted on any one of the four cells of a wall.
-                Some(wall_anchor) => self.structures.get(wall_anchor)
+                Some(wall_anchor) => self
+                    .structures
+                    .get(wall_anchor)
                     .is_some_and(|structure| structure.kind == BuildingKind::Wall),
                 None => true,
             };
@@ -397,7 +399,8 @@ impl BuildMenu {
         }
 
         if kind == BuildingKind::Turret && self.occupied_cells.contains_key(&anchor) {
-            self.mounted_turrets.insert(anchor, PlacedStructure::new(kind));
+            self.mounted_turrets
+                .insert(anchor, PlacedStructure::new(kind));
             return true;
         }
 
@@ -517,7 +520,11 @@ impl BuildMenu {
         let range = TURRET_RANGE_BLOCKS * NAV_CELL_WORLD_SIZE;
         let mut spawned = Vec::new();
 
-        for (&anchor, structure) in self.structures.iter_mut().chain(self.mounted_turrets.iter_mut()) {
+        for (&anchor, structure) in self
+            .structures
+            .iter_mut()
+            .chain(self.mounted_turrets.iter_mut())
+        {
             if structure.kind != BuildingKind::Turret {
                 continue;
             }
@@ -783,8 +790,10 @@ mod tests {
         // Use a world-to-screen cursor at the mounted tile center.
         let world = mount.world_center();
         menu.set_cursor_position(viewport * 0.5 + Vec2::new(world.x, -world.y));
-        assert_eq!(menu.left_click(viewport, &camera),
-                   BuildMenuAction::RemoveStructure(BuildingKind::Turret, mount));
+        assert_eq!(
+            menu.left_click(viewport, &camera),
+            BuildMenuAction::RemoveStructure(BuildingKind::Turret, mount)
+        );
         assert!(menu.is_cell_occupied(mount));
         assert_eq!(menu.structures().count(), 1);
 
@@ -792,8 +801,10 @@ mod tests {
         assert!(menu.add_structure(BuildingKind::Turret, mount));
         let world = wall.world_center();
         menu.set_cursor_position(viewport * 0.5 + Vec2::new(world.x, -world.y));
-        assert_eq!(menu.left_click(viewport, &camera),
-                   BuildMenuAction::RemoveStructure(BuildingKind::Wall, wall));
+        assert_eq!(
+            menu.left_click(viewport, &camera),
+            BuildMenuAction::RemoveStructure(BuildingKind::Wall, wall)
+        );
         assert_eq!(menu.structures().count(), 0);
         assert!(!menu.is_cell_occupied(mount));
     }

@@ -562,7 +562,8 @@ impl App {
                         spent,
                         "resources changed between recipe check and deduction"
                     );
-                    if !(kind == BuildingKind::Turret && self.build_menu.is_turret_mounted(anchor)) {
+                    if !(kind == BuildingKind::Turret && self.build_menu.is_turret_mounted(anchor))
+                    {
                         for cell in footprint {
                             self.zombies
                                 .set_navigation_cell_blocked(cell.x, cell.y, true);
