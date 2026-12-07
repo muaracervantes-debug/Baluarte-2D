@@ -1,0 +1,71 @@
+name: Full Stack + Hierarchical Navigation vs Steering
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - benchmark/full-stack-hierarchical-vs-steering
+    paths:
+      - .github/workflows/crowd-optimization-matrix.yml
+      - src/zombies.rs
+      - src/bin/crowd_behavior_benchmark.rs
+      - Cargo.toml
+      - Cargo.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crowd-full-stack-hierarchical-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Compile and run Rust tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+      - name: Compile all targets
+        run: cargo test --all-targets --no-run
+      - name: Run tests for all targets
+        run: cargo test --all-targets
+
+  benchmark:
+    name: 100k zombies - Steering vs full stack on hierarchical bottleneck
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+      - name: Record runner information
+        run: |
+          echo "## Benchmark runner" >> "$GITHUB_STEP_SUMMARY"
+          echo "- OS: $(. /etc/os-release && echo "$PRETTY_NAME")" >> "$GITHUB_STEP_SUMMARY"
+          echo "- CPU: $(lscpu | grep -m1 'Model name' | cut -d: -f2 | xargs)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Logical CPUs: $(nproc)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- RAM:" >> "$GITHUB_STEP_SUMMARY"
+          free -h >> "$GITHUB_STEP_SUMMARY"
+      - name: Run Steering vs full-stack comparison
+        env:
+          BALUARTE_GIT_COMMIT: ${{ github.sha }}
+        run: |
+          cargo run --release --bin crowd_behavior_benchmark -- --tests-passed --zombies 100000 --scenario bottleneck --warmup-seconds 3 --measure-seconds 20 --threads 8 --output benchmark-results/full-stack-hierarchical-vs-steering.json
+      - name: Publish benchmark artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-stack-hierarchical-vs-steering-${{ github.run_number }}
+          path: benchmark-results/full-stack-hierarchical-vs-steering.json
+          if-no-files-found: warn
+          retention-days: 30

@@ -106,203 +106,76 @@ struct BehaviorCase {
 
 #[allow(unused_variables)] // Retained experimental configs can be re-enabled for focused manual runs.
 fn behavior_cases() -> Vec<BehaviorCase> {
-    let baseline = CrowdBehaviorConfig::default();
+    // Spatial Hash is the shared baseline infrastructure and remains enabled
+    // in every case. The baseline isolates Steering from the optional techniques.
+    let mut steering = CrowdBehaviorConfig::default();
+    steering.collision_enabled = false;
+    steering.staggered_updates_enabled = false;
 
-    let mut separation_off = baseline;
-    separation_off.separation_mode = SeparationMode::Disabled;
+    let mut solid_collisions = steering;
+    solid_collisions.collision_enabled = true;
 
-    let mut overlap_only = baseline;
-    overlap_only.separation_mode = SeparationMode::OverlapOnly;
+    let mut stuck_detection = steering;
+    stuck_detection.stuck_detection_enabled = true;
 
-    let mut low_weight = baseline;
-    low_weight.separation_weight = 0.5;
+    let mut sleep_wake = steering;
+    sleep_wake.sleep_wake_enabled = true;
 
-    let mut short_radius = baseline;
-    short_radius.separation_radius = 14.0;
+    let mut event_driven = steering;
+    event_driven.event_driven_movement = true;
 
-    let mut separation_cap_4 = baseline;
-    separation_cap_4.max_separation_neighbors = 4;
+    let mut staggered_updates = steering;
+    staggered_updates.staggered_updates_enabled = true;
 
-    // Diagnostic variant: keep the same Steering parameters but inspect every
-    // entity in nearby buckets instead of sampling at most 8 per bucket.
-    let mut steering_exhaustive_neighbors = baseline;
-    steering_exhaustive_neighbors.exhaustive_separation_search = true;
+    let mut combined = steering;
+    combined.collision_enabled = true;
+    combined.stuck_detection_enabled = true;
+    combined.sleep_wake_enabled = true;
+    combined.event_driven_movement = true;
+    combined.staggered_updates_enabled = true;
 
-    // Experimental soft response: ignore shallow contacts, preserve force magnitude,
-    // and low-pass the separation vector over time.
-    let mut steering_soft_separation = baseline;
-    steering_soft_separation.soft_separation = true;
-
-    // Cell-capacity variants use the existing 32x32 spatial hash cells. They
-    // change only destination-cell selection; collision and separation stay enabled.
-    let mut cell_capacity_5 = baseline;
-    cell_capacity_5.cell_capacity_enabled = true;
-    cell_capacity_5.cell_capacity_soft_start = 5;
-    cell_capacity_5.cell_capacity_hard_limit = 5;
-    let mut cell_capacity_7 = baseline;
-    cell_capacity_7.cell_capacity_enabled = true;
-    cell_capacity_7.cell_capacity_soft_start = 7;
-    cell_capacity_7.cell_capacity_hard_limit = 7;
-    let mut cell_capacity_5_to_7 = baseline;
-    cell_capacity_5_to_7.cell_capacity_enabled = true;
-    cell_capacity_5_to_7.cell_capacity_soft_start = 5;
-    cell_capacity_5_to_7.cell_capacity_hard_limit = 8;
-    cell_capacity_5_to_7.cell_capacity_penalty_per_zombie = 12.0;
-    let mut cell_capacity_progressive = cell_capacity_5_to_7;
-    cell_capacity_progressive.cell_capacity_penalty_per_zombie = 24.0;
-
-    // Sleep after 10 consecutive blocked updates. The first case checks every
-    // sleeping zombie on the same interval; the second staggers checks by index.
-    let mut steering_stuck_sleep = baseline;
-    steering_stuck_sleep.stuck_sleep_enabled = true;
-    steering_stuck_sleep.stuck_wake_interval_ticks = 8;
-    steering_stuck_sleep.stuck_wake_staggered = false;
-    let mut steering_stuck_sleep_staggered = steering_stuck_sleep;
-    steering_stuck_sleep_staggered.stuck_wake_staggered = true;
-    let mut soft_separation_and_sleep = steering_stuck_sleep;
-    soft_separation_and_sleep.soft_separation = true;
-    let mut soft_separation_and_staggered_sleep = steering_stuck_sleep_staggered;
-    soft_separation_and_staggered_sleep.soft_separation = true;
-
-    let mut collision_off = baseline;
-    collision_off.collision_enabled = false;
-
-    let mut collision_cap_4 = baseline;
-    collision_cap_4.max_collision_neighbors = 4;
-
-    let mut soft_collision = baseline;
-    soft_collision.max_collision_correction = 3.0;
-
-    let mut all_off = baseline;
-    all_off.separation_mode = SeparationMode::Disabled;
-    all_off.collision_enabled = false;
-
-    let mut pbd_1 = baseline;
-    pbd_1.solver = CrowdSolver::Pbd;
-    pbd_1.separation_mode = SeparationMode::Disabled;
-    pbd_1.pbd_iterations = 1;
-
-    let mut pbd_2 = pbd_1;
-    pbd_2.pbd_iterations = 2;
-
-    let mut pbd_4 = pbd_1;
-    pbd_4.pbd_iterations = 4;
-
-    let mut sph_pressure = baseline;
-    sph_pressure.solver = CrowdSolver::Sph;
-    sph_pressure.separation_mode = SeparationMode::Disabled;
-    sph_pressure.collision_enabled = false;
-    sph_pressure.sph_viscosity = 0.0;
-
-    let mut sph_pressure_viscosity = sph_pressure;
-    sph_pressure_viscosity.sph_viscosity = 0.25;
-
-    let mut pbd_sph = pbd_2;
-    pbd_sph.solver = CrowdSolver::PbdSph;
-    pbd_sph.sph_pressure = 0.35;
-    pbd_sph.sph_viscosity = 0.25;
-
-    let mut orca_inspired = baseline;
-    orca_inspired.solver = CrowdSolver::OrcaInspired;
-    orca_inspired.separation_mode = SeparationMode::Disabled;
-    orca_inspired.collision_enabled = false;
-    orca_inspired.orca_horizon_seconds = 1.0;
-
-    let mut orca_rvo2 = baseline;
-    orca_rvo2.solver = CrowdSolver::OrcaRvo2;
-    orca_rvo2.separation_mode = SeparationMode::Disabled;
-    orca_rvo2.collision_enabled = false;
-    orca_rvo2.orca_horizon_seconds = 1.0;
-
-    let mut density_pressure = sph_pressure;
-    density_pressure.solver = CrowdSolver::DensityPressure;
-
-    let mut aggregate_dynamics = baseline;
-    aggregate_dynamics.solver = CrowdSolver::AggregateDynamics;
-    aggregate_dynamics.separation_mode = SeparationMode::Disabled;
-    aggregate_dynamics.collision_enabled = false;
-
-    let mut continuum_congestion = baseline;
-    continuum_congestion.solver = CrowdSolver::ContinuumCongestion;
-    continuum_congestion.separation_mode = SeparationMode::Disabled;
-    continuum_congestion.collision_enabled = false;
-
-    // Primary UIC case is a realistic hybrid: current separation and collision remain enabled.
-    let mut aggregate_uic_hybrid = baseline;
-    aggregate_uic_hybrid.solver = CrowdSolver::AggregateUic;
-    let mut aggregate_uic_no_separation = aggregate_uic_hybrid;
-    aggregate_uic_no_separation.separation_mode = SeparationMode::Disabled;
-    let mut aggregate_uic_no_collision = aggregate_uic_no_separation;
-    aggregate_uic_no_collision.collision_enabled = false;
-    let mut aggregate_uic_four_iterations = aggregate_uic_hybrid;
-    aggregate_uic_four_iterations.uic_pressure_iterations = 4;
-
-    // HardBody deliberately disables all steering separation. Contacts alone
-    // constrain positions; exhaustive bucket queries and eight Jacobi passes
-    // make this a distinct solid-body experiment rather than the sampled PBD case.
-    let mut hard_body = baseline;
-    hard_body.solver = CrowdSolver::HardBody;
-    hard_body.separation_mode = SeparationMode::Disabled;
-    hard_body.collision_enabled = true;
-    hard_body.max_collision_neighbors = 16;
-    hard_body.max_collision_correction = 32.0;
-
-    // Main benchmark: keep only the nine configurations that still answer
-    // useful questions about the current steering and collision implementation.
     vec![
         BehaviorCase {
-            id: "baseline_current",
-            name: "Sistema atual",
-            purpose: "Referência: separação contínua com os parâmetros atuais e resolução posicional de colisões.",
-            config: baseline,
+            id: "steering_baseline",
+            name: "Steering + Spatial Hash",
+            purpose: "Base de comparação: Steering e Spatial Hash, sem colisões sólidas ou otimizações adicionais.",
+            config: steering,
         },
         BehaviorCase {
-            id: "separation_disabled",
-            name: "Sem steering de separação",
-            purpose: "Desativa somente a força direcional de separação; mantém a resolução posicional de sobreposições.",
-            config: separation_off,
+            id: "steering_solid_collisions",
+            name: "Steering + colisões sólidas",
+            purpose: "Adiciona somente a resolução posicional de colisões à base.",
+            config: solid_collisions,
         },
         BehaviorCase {
-            id: "overlap_only_separation",
-            name: "Separação somente em sobreposição",
-            purpose: "A separação direcional só considera vizinhos dentro do diâmetro de colisão; mantém a correção posicional.",
-            config: overlap_only,
+            id: "steering_stuck_detection",
+            name: "Steering + Stuck Detection",
+            purpose: "Detecta zumbis bloqueados sem colocá-los para dormir.",
+            config: stuck_detection,
         },
         BehaviorCase {
-            id: "separation_weight_0_5",
-            name: "Força de separação reduzida",
-            purpose: "Reduz o peso da separação de 2,0 para 0,5 sem alterar raio, vizinhos ou colisão.",
-            config: low_weight,
+            id: "steering_sleep_wake",
+            name: "Steering + Sleep/Wake",
+            purpose: "Detecta bloqueios e suspende temporariamente a atualização dos zumbis presos.",
+            config: sleep_wake,
         },
         BehaviorCase {
-            id: "separation_radius_14",
-            name: "Raio de separação menor",
-            purpose: "Reduz o raio de influência da separação de 22 para 14 unidades.",
-            config: short_radius,
+            id: "steering_event_driven",
+            name: "Steering + Event-Driven Movement",
+            purpose: "Recalcula steering somente quando muda a célula, o alvo ou a revisão da navegação.",
+            config: event_driven,
         },
         BehaviorCase {
-            id: "separation_neighbor_cap_4",
-            name: "Até 4 vizinhos na separação",
-            purpose: "Considera no máximo os 4 vizinhos mais próximos para steering, em vez de 12.",
-            config: separation_cap_4,
+            id: "steering_staggered_updates",
+            name: "Steering + Staggered Updates",
+            purpose: "Distribui as atualizações LOD entre ticks, sem alterar as bandas de LOD.",
+            config: staggered_updates,
         },
         BehaviorCase {
-            id: "collision_resolution_disabled",
-            name: "Sem resolução posicional de colisão",
-            purpose: "Mantém o steering atual, mas desativa a fase que corrige as posições sobrepostas.",
-            config: collision_off,
-        },
-        BehaviorCase {
-            id: "collision_neighbor_cap_4",
-            name: "Até 4 vizinhos na colisão",
-            purpose: "Limita a correção posicional aos 4 vizinhos mais próximos, em vez de 8.",
-            config: collision_cap_4,
-        },
-        BehaviorCase {
-            id: "collision_correction_3",
-            name: "Correção de colisão limitada",
-            purpose: "Reduz a correção posicional máxima por atualização de 8 para 3 unidades.",
-            config: soft_collision,
+            id: "steering_all_techniques",
+            name: "Steering + todas as técnicas",
+            purpose: "Combina colisões sólidas, Stuck Detection, Sleep/Wake, Event-Driven Movement e aplica Staggered Updates quando um evento invalida o steering.",
+            config: combined,
         },
     ]
 }
@@ -643,49 +516,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     write_report(&options.output, &report)?;
-    let expected = options
-        .scenarios
-        .iter()
-        .map(|scenario| {
-            if matches!(scenario, Scenario::SpawnOverlap) {
-                2
-            } else if matches!(scenario, Scenario::NarrowPassage) {
-                6
-            } else {
-                cases.len()
-            }
-        })
-        .sum::<usize>();
+    let expected = options.scenarios.len() * cases.len();
     let mut result_index = 0usize;
 
     for scenario in &options.scenarios {
-        let scenario_cases: Vec<&BehaviorCase> = if matches!(scenario, Scenario::SpawnOverlap) {
-            cases
-                .iter()
-                .filter(|case| {
-                    case.id == "baseline_current" || case.id == "hard_body_solid_contacts"
-                })
-                .collect()
-        } else if matches!(scenario, Scenario::NarrowPassage) {
-            // Keep the bottleneck matrix focused on the baseline, each individual
-            // technique, and the two combinations being evaluated.
-            cases
-                .iter()
-                .filter(|case| {
-                    matches!(
-                        case.id,
-                        "baseline_current"
-                            | "steering_soft_separation"
-                            | "steering_stuck_sleep"
-                            | "steering_stuck_sleep_staggered"
-                            | "soft_separation_plus_sleep"
-                            | "soft_separation_plus_staggered_sleep"
-                    )
-                })
-                .collect()
-        } else {
-            cases.iter().collect()
-        };
+        let scenario_cases: Vec<&BehaviorCase> = cases.iter().collect();
         let population = scenario.population(options.zombies);
         for case in scenario_cases {
             result_index += 1;
