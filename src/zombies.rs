@@ -48,7 +48,6 @@ fn zombie_group_stats(group: usize) -> (u16, u16, u16) {
     )
 }
 
-
 // Simulation LOD: close zombies receive full 20 Hz steering and collision;
 // medium zombies update that expensive logic at 10 Hz; distant zombies at 4 Hz.
 const NEAR_SIMULATION_RADIUS: f32 = 384.0;
@@ -5447,18 +5446,30 @@ mod tests {
         assert_eq!(crowd.zombie_displacements.len(), 10);
         for start in [0, 5] {
             assert!(crowd.zombie_forces[start..start + 5]
-                .iter().all(|value| *value == crowd.zombie_forces[start]));
+                .iter()
+                .all(|value| *value == crowd.zombie_forces[start]));
             assert!(crowd.zombie_displacements[start..start + 5]
-                .iter().all(|value| *value == crowd.zombie_displacements[start]));
+                .iter()
+                .all(|value| *value == crowd.zombie_displacements[start]));
             assert!(crowd.zombie_health[start..start + 5]
-                .iter().all(|value| *value == crowd.zombie_health[start]));
+                .iter()
+                .all(|value| *value == crowd.zombie_health[start]));
         }
         assert_ne!(crowd.zombie_forces[0], crowd.zombie_forces[5]);
         assert_ne!(crowd.zombie_displacements[0], crowd.zombie_displacements[5]);
         assert_ne!(crowd.zombie_health[0], crowd.zombie_health[5]);
-        assert!(crowd.zombie_forces.iter().all(|v| ZOMBIE_FORCE_LEVELS.contains(v)));
-        assert!(crowd.zombie_displacements.iter().all(|v| ZOMBIE_DISPLACEMENT_LEVELS.contains(v)));
-        assert!(crowd.zombie_health.iter().all(|v| ZOMBIE_HEALTH_LEVELS.contains(v)));
+        assert!(crowd
+            .zombie_forces
+            .iter()
+            .all(|v| ZOMBIE_FORCE_LEVELS.contains(v)));
+        assert!(crowd
+            .zombie_displacements
+            .iter()
+            .all(|v| ZOMBIE_DISPLACEMENT_LEVELS.contains(v)));
+        assert!(crowd
+            .zombie_health
+            .iter()
+            .all(|v| ZOMBIE_HEALTH_LEVELS.contains(v)));
     }
 
     #[test]
