@@ -1576,6 +1576,46 @@ impl ZombieCrowd {
         self.behavior_config
     }
 
+    /// Replaces the crowd with deterministic benchmark positions and a shared initial velocity.
+    /// This bypasses production spawn spacing and is intentionally exposed only for benchmark binaries.
+    pub fn benchmark_replace_positions(&mut self, positions: Vec<Vec2>, initial_velocity: Vec2) {
+        self.clear();
+        let count = positions.len();
+        self.positions = positions;
+        self.previous_positions = self.positions.clone();
+        self.velocities = vec![initial_velocity; count];
+        self.next_velocities = vec![Vec2::ZERO; count];
+        self.event_steering_state = vec![
+            (
+                NavCell { x: i32::MIN, y: i32::MIN },
+                NavCell { x: i32::MIN, y: i32::MIN },
+                u64::MAX,
+            );
+            count
+        ];
+        self.separation_memory = vec![Vec2::ZERO; count];
+        self.stuck_ticks = vec![0; count];
+        self.sleeping_until_tick = vec![0; count];
+        self.collision_due = vec![0; count];
+        self.alive = vec![1; count];
+        self.custom_targets = vec![None; count];
+        self.alive_count = count;
+        self.hordes.clear();
+        for start in (0..count).step_by(HORDE_MAX_SIZE) {
+            self.hordes.push(Horde {
+                start,
+                len: (count - start).min(HORDE_MAX_SIZE),
+            });
+        }
+        self.rebuild_spatial_hash();
+    }
+
+    /// Read-only positions for exact benchmark geometry and overlap validation.
+    pub fn benchmark_positions(&self) -> &[Vec2] {
+        &self.positions
+    }
+
+
     /// Returns bounded-cost diagnostics about current crowd density and motion.
     /// Spatial-neighbor statistics sample at most 4,096 zombies and use the same
     /// bounded, spatially distributed bucket sampling as the simulation queries.
