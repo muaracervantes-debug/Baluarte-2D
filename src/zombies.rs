@@ -3171,6 +3171,150 @@ impl ZombieCrowd {
         self.last_diagnostics = diagnostics;
     }
 
+    /// Runs only the collision broad/narrow phase and positional solver.
+    ///
+    /// This benchmark entry point deliberately skips steering, navigation,
+    /// movement integration, stuck detection, and rendering. Every living
+    /// zombie is eligible for collision work on every call, so results do not
+    /// depend on the production distance-LOD schedule.
+    pub fn benchmark_collision_only_step(&mut self, delta_seconds: f32) -> ZombieFrameDiagnostics {
+        let update_started = Instant::now();
+        let zombie_count = self.positions.len();
+        let mut diagnostics = ZombieFrameDiagnostics::default();
+        if zombie_count == 0 || delta_seconds <= 0.0 {
+            self.last_diagnostics = diagnostics;
+            return diagnostics;
+        }
+
+        self.collision_due
+            .iter_mut()
+            .zip(self.alive.iter())
+            .for_each(|(due, &alive)| *due = u8::from(alive != 0));
+
+        let spatial_started = Instant::now();
+        self.rebuild_spatial_hash();
+        diagnostics.spatial_hash_ms =
+            spatial_started.elapsed().as_secs_f64() * 1_000.0;
+
+        let config = self.behavior_config;
+        if config.collision_enabled {
+            let collision_started = Instant::now();
+            let pbd_solver = matches!(
+                config.solver,
+                CrowdSolver::Pbd | CrowdSolver::PbdSph | CrowdSolver::HardBody
+            );
+            let iterations = if config.solver == CrowdSolver::HardBody {
+                8
+            } else if pbd_solver {
+                config.pbd_iterations
+            } else {
+                1
+            };
+            let parallel = zombie_count >= self.parallel_min_zombies();
+
+            for iteration in 0..iterations {
+                if iteration > 0 {
+                    let hash_started = Instant::now();
+                    self.rebuild_spatial_hash();
+                    diagnostics.spatial_hash_ms +=
+                        hash_started.elapsed().as_secs_f64() * 1_000.0;
+                }
+
+                let alive = &self.alive;
+                let positions = &self.positions;
+                let buckets = &self.spatial_buckets;
+                let navigation = &self.navigation;
+                if parallel {
+                    let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
+                    self.next_velocities[..zombie_count]
+                        .par_chunks_mut(chunk_size)
+                        .enumerate()
+                        .for_each(|(chunk_index, corrections)| {
+                            let start = chunk_index * chunk_size;
+                            for (offset, correction) in corrections.iter_mut().enumerate() {
+                                let index = start + offset;
+                                *correction = if alive[index] != 0 {
+                                    Self::collision_correction_from(
+                                        positions, buckets, index, positions[index], config,
+                                    )
+                                } else {
+                                    Vec2::ZERO
+                                };
+                            }
+                        });
+                    self.positions[..zombie_count]
+                        .par_iter_mut()
+                        .zip(self.next_velocities[..zombie_count].par_iter())
+                        .zip(self.alive[..zombie_count].par_iter())
+                        .for_each(|((position, correction), &is_alive)| {
+                            if is_alive == 0 {
+                                return;
+                            }
+                            let candidate = *position + *correction;
+                            if navigation.is_walkable(NavCell::from_world(candidate)) {
+                                *position = candidate;
+                            }
+                        });
+                } else {
+                    for index in 0..zombie_count {
+                        self.next_velocities[index] = if self.alive[index] != 0 {
+                            Self::collision_correction_from(
+                                &self.positions,
+                                &self.spatial_buckets,
+                                index,
+                                self.positions[index],
+                                config,
+                            )
+                        } else {
+                            Vec2::ZERO
+                        };
+                    }
+                    for index in 0..zombie_count {
+                        if self.alive[index] == 0 {
+                            continue;
+                        }
+                        let candidate = self.positions[index] + self.next_velocities[index];
+                        if self.navigation.is_walkable(NavCell::from_world(candidate)) {
+                            self.positions[index] = candidate;
+                        }
+                    }
+                }
+            }
+
+            if pbd_solver {
+                if parallel {
+                    self.positions[..zombie_count]
+                        .par_iter()
+                        .zip(self.previous_positions[..zombie_count].par_iter())
+                        .zip(self.velocities[..zombie_count].par_iter_mut())
+                        .zip(self.alive[..zombie_count].par_iter())
+                        .for_each(|(((position, previous), velocity), &is_alive)| {
+                            if is_alive != 0 {
+                                *velocity = (*position - *previous) / delta_seconds;
+                            }
+                        });
+                } else {
+                    for index in 0..zombie_count {
+                        if self.alive[index] != 0 {
+                            self.velocities[index] =
+                                (self.positions[index] - self.previous_positions[index]) / delta_seconds;
+                        }
+                    }
+                }
+            }
+            diagnostics.collision_ms =
+                collision_started.elapsed().as_secs_f64() * 1_000.0;
+            diagnostics.parallel_execution = parallel;
+        }
+
+        diagnostics.zombie_count = self.alive_count;
+        diagnostics.horde_count = self.alive_count.div_ceil(HORDE_MAX_SIZE);
+        diagnostics.spatial_bucket_count = self.spatial_buckets.len();
+        diagnostics.total_update_ms = update_started.elapsed().as_secs_f64() * 1_000.0;
+        self.last_diagnostics = diagnostics;
+        diagnostics
+    }
+
     fn update_interval(distance_squared: f32) -> u64 {
         if distance_squared <= NEAR_SIMULATION_RADIUS * NEAR_SIMULATION_RADIUS {
             1
