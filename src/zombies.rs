@@ -4415,7 +4415,11 @@ mod tests {
             "PBD did not project overlapping zombies apart: distance={distance}"
         );
         assert!(
-            crowd.velocities.iter().take(2).any(|velocity| velocity.length() > 0.0),
+            crowd
+                .velocities
+                .iter()
+                .take(2)
+                .any(|velocity| velocity.length() > 0.0),
             "PBD must reconstruct velocity from corrected positions"
         );
     }
