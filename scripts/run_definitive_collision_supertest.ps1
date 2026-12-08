@@ -3,7 +3,7 @@ param(
     [int]$WarmupSeconds = 30,
     [int]$MeasureSeconds = 60,
     [int]$Repetitions = 5,
-    [ValidateSet("all", "compact", "overlap")]
+    [ValidateSet("all", "compact", "overlap", "wall", "gate", "open")]
     [string]$Scenario = "all",
     [string]$Output = "benchmark-results/definitive-collision-supertest.json",
     [int]$Threads = 0
