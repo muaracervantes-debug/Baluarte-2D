@@ -81,6 +81,15 @@ impl BuildingKind {
         self.footprint_size() as f32 * NAV_CELL_WORLD_SIZE
     }
 
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Wall => 0,
+            Self::Turret => 1,
+            Self::Alarm => 2,
+            Self::Mineradora => 3,
+        }
+    }
+
     pub const fn max_health(self) -> u16 {
         match self {
             Self::Wall => 100,
@@ -152,10 +161,10 @@ fn turret_spread_angle(anchor: GridCell, shot_sequence: u32) -> f32 {
 }
 
 impl PlacedStructure {
-    fn new(kind: BuildingKind) -> Self {
+    fn new(kind: BuildingKind, health: u16) -> Self {
         Self {
             kind,
-            health: kind.max_health(),
+            health,
             fire_cooldown: 0.0,
             shot_sequence: 0,
             attack_cooldown: 0.0,
@@ -239,7 +248,7 @@ impl BuildMenuLayout {
 
 /// Keeps structure data separate from navigation storage. The occupancy map
 /// provides O(1) lookup for overlap checks and left-click removal.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct BuildMenu {
     open: bool,
     selected: Option<BuildingKind>,
@@ -248,6 +257,26 @@ pub struct BuildMenu {
     occupied_cells: HashMap<GridCell, GridCell>,
     projectiles: Vec<TurretProjectile>,
     free_build: bool,
+    structure_health: [u16; 4],
+    turret_damage: u16,
+    turret_attacks_per_second: f32,
+}
+
+impl Default for BuildMenu {
+    fn default() -> Self {
+        Self {
+            open: false,
+            selected: None,
+            cursor_position: Vec2::ZERO,
+            structures: HashMap::new(),
+            occupied_cells: HashMap::new(),
+            projectiles: Vec::new(),
+            free_build: false,
+            structure_health: [100, 50, 10, 100],
+            turret_damage: 20,
+            turret_attacks_per_second: 2.0,
+        }
+    }
 }
 
 impl BuildMenu {
@@ -283,6 +312,38 @@ impl BuildMenu {
 
     pub fn set_free_build(&mut self, enabled: bool) {
         self.free_build = enabled;
+    }
+
+    pub fn structure_health(&self, kind: BuildingKind) -> u16 {
+        self.structure_health[kind.index()]
+    }
+
+    pub fn set_structure_health(&mut self, kind: BuildingKind, health: u16) {
+        let health = health.max(1);
+        self.structure_health[kind.index()] = health;
+        for structure in self.structures.values_mut() {
+            if structure.kind == kind {
+                structure.health = health;
+            }
+        }
+    }
+
+    pub fn turret_damage(&self) -> u16 {
+        self.turret_damage
+    }
+
+    pub fn set_turret_damage(&mut self, damage: u16) {
+        self.turret_damage = damage.max(1);
+    }
+
+    pub fn turret_attacks_per_second(&self) -> f32 {
+        self.turret_attacks_per_second
+    }
+
+    pub fn set_turret_attacks_per_second(&mut self, rate: f32) {
+        if rate.is_finite() {
+            self.turret_attacks_per_second = rate.clamp(0.1, 20.0);
+        }
     }
 
     pub fn remove_all_structures(&mut self) -> Vec<(BuildingKind, GridCell)> {
@@ -390,7 +451,7 @@ impl BuildMenu {
         for cell in kind.footprint_cells(anchor) {
             self.occupied_cells.insert(cell, anchor);
         }
-        self.structures.insert(anchor, PlacedStructure::new(kind));
+        self.structures.insert(anchor, PlacedStructure::new(kind, self.structure_health(kind)));
         true
     }
 
@@ -529,7 +590,7 @@ impl BuildMenu {
                 }
             }
             // Idle turrets also scan at this cadence instead of searching every tick.
-            structure.fire_cooldown = TURRET_FIRE_INTERVAL_SECONDS;
+            structure.fire_cooldown = 1.0 / self.turret_attacks_per_second;
         }
 
         self.projectiles.extend(spawned);
@@ -544,7 +605,7 @@ impl BuildMenu {
                 projectile.position,
                 next_position,
                 TURRET_PROJECTILE_HIT_RADIUS,
-                20,
+                self.turret_damage,
             );
             if hit.is_some() {
                 continue;
