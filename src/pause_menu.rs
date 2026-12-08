@@ -1,7 +1,8 @@
 //! Pause overlay and numeric zombie-spawn controls.
 
 use glam::Vec2;
-use winit::keyboard::KeyCode;\nuse crate::zombies::{CrowdSolver, SeparationMode};
+use winit::keyboard::KeyCode;
+use crate::zombies::{CrowdSolver, SeparationMode};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum SystemCategory { #[default] Hitbox, Movement }
@@ -51,6 +52,8 @@ pub enum PauseMenuAction {
     TimeSpeedDown,
     ResourcesAdd,
     ResourcesSubtract,
+    SetHitbox(HitboxMode),
+    SetMovement(CrowdSolver),
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
