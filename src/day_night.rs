@@ -37,6 +37,7 @@ impl DayPeriod {
 pub struct DayNightCycle {
     elapsed_seconds: f64,
     cycle_duration_seconds: f64,
+    speed_multiplier: f64,
 }
 
 impl Default for DayNightCycle {
@@ -58,6 +59,7 @@ impl DayNightCycle {
         Self {
             elapsed_seconds: 0.0,
             cycle_duration_seconds,
+            speed_multiplier: 1.0,
         }
     }
 
@@ -67,8 +69,26 @@ impl DayNightCycle {
             return;
         }
 
-        self.elapsed_seconds =
-            (self.elapsed_seconds + delta_seconds as f64).rem_euclid(self.cycle_duration_seconds);
+        self.elapsed_seconds = (self.elapsed_seconds
+            + delta_seconds as f64 * self.speed_multiplier)
+            .rem_euclid(self.cycle_duration_seconds);
+    }
+
+    pub fn speed_multiplier(&self) -> f64 {
+        self.speed_multiplier
+    }
+
+    pub fn set_speed_multiplier(&mut self, multiplier: f64) {
+        if multiplier.is_finite() {
+            self.speed_multiplier = multiplier.clamp(0.0, 100.0);
+        }
+    }
+
+    pub fn set_time_of_day_minutes(&mut self, minutes: u32) {
+        let minutes = minutes % MINUTES_PER_DAY;
+        let elapsed_game_minutes = (minutes + MINUTES_PER_DAY - START_TIME_MINUTES) % MINUTES_PER_DAY;
+        self.elapsed_seconds = elapsed_game_minutes as f64 / MINUTES_PER_DAY as f64
+            * self.cycle_duration_seconds;
     }
 
     /// Current in-game time as minutes since midnight, in the range 0..1440.
