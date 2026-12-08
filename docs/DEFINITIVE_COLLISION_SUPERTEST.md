@@ -228,3 +228,54 @@ O superteste só pode ser considerado concluído quando:
 
 
 > **Base de implementação atualizada:** esta especificação está sendo portada para `feat/dev-pause-menu`, a branch de jogo mais recente identificada na auditoria de 08/12/2026. A branch `main` contém apenas README e workflow, portanto não é uma base válida para compilar o jogo. A implementação Collision Freeze permanece fora desta base e não será considerada parte do jogo atual até ser portada e validada separadamente.
+
+
+---
+
+## Implementação — Fase 1 (colisão isolada)
+
+A primeira implementação executável está em `src/bin/definitive_collision_supertest.rs`.
+
+### O que já está coberto
+
+- Entrada de benchmark `ZombieCrowd::benchmark_collision_only_step`: executa Spatial Hash e resolução posicional, sem steering, navegação, integração de movimento voluntário ou renderização.
+- Cada chamada força todos os zumbis vivos a serem elegíveis para colisão, ignorando o escalonamento de colisão usado pelo jogo normal.
+- Layout determinístico compacto (espaçamento de 8 unidades) e layout de sobreposição inicial total (espaçamento zero).
+- Controle Spatial Hash only (colisão desligada), referência Steering com um passe, PBD com 1/2/4 iterações e HardBody com 8 iterações.
+- Aquecimento executado em uma população descartável; a população medida é recriada para que o aquecimento não elimine a sobreposição inicial.
+- Repetições independentes, medição por tempo real, resumo de tempo total/Spatial Hash/colisão e métricas amostradas de qualidade.
+- JSON parcial gravado após cada caso, para preservar resultados se uma bateria for interrompida.
+
+### Comandos
+
+Build recomendado:
+
+```powershell
+cargo build --release --bin definitive_collision_supertest
+```
+
+Bateria padrão (100 mil zumbis, 30 s de aquecimento, 60 s de medição, 5 repetições, dois cenários):
+
+```powershell
+cargo run --release --bin definitive_collision_supertest
+```
+
+Execução curta para validar a instalação:
+
+```powershell
+cargo run --release --bin definitive_collision_supertest -- --zombies 1000 --warmup-seconds 1 --measure-seconds 2 --repetitions 1 --scenario compact --output target/collision-smoke.json
+```
+
+Argumentos disponíveis: `--zombies`, `--warmup-seconds`, `--measure-seconds`, `--repetitions`, `--scenario all|compact|overlap`, `--threads` e `--output`.
+
+### Limitações conhecidas — não chamar esta fase de superteste concluído
+
+1. As métricas de vizinhos e sobreposição de `behavior_metrics` são amostradas, não contadores exatos da população inteira.
+2. Ainda não há contadores exatos de pares únicos testados, contatos detectados e correções aplicadas.
+3. A implementação mede custo do Spatial Hash e do bloco de colisão, mas ainda não separa broad-phase, narrow-phase e resolução em três tempos independentes.
+4. A comparação atual cobre apenas métodos que realmente alteram a etapa posicional de colisão no código desta branch: um passe, PBD e HardBody. SPH, ORCA, Aggregate Dynamics, Continuum Congestion e UIC são caminhos de comportamento/steering e não devem ser rotulados como solvers de colisão neste teste isolado.
+5. Collision Freeze, Sleep/Wake, Staggered Updates, Event-driven Movement e outras otimizações que não estão presentes nesta base não são simuladas nem incluídas como resultados.
+6. Esta fase não mede renderização, FPS da janela, GPU, CPU total ou RAM do processo. Ela mede a etapa de simulação isolada.
+7. Cenários de pressão frontal, gargalo e parede serão adicionados somente após existir uma API de injeção controlada de velocidade/pressão que não reative steering ou navegação.
+
+Portanto, esta é uma primeira bateria reproduzível de colisão isolada, não uma conclusão sobre a melhor técnica nem a implementação integral de todos os itens da especificação.
