@@ -2302,17 +2302,67 @@ fn append_pause_menu(
                 2.2 * scale,
                 PAUSE_TEXT_COLOR,
             );
+            for (index, (label, placeholder)) in [
+                ("FORCA (DANO)", "1"),
+                ("DESLOCAMENTO (10 = 1 BLOCO/S)", "26"),
+                ("VIDA", "20"),
+            ].iter().enumerate() {
+                let field = layout.zombie_stat_fields[index];
+                append_centered_text(
+                    vertices,
+                    viewport,
+                    field.center_x(),
+                    field.top - 18.0 * scale,
+                    label,
+                    1.15 * scale,
+                    PAUSE_MUTED_TEXT_COLOR,
+                );
+                append_screen_rect(
+                    vertices,
+                    viewport,
+                    UiRect {
+                        left: field.left - 2.0 * scale,
+                        top: field.top - 2.0 * scale,
+                        width: field.width + 4.0 * scale,
+                        height: field.height + 4.0 * scale,
+                    },
+                    if menu.numeric_field_focused(index) {
+                        PAUSE_ACCENT_COLOR
+                    } else {
+                        PAUSE_INPUT_BORDER_COLOR
+                    },
+                );
+                append_screen_rect(vertices, viewport, field, PAUSE_INPUT_COLOR);
+                let value = if menu.zombie_stat_input(index).is_empty() {
+                    *placeholder
+                } else {
+                    menu.zombie_stat_input(index)
+                };
+                append_centered_text(
+                    vertices,
+                    viewport,
+                    field.center_x(),
+                    field.top + 13.0 * scale,
+                    value,
+                    2.0 * scale,
+                    if menu.zombie_stat_input(index).is_empty() {
+                        PAUSE_MUTED_TEXT_COLOR
+                    } else {
+                        PAUSE_TEXT_COLOR
+                    },
+                );
+            }
             append_centered_text(
                 vertices,
                 viewport,
                 center,
                 layout.message_y,
                 if menu.message().is_empty() {
-                    "FORCA 1.5X  |  DESLOCAMENTO 1.0X  |  VIDA 0.3X"
+                    "CLIQUE EM UM CAMPO, DIGITE O VALOR E PRESSIONE ENTER"
                 } else {
                     menu.message()
                 },
-                1.45 * scale,
+                1.25 * scale,
                 PAUSE_MUTED_TEXT_COLOR,
             );
         }
