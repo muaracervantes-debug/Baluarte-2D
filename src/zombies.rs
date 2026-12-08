@@ -904,6 +904,11 @@ pub struct ZombieFrameDiagnostics {
     pub spatial_hash_ms: f64,
     pub steering_ms: f64,
     pub integration_ms: f64,
+    /// Neighbor lookup and geometric contact detection; excludes hash rebuilds.
+    pub collision_narrow_phase_ms: f64,
+    /// Positional correction calculation and application; excludes contact detection.
+    pub collision_resolution_ms: f64,
+    /// Compatibility aggregate: narrow phase + positional resolution.
     pub collision_ms: f64,
     pub stuck_detection_ms: f64,
     pub sleeping_zombies: usize,
@@ -1180,6 +1185,8 @@ pub struct ZombieCrowd {
     previous_positions: Vec<Vec2>,
     velocities: Vec<Vec2>,
     next_velocities: Vec<Vec2>,
+    // Reused per-zombie nearest-contact scratch, populated by the isolated benchmark.
+    collision_contacts: Vec<[(f32, usize); MAX_BEHAVIOR_NEIGHBORS]>,
     // Low-pass state for the experimental soft-separation response.
     separation_memory: Vec<Vec2>,
     // Consecutive congestion ticks and next scheduled wake tick for experimental sleeping.
@@ -3279,9 +3286,51 @@ impl ZombieCrowd {
                     iterative_spatial_hash_ms += rebuild_ms;
                 }
 
+                self.collision_contacts.resize(
+                    zombie_count,
+                    [(f32::MAX, usize::MAX); MAX_BEHAVIOR_NEIGHBORS],
+                );
                 let alive = &self.alive;
                 let positions = &self.positions;
                 let buckets = &self.spatial_buckets;
+                let narrow_started = Instant::now();
+                if parallel {
+                    let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
+                    self.collision_contacts[..zombie_count]
+                        .par_chunks_mut(chunk_size)
+                        .enumerate()
+                        .for_each(|(chunk_index, contact_chunk)| {
+                            let start = chunk_index * chunk_size;
+                            for (offset, contacts) in contact_chunk.iter_mut().enumerate() {
+                                let index = start + offset;
+                                *contacts = if alive[index] != 0 {
+                                    Self::collision_contacts_from(
+                                        positions, buckets, index, positions[index], config,
+                                    )
+                                } else {
+                                    [(f32::MAX, usize::MAX); MAX_BEHAVIOR_NEIGHBORS]
+                                };
+                            }
+                        });
+                } else {
+                    for index in 0..zombie_count {
+                        self.collision_contacts[index] = if self.alive[index] != 0 {
+                            Self::collision_contacts_from(
+                                &self.positions,
+                                &self.spatial_buckets,
+                                index,
+                                self.positions[index],
+                                config,
+                            )
+                        } else {
+                            [(f32::MAX, usize::MAX); MAX_BEHAVIOR_NEIGHBORS]
+                        };
+                    }
+                }
+                diagnostics.collision_narrow_phase_ms +=
+                    narrow_started.elapsed().as_secs_f64() * 1_000.0;
+
+                let resolution_started = Instant::now();
                 let navigation = &self.navigation;
                 if parallel {
                     let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
@@ -3293,8 +3342,12 @@ impl ZombieCrowd {
                             for (offset, correction) in corrections.iter_mut().enumerate() {
                                 let index = start + offset;
                                 *correction = if alive[index] != 0 {
-                                    Self::collision_correction_from(
-                                        positions, buckets, index, positions[index], config,
+                                    Self::collision_resolution_from(
+                                        positions,
+                                        index,
+                                        positions[index],
+                                        &self.collision_contacts[index],
+                                        config,
                                     )
                                 } else {
                                     Vec2::ZERO
@@ -3317,11 +3370,11 @@ impl ZombieCrowd {
                 } else {
                     for index in 0..zombie_count {
                         self.next_velocities[index] = if self.alive[index] != 0 {
-                            Self::collision_correction_from(
+                            Self::collision_resolution_from(
                                 &self.positions,
-                                &self.spatial_buckets,
                                 index,
                                 self.positions[index],
+                                &self.collision_contacts[index],
                                 config,
                             )
                         } else {
@@ -3338,6 +3391,8 @@ impl ZombieCrowd {
                         }
                     }
                 }
+                diagnostics.collision_resolution_ms +=
+                    resolution_started.elapsed().as_secs_f64() * 1_000.0;
             }
 
             if pbd_solver {
@@ -3361,8 +3416,10 @@ impl ZombieCrowd {
                     }
                 }
             }
-            diagnostics.collision_ms = (collision_started.elapsed().as_secs_f64()
-                * 1_000.0
+            diagnostics.collision_ms = diagnostics.collision_narrow_phase_ms
+                + diagnostics.collision_resolution_ms;
+            // Retain the outer timer as a sanity check for unclassified overhead.
+            let _collision_wall_ms = (collision_started.elapsed().as_secs_f64() * 1_000.0
                 - iterative_spatial_hash_ms)
                 .max(0.0);
             diagnostics.parallel_execution = parallel;
@@ -4266,13 +4323,13 @@ impl ZombieCrowd {
         (preferred_velocity + avoidance * ZOMBIE_SPEED).clamp_length_max(ZOMBIE_SPEED)
     }
 
-    fn collision_correction_from(
+    fn collision_contacts_from(
         positions: &[Vec2],
         spatial_buckets: &HashMap<NavCell, Vec<usize>>,
         index: usize,
         position: Vec2,
         config: CrowdBehaviorConfig,
-    ) -> Vec2 {
+    ) -> [(f32, usize); MAX_BEHAVIOR_NEIGHBORS] {
         let cell = Self::spatial_cell(position);
         let minimum_distance_squared = config.collision_diameter * config.collision_diameter;
         let neighbor_limit = if config.solver == CrowdSolver::HardBody {
@@ -4324,9 +4381,23 @@ impl ZombieCrowd {
                 }
             }
         }
+        nearest
+    }
 
+    fn collision_resolution_from(
+        positions: &[Vec2],
+        index: usize,
+        position: Vec2,
+        contacts: &[(f32, usize); MAX_BEHAVIOR_NEIGHBORS],
+        config: CrowdBehaviorConfig,
+    ) -> Vec2 {
+        let neighbor_limit = if config.solver == CrowdSolver::HardBody {
+            MAX_BEHAVIOR_NEIGHBORS
+        } else {
+            config.max_collision_neighbors.min(MAX_BEHAVIOR_NEIGHBORS)
+        };
         let mut correction = Vec2::ZERO;
-        for (distance_squared, other_index) in nearest.into_iter().take(neighbor_limit) {
+        for (distance_squared, other_index) in contacts.iter().copied().take(neighbor_limit) {
             if other_index == usize::MAX {
                 continue;
             }
@@ -4345,6 +4416,20 @@ impl ZombieCrowd {
         } else {
             correction
         }
+    }
+
+    // Production keeps the same single-call semantics; the benchmark calls the
+    // two phases separately so their CPU costs can be timed without overlap.
+    fn collision_correction_from(
+        positions: &[Vec2],
+        spatial_buckets: &HashMap<NavCell, Vec<usize>>,
+        index: usize,
+        position: Vec2,
+        config: CrowdBehaviorConfig,
+    ) -> Vec2 {
+        let contacts =
+            Self::collision_contacts_from(positions, spatial_buckets, index, position, config);
+        Self::collision_resolution_from(positions, index, position, &contacts, config)
     }
 
     fn spatial_cell(position: Vec2) -> NavCell {

@@ -191,6 +191,8 @@ struct RepetitionReport {
     measured_simulation_seconds: f64,
     total_update_ms: Summary,
     spatial_hash_ms: Summary,
+    collision_narrow_phase_ms: Summary,
+    collision_resolution_ms: Summary,
     collision_ms: Summary,
     quality: ZombieBehaviorMetrics,
     zombies_at_or_beyond_wall_x: Option<usize>,
@@ -281,6 +283,8 @@ fn run_repetition(
     let measurement_setup_ms = measurement_setup_started.elapsed().as_secs_f64() * 1_000.0;
     let mut update_samples = Vec::new();
     let mut hash_samples = Vec::new();
+    let mut narrow_phase_samples = Vec::new();
+    let mut resolution_samples = Vec::new();
     let mut collision_samples = Vec::new();
     let measure_started = Instant::now();
     let mut measured_frames = 0usize;
@@ -289,6 +293,8 @@ fn run_repetition(
         last_frame = scenario.apply_step(&mut crowd);
         update_samples.push(last_frame.total_update_ms);
         hash_samples.push(last_frame.spatial_hash_ms);
+        narrow_phase_samples.push(last_frame.collision_narrow_phase_ms);
+        resolution_samples.push(last_frame.collision_resolution_ms);
         collision_samples.push(last_frame.collision_ms);
         measured_frames += 1;
     }
@@ -308,6 +314,8 @@ fn run_repetition(
         measured_simulation_seconds: measured_frames as f64 * FIXED_STEP_SECONDS as f64,
         total_update_ms: Summary::from_samples(&update_samples),
         spatial_hash_ms: Summary::from_samples(&hash_samples),
+        collision_narrow_phase_ms: Summary::from_samples(&narrow_phase_samples),
+        collision_resolution_ms: Summary::from_samples(&resolution_samples),
         collision_ms: Summary::from_samples(&collision_samples),
         quality,
         zombies_at_or_beyond_wall_x: matches!(scenario, Scenario::PressureWall | Scenario::NarrowGate)
