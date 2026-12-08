@@ -191,6 +191,7 @@ struct RepetitionReport {
     spatial_hash_ms: Summary,
     collision_ms: Summary,
     quality: ZombieBehaviorMetrics,
+    zombies_at_or_beyond_wall_x: Option<usize>,
     last_frame: ZombieFrameDiagnostics,
 }
 
@@ -301,6 +302,8 @@ fn run_repetition(
         spatial_hash_ms: Summary::from_samples(&hash_samples),
         collision_ms: Summary::from_samples(&collision_samples),
         quality,
+        zombies_at_or_beyond_wall_x: matches!(scenario, Scenario::PressureWall | Scenario::NarrowGate)
+            .then(|| crowd.count_alive_at_or_beyond_x(32.0)),
         last_frame,
     })
 }
