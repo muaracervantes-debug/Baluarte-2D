@@ -5507,12 +5507,14 @@ mod tests {
         crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
         let target = crowd.positions[0];
         crowd.rebuild_spatial_hash();
-        for remaining in [15, 10, 5] {
+        let mut expected_health = crowd.zombie_health[0];
+        while expected_health > 5 {
+            expected_health -= 5;
             assert_eq!(
                 crowd.damage_zombie_intersecting_segment(target, target, 2.0, 5),
                 Some(target)
             );
-            assert_eq!(crowd.zombie_health[0], remaining);
+            assert_eq!(crowd.zombie_health[0], expected_health);
             assert_eq!(crowd.len(), 1);
         }
         assert_eq!(
