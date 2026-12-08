@@ -46,6 +46,7 @@ impl PlayerInput {
 pub struct Player {
     position: Vec2,
     speed: f32,
+    health: u16,
     size: f32,
 }
 
@@ -54,6 +55,7 @@ impl Default for Player {
         Self {
             position: Vec2::ZERO,
             speed: PLAYER_SPEED,
+            health: 100,
             size: PLAYER_SIZE,
         }
     }
@@ -75,6 +77,14 @@ impl Player {
 
     pub fn speed(&self) -> f32 {
         self.speed
+    }
+
+    pub fn health(&self) -> u16 {
+        self.health
+    }
+
+    pub fn set_health(&mut self, health: u16) {
+        self.health = health.max(1);
     }
 
     pub fn set_speed(&mut self, speed: f32) {
