@@ -1,6 +1,6 @@
 //! Pause overlay and numeric zombie-spawn controls.
 
-use crate::zombies::{CrowdSolver, SeparationMode};
+use crate::{build_menu::BuildingKind, zombies::{CrowdSolver, SeparationMode}};
 use glam::Vec2;
 use winit::keyboard::KeyCode;
 
@@ -102,6 +102,31 @@ pub fn movement_solver_label(solver: CrowdSolver) -> &'static str {
 const MAX_INPUT_DIGITS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NumericField {
+    PlayerHealth,
+    PlayerSpeed,
+    WallHealth,
+    TurretHealth,
+    AlarmHealth,
+    MineradoraHealth,
+    TurretDamage,
+    TurretRate,
+}
+
+impl NumericField {
+    fn for_tab(tab: PauseTab) -> &'static [Self] {
+        match tab {
+            PauseTab::Player => &[Self::PlayerHealth, Self::PlayerSpeed],
+            PauseTab::Structures => &[
+                Self::WallHealth, Self::TurretHealth, Self::AlarmHealth,
+                Self::MineradoraHealth, Self::TurretDamage, Self::TurretRate,
+            ],
+            _ => &[],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseMenuAction {
     None,
     Resume,
@@ -110,6 +135,11 @@ pub enum PauseMenuAction {
     ToggleFreeBuild,
     PlayerSpeedUp,
     PlayerSpeedDown,
+    SetPlayerHealth(u16),
+    SetPlayerSpeed(f32),
+    SetStructureHealth(BuildingKind, u16),
+    SetTurretDamage(u16),
+    SetTurretRate(f32),
     TimeSpeedUp,
     TimeSpeedDown,
     ResourcesAdd,
@@ -262,6 +292,7 @@ pub struct PauseMenu {
     system_category: SystemCategory,
     selected_hitbox: HitboxMode,
     selected_movement: Option<CrowdSolver>,
+    numeric_field: Option<NumericField>,
 }
 
 impl PauseMenu {
@@ -308,6 +339,7 @@ impl PauseMenu {
     pub fn toggle(&mut self) {
         self.paused = !self.paused;
         self.quantity_input.clear();
+        self.numeric_field = None;
         self.input_focused = self.paused;
         self.input_overflowed = false;
         self.message.clear();
@@ -319,7 +351,7 @@ impl PauseMenu {
         }
 
         match key {
-            KeyCode::Enter | KeyCode::NumpadEnter => return self.request_spawn(),
+            KeyCode::Enter | KeyCode::NumpadEnter => return self.apply_numeric_input(),
             KeyCode::Backspace => {
                 if self.input_focused {
                     if self.input_overflowed {
@@ -510,6 +542,19 @@ impl PauseMenu {
             }
         }
 
+        if matches!(self.selected_tab, PauseTab::Player | PauseTab::Structures) {
+            for (index, field) in NumericField::for_tab(self.selected_tab).iter().copied().enumerate() {
+                if self.numeric_field_rect(viewport, index).contains(self.cursor_position) {
+                    self.numeric_field = Some(field);
+                    self.quantity_input.clear();
+                    self.input_focused = true;
+                    self.input_overflowed = false;
+                    self.message.clear();
+                    return PauseMenuAction::None;
+                }
+            }
+        }
+
         if layout.spawn_button.contains(self.cursor_position) {
             self.input_focused = true;
             return self.request_spawn();
@@ -524,6 +569,35 @@ impl PauseMenu {
 
         self.input_focused = layout.input_field.contains(self.cursor_position);
         PauseMenuAction::None
+    }
+
+    pub fn numeric_field_rect(&self, viewport: Vec2, index: usize) -> UiRect {
+        let layout = PauseMenuLayout::new(viewport);
+        let row_count = NumericField::for_tab(self.selected_tab).len().max(1) as f32;
+        let row_height = if self.selected_tab == PauseTab::Structures { 48.0 } else { 76.0 };
+        let start_y = layout.content.top + if row_count > 2.0 { 116.0 } else { 170.0 } * layout.scale;
+        UiRect {
+            left: layout.content.left + 390.0 * layout.scale,
+            top: start_y + index as f32 * row_height * layout.scale,
+            width: 190.0 * layout.scale,
+            height: 38.0 * layout.scale,
+        }
+    }
+
+    pub fn numeric_input(&self) -> &str { &self.quantity_input }
+
+    pub fn numeric_field_label(&self, index: usize) -> &'static str {
+        match NumericField::for_tab(self.selected_tab).get(index) {
+            Some(NumericField::PlayerHealth) => "VIDA DO PLAYER",
+            Some(NumericField::PlayerSpeed) => "VELOCIDADE",
+            Some(NumericField::WallHealth) => "VIDA DO MURO",
+            Some(NumericField::TurretHealth) => "VIDA DA TORRETA",
+            Some(NumericField::AlarmHealth) => "VIDA DO ALARME",
+            Some(NumericField::MineradoraHealth) => "VIDA DA MINERADORA",
+            Some(NumericField::TurretDamage) => "DANO DA TORRETA",
+            Some(NumericField::TurretRate) => "ATAQUES POR SEGUNDO",
+            None => "",
+        }
     }
 
     pub fn set_message(&mut self, message: impl Into<String>) {
@@ -543,6 +617,40 @@ impl PauseMenu {
         let solver = MOVEMENT_SOLVERS[index];
         self.selected_movement = Some(solver);
         PauseMenuAction::SetMovement(solver)
+    }
+
+    fn apply_numeric_input(&mut self) -> PauseMenuAction {
+        if let Some(field) = self.numeric_field {
+            if self.input_overflowed {
+                self.message = "VALOR EXCEDE O TAMANHO PERMITIDO".to_owned();
+                return PauseMenuAction::None;
+            }
+            let parsed = self.quantity_input.parse::<f32>();
+            let Ok(value) = parsed else {
+                self.message = "DIGITE UM VALOR NUMERICO VALIDO".to_owned();
+                return PauseMenuAction::None;
+            };
+            if !value.is_finite() || value <= 0.0 {
+                self.message = "O VALOR DEVE SER MAIOR QUE ZERO".to_owned();
+                return PauseMenuAction::None;
+            }
+            self.quantity_input.clear();
+            self.input_focused = false;
+            self.input_overflowed = false;
+            self.numeric_field = None;
+            self.message.clear();
+            return match field {
+                NumericField::PlayerHealth => PauseMenuAction::SetPlayerHealth(value.min(u16::MAX as f32) as u16),
+                NumericField::PlayerSpeed => PauseMenuAction::SetPlayerSpeed(value.clamp(1.0, 2_000.0)),
+                NumericField::WallHealth => PauseMenuAction::SetStructureHealth(BuildingKind::Wall, value.min(u16::MAX as f32) as u16),
+                NumericField::TurretHealth => PauseMenuAction::SetStructureHealth(BuildingKind::Turret, value.min(u16::MAX as f32) as u16),
+                NumericField::AlarmHealth => PauseMenuAction::SetStructureHealth(BuildingKind::Alarm, value.min(u16::MAX as f32) as u16),
+                NumericField::MineradoraHealth => PauseMenuAction::SetStructureHealth(BuildingKind::Mineradora, value.min(u16::MAX as f32) as u16),
+                NumericField::TurretDamage => PauseMenuAction::SetTurretDamage(value.min(u16::MAX as f32) as u16),
+                NumericField::TurretRate => PauseMenuAction::SetTurretRate(value.clamp(0.1, 20.0)),
+            };
+        }
+        self.request_spawn()
     }
 
     fn request_spawn(&mut self) -> PauseMenuAction {
