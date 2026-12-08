@@ -478,6 +478,33 @@ impl PauseMenu {
             }
         }
 
+        if self.selected_tab == PauseTab::System && layout.content.contains(self.cursor_position)
+        {
+            let center_x = viewport.x * 0.5;
+            let scale = layout.scale;
+            if self.system_category == SystemCategory::Hitbox {
+                for (index, _) in HitboxMode::ALL.iter().enumerate() {
+                    let row_y = layout.input_label_y + (48.0 + index as f32 * 48.0) * scale;
+                    if (self.cursor_position.y - row_y).abs() <= 22.0 * scale {
+                        self.input_focused = false;
+                        return self.choose_hitbox(index);
+                    }
+                }
+            } else {
+                for (index, _) in MOVEMENT_SOLVERS.iter().enumerate() {
+                    let column_x = center_x + if index < 5 { -155.0 * scale } else { 155.0 * scale };
+                    let row_y =
+                        layout.input_label_y + (55.0 + (index % 5) as f32 * 58.0) * scale;
+                    if (self.cursor_position.x - column_x).abs() <= 145.0 * scale
+                        && (self.cursor_position.y - row_y).abs() <= 26.0 * scale
+                    {
+                        self.input_focused = false;
+                        return self.choose_movement(index);
+                    }
+                }
+            }
+        }
+
         if layout.spawn_button.contains(self.cursor_position) {
             return self.request_spawn();
         }
@@ -630,6 +657,41 @@ mod tests {
         assert_eq!(
             menu.handle_key(KeyCode::Enter, true),
             PauseMenuAction::Spawn(250)
+        );
+    }
+
+    #[test]
+    fn system_options_can_be_selected_with_the_mouse() {
+        let mut menu = PauseMenu::default();
+        menu.toggle();
+        let viewport = Vec2::new(1280.0, 720.0);
+        let layout = menu.layout(viewport);
+
+        let system_tab = layout.tab_buttons[PauseTab::System as usize];
+        menu.set_cursor_position(Vec2::new(
+            system_tab.center_x(),
+            system_tab.top + system_tab.height * 0.5,
+        ));
+        assert_eq!(menu.handle_mouse_click(viewport), PauseMenuAction::None);
+        assert_eq!(menu.selected_tab(), PauseTab::System);
+
+        menu.set_cursor_position(Vec2::new(
+            viewport.x * 0.5,
+            layout.input_label_y + 48.0 * layout.scale,
+        ));
+        assert_eq!(
+            menu.handle_mouse_click(viewport),
+            PauseMenuAction::SetHitbox(HitboxMode::Solid)
+        );
+
+        menu.handle_key(KeyCode::KeyM, true);
+        menu.set_cursor_position(Vec2::new(
+            viewport.x * 0.5 - 155.0 * layout.scale,
+            layout.input_label_y + 55.0 * layout.scale,
+        ));
+        assert_eq!(
+            menu.handle_mouse_click(viewport),
+            PauseMenuAction::SetMovement(CrowdSolver::Steering)
         );
     }
 
