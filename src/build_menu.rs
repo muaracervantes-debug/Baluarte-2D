@@ -471,7 +471,8 @@ impl BuildMenu {
             for cell in structure.kind.footprint_cells(anchor) {
                 for face in 0..4 {
                     damage = damage.saturating_add(
-                        zombies.zombie_attackers_on_face(cell.x, cell.y, face) as u16,
+                        (zombies.zombie_attackers_on_face(cell.x, cell.y, face) as u16)
+                            .saturating_mul(zombies.zombie_force()),
                     );
                 }
             }
@@ -541,10 +542,11 @@ impl BuildMenu {
         for read in 0..self.projectiles.len() {
             let mut projectile = self.projectiles[read];
             let next_position = projectile.position + projectile.velocity * delta;
-            let hit = zombies.kill_zombie_intersecting_segment(
+            let hit = zombies.damage_zombie_intersecting_segment(
                 projectile.position,
                 next_position,
                 TURRET_PROJECTILE_HIT_RADIUS,
+                20,
             );
             if hit.is_some() {
                 continue;
