@@ -241,6 +241,7 @@ A primeira implementação executável está em `src/bin/definitive_collision_su
 - Entrada de benchmark `ZombieCrowd::benchmark_collision_only_step`: executa Spatial Hash e resolução posicional, sem steering, navegação, integração de movimento voluntário ou renderização.
 - Cada chamada força todos os zumbis vivos a serem elegíveis para colisão, ignorando o escalonamento de colisão usado pelo jogo normal.
 - Layout determinístico compacto (espaçamento de 8 unidades) e layout de sobreposição inicial total (espaçamento zero).
+- Pressão externa controlada e determinística, sem steering: parede sólida, gargalo de três células e campo aberto de controle. O relatório registra quantos zumbis cruzaram o eixo da parede.
 - Controle Spatial Hash only (colisão desligada), referência Steering com um passe, PBD com 1/2/4 iterações e HardBody com 8 iterações.
 - Aquecimento executado em uma população descartável; a população medida é recriada para que o aquecimento não elimine a sobreposição inicial.
 - Repetições independentes, medição por tempo real, resumo de tempo total/Spatial Hash/colisão e métricas amostradas de qualidade.
@@ -266,7 +267,7 @@ Execução curta para validar a instalação:
 cargo run --release --bin definitive_collision_supertest -- --zombies 1000 --warmup-seconds 1 --measure-seconds 2 --repetitions 1 --scenario compact --output target/collision-smoke.json
 ```
 
-Argumentos disponíveis: `--zombies`, `--warmup-seconds`, `--measure-seconds`, `--repetitions`, `--scenario all|compact|overlap`, `--threads` e `--output`.
+Argumentos disponíveis: `--zombies`, `--warmup-seconds`, `--measure-seconds`, `--repetitions`, `--scenario all|compact|overlap|wall|gate|open`, `--threads` e `--output`.
 
 ### Limitações conhecidas — não chamar esta fase de superteste concluído
 
@@ -276,6 +277,9 @@ Argumentos disponíveis: `--zombies`, `--warmup-seconds`, `--measure-seconds`, `
 4. A comparação atual cobre apenas métodos que realmente alteram a etapa posicional de colisão no código desta branch: um passe, PBD e HardBody. SPH, ORCA, Aggregate Dynamics, Continuum Congestion e UIC são caminhos de comportamento/steering e não devem ser rotulados como solvers de colisão neste teste isolado.
 5. Collision Freeze, Sleep/Wake, Staggered Updates, Event-driven Movement e outras otimizações que não estão presentes nesta base não são simuladas nem incluídas como resultados.
 6. Esta fase não mede renderização, FPS da janela, GPU, CPU total ou RAM do processo. Ela mede a etapa de simulação isolada.
-7. Cenários de pressão frontal, gargalo e parede serão adicionados somente após existir uma API de injeção controlada de velocidade/pressão que não reative steering ou navegação.
+7. Ainda faltam um cenário de pressão frontal sem obstáculo, métricas exatas de contatos/correções e separação dos custos broad-phase/narrow-phase/resolução.
 
 Portanto, esta é uma primeira bateria reproduzível de colisão isolada, não uma conclusão sobre a melhor técnica nem a implementação integral de todos os itens da especificação.
+
+
+**Atualização de escopo:** os cenários de parede, gargalo e campo aberto agora usam uma força externa constante aplicada diretamente ao deslocamento, sem ativar steering ou navegação. O gargalo tem abertura de três células de navegação. Isso testa pressão mecânica simplificada, não o comportamento de fluxo emergente de um solver de navegação.
