@@ -433,6 +433,24 @@ impl App {
 
         match action {
             PauseMenuAction::None => {}
+            PauseMenuAction::RemoveAllStructures => {
+                let removed = self.build_menu.remove_all_structures();
+                for (kind, anchor) in removed {
+                    for cell in kind.footprint_cells(anchor) {
+                        self.zombies.set_navigation_cell_blocked(cell.x, cell.y, false);
+                    }
+                }
+                self.pause_menu.set_message("TODAS AS ESTRUTURAS FORAM REMOVIDAS");
+            }
+            PauseMenuAction::ToggleFreeBuild => {
+                let enabled = !self.build_menu.free_build();
+                self.build_menu.set_free_build(enabled);
+                self.pause_menu.set_message(if enabled {
+                    "CONSTRUCAO GRATUITA: ATIVADA"
+                } else {
+                    "CONSTRUCAO GRATUITA: DESATIVADA"
+                });
+            }
             PauseMenuAction::Resume => {
                 self.input.reset();
                 self.simulation_accumulator = 0.0;
@@ -516,7 +534,7 @@ impl App {
             }
             BuildMenuAction::PlaceStructure(kind, anchor) => {
                 let cost = kind.crafting_cost();
-                if !self.resources.can_afford(cost) {
+                if !self.build_menu.free_build() && !self.resources.can_afford(cost) {
                     log::warn!(
                         "Cannot craft {:?}: insufficient resources. Required iron={}, stone={}, coal={}; available iron={}, stone={}, coal={}",
                         kind,
@@ -557,11 +575,10 @@ impl App {
                 if self.build_menu.add_structure(kind, anchor) {
                     // The resource check above and this deduction run on the
                     // same event thread, so the recipe cannot become stale here.
-                    let spent = self.resources.try_spend(cost);
-                    debug_assert!(
-                        spent,
-                        "resources changed between recipe check and deduction"
-                    );
+                    if !self.build_menu.free_build() {
+                        let spent = self.resources.try_spend(cost);
+                        debug_assert!(spent, "resources changed between recipe check and deduction");
+                    }
                     for cell in footprint {
                         self.zombies
                             .set_navigation_cell_blocked(cell.x, cell.y, true);
