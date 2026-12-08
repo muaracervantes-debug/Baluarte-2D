@@ -1337,6 +1337,68 @@ impl ZombieCrowd {
         attackers
     }
 
+    pub fn zombie_attack_damage_on_face(&self, cell_x: i32, cell_y: i32, face: u8) -> u16 {
+        const FACE_DEPTH: f32 = 20.0;
+        const FACE_INSET: f32 = 6.0;
+        let min_x = cell_x as f32 * NAV_CELL_WORLD_SIZE;
+        let min_y = cell_y as f32 * NAV_CELL_WORLD_SIZE;
+        let max_x = min_x + NAV_CELL_WORLD_SIZE;
+        let max_y = min_y + NAV_CELL_WORLD_SIZE;
+
+        let (query_min, query_max) = match face {
+            0 => (
+                Vec2::new(min_x - FACE_DEPTH, min_y + FACE_INSET),
+                Vec2::new(min_x, max_y - FACE_INSET),
+            ),
+            1 => (
+                Vec2::new(max_x, min_y + FACE_INSET),
+                Vec2::new(max_x + FACE_DEPTH, max_y - FACE_INSET),
+            ),
+            2 => (
+                Vec2::new(min_x + FACE_INSET, min_y - FACE_DEPTH),
+                Vec2::new(max_x - FACE_INSET, min_y),
+            ),
+            3 => (
+                Vec2::new(min_x + FACE_INSET, max_y),
+                Vec2::new(max_x - FACE_INSET, max_y + FACE_DEPTH),
+            ),
+            _ => return 0,
+        };
+
+        let first = Self::spatial_cell(query_min);
+        let last = Self::spatial_cell(query_max);
+        let mut attackers = 0usize;
+        let mut damage = 0u16;
+        for bucket_y in first.y..=last.y {
+            for bucket_x in first.x..=last.x {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell {
+                    x: bucket_x,
+                    y: bucket_y,
+                }) else {
+                    continue;
+                };
+                for &index in bucket {
+                    if self.alive[index] == 0 {
+                        continue;
+                    }
+                    let position = self.positions[index];
+                    if position.x >= query_min.x
+                        && position.x <= query_max.x
+                        && position.y >= query_min.y
+                        && position.y <= query_max.y
+                    {
+                        attackers += 1;
+                        damage = damage.saturating_add(self.zombie_forces[index]);
+                        if attackers == 2 {
+                            return damage;
+                        }
+                    }
+                }
+            }
+        }
+        damage
+    }
+
     pub fn horde_count(&self) -> usize {
         self.alive_count.div_ceil(HORDE_MAX_SIZE)
     }
