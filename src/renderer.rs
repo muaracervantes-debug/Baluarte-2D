@@ -2331,7 +2331,7 @@ fn append_pause_menu(
                 viewport,
                 center,
                 layout.input_label_y,
-                "CONTROLES DE VELOCIDADE E IMORTALIDADE",
+                "VELOCIDADE: SETAS ESQUERDA/DIREITA",
                 1.6 * scale,
                 PAUSE_MUTED_TEXT_COLOR,
             );
@@ -2389,7 +2389,7 @@ fn append_pause_menu(
                 viewport,
                 center,
                 layout.input_label_y,
-                "CONTROLES DO CICLO DIA/NOITE",
+                "VELOCIDADE DO TEMPO: SETAS ESQUERDA/DIREITA",
                 1.6 * scale,
                 PAUSE_MUTED_TEXT_COLOR,
             );
@@ -2398,7 +2398,7 @@ fn append_pause_menu(
                 viewport,
                 center,
                 layout.message_y,
-                "OPCOES SERAO ADICIONADAS",
+                "0X PAUSA O RELOGIO; SETAS AJUSTAM EM 0,25X",
                 1.8 * scale,
                 PAUSE_MUTED_TEXT_COLOR,
             );
@@ -2418,7 +2418,7 @@ fn append_pause_menu(
                 viewport,
                 center,
                 layout.input_label_y,
-                "CONTROLES DE RECURSOS DO JOGADOR",
+                "U: +100 DE CADA RECURSO  |  J: -100",
                 1.6 * scale,
                 PAUSE_MUTED_TEXT_COLOR,
             );
@@ -2427,7 +2427,7 @@ fn append_pause_menu(
                 viewport,
                 center,
                 layout.message_y,
-                "OPCOES SERAO ADICIONADAS",
+                "MADEIRA, PEDRA, FERRO E CARVAO",
                 1.8 * scale,
                 PAUSE_MUTED_TEXT_COLOR,
             );
