@@ -39,19 +39,15 @@ A implementação experimental existe em `feat/collision-freeze-sleep-wake`, mas
 
 Não portaremos a branch experimental inteira às cegas. Vamos comparar os trechos específicos e trazer a técnica de forma isolada, se a auditoria confirmar que é compatível.
 
-### 4. Os tempos de Spatial Hash e colisão se sobrepõem em casos iterativos
+### 4. Separação dos tempos por fase
 
-Em `benchmark_collision_only_step`, o cronômetro `collision_started` envolve o loop inteiro do solver. Nas iterações posteriores, o runner também reconstrói o Spatial Hash e soma esse tempo em `spatial_hash_ms`. Assim:
-- `collision_ms` inclui essas reconstruções adicionais;
-- `spatial_hash_ms` também inclui as mesmas reconstruções.
+**Corrigido na atualização de 08/12/2026.** O benchmark agora mede:
+1. `spatial_hash_ms`: construção/reconstrução do Spatial Hash;
+2. `collision_narrow_phase_ms`: consulta dos buckets, amostragem de candidatos, teste geométrico e seleção dos contatos;
+3. `collision_resolution_ms`: cálculo e aplicação das correções posicionais;
+4. `total_update_ms`: etapa isolada completa.
 
-Os dois campos não são aditivos e a comparação de custo entre iterações fica confusa. Precisamos medir explicitamente:
-1. broad-phase / construção do Spatial Hash;
-2. consulta de candidatos + narrow-phase;
-3. resolução/aplicação das correções;
-4. total da etapa.
-
-Os tempos de cada etapa devem ser não sobrepostos, com overhead de instrumentação documentado.
+`collision_ms` permanece por compatibilidade e é a soma dos dois campos de colisão. Não deve ser somado novamente com narrow-phase e resolução. Os cronômetros envolvem fases completas, sem instrumentação por zumbi. A consulta de buckets pertence ao narrow-phase; broad-phase aqui significa construção do índice espacial.
 
 ### 5. Ainda não existem contadores exatos de trabalho ou qualidade
 
@@ -103,3 +99,10 @@ As categorias devem continuar separadas:
 A fase 1 passa como smoke/primeiro instrumento de simulação isolada, mas fica **inconclusiva para classificar técnicas** até corrigir os itens 1, 2, 4 e 5. Sleep/Wake e Collision Freeze exigem uma segunda família de benchmark, não uma opção artificial no runner atual.
 
 O PR #13 continua draft e não deve ser mesclado na `main` nesta etapa.
+
+
+## Atualização — separação real das fases (08/12/2026)
+
+A função de colisão foi dividida em duas operações: `collision_contacts_from` seleciona contatos a partir do Spatial Hash; `collision_resolution_from` calcula a correção posicional. O caminho de produção mantém um wrapper que executa as duas operações em sequência. O benchmark usa um buffer reutilizável por zumbi e mede cada fase separadamente. O JSON agora inclui resumos de `collision_narrow_phase_ms` e `collision_resolution_ms`, mantendo `collision_ms` como agregado compatível.
+
+Esta alteração separa os custos temporais, mas não implementa ainda contadores exatos de pares candidatos/únicos, contatos, correções ou sobreposição residual. Esses itens continuam pendentes antes de classificar as técnicas.

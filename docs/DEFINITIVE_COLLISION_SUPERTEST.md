@@ -287,10 +287,13 @@ Portanto, esta é uma primeira bateria reproduzível de colisão isolada, não u
 
 ## Timing semantics update (2026-12-08)
 
-The collision-only timing was corrected so iterative Spatial Hash rebuilds are not counted twice:
-- `spatial_hash_ms` includes the initial rebuild and any rebuilds between solver iterations.
-- `collision_ms` excludes those iterative rebuild durations.
-- `collision_ms` still combines neighbor candidate lookup, distance/overlap tests, correction calculation, and position application. It is **not** a pure narrow-phase or pure solver timer.
-- Therefore the two reported phase times no longer intentionally overlap, but they still do not provide separate narrow-phase and resolution measurements. Those require further instrumentation inside the collision kernel and a separate correction/application phase boundary.
+The collision-only instrumentation now reports three non-overlapping phase timers:
+- `spatial_hash_ms`: initial Spatial Hash build plus rebuilds between solver iterations (broad-phase construction).
+- `collision_narrow_phase_ms`: per-zombie local bucket lookup, candidate sampling, distance tests, and nearest-contact selection. It excludes Spatial Hash rebuilds.
+- `collision_resolution_ms`: positional correction calculation and application, including the walkability check before committing each corrected position.
+- `collision_ms`: compatibility aggregate equal to `collision_narrow_phase_ms + collision_resolution_ms`; do not add it again to the two component fields.
+- `total_update_ms`: complete isolated step, including hash, collision phases, and benchmark-step overhead.
 
-The initial Spatial Hash build happens before the collision timer starts and is measured only in `spatial_hash_ms`. The total update timer includes both phases and other benchmark-step overhead.
+The collision kernel was split into `collision_contacts_from` and `collision_resolution_from`. The production `collision_correction_from` wrapper still invokes both in sequence, preserving its call contract. The isolated benchmark stores contact scratch in a reusable per-zombie buffer so the phase boundary does not require allocating a contact vector every tick.
+
+The timers are measured around whole serial/parallel phases, not per zombie. This avoids injecting an `Instant` call into each worker iteration. The narrow-phase timer includes the cost of reading the Spatial Hash buckets and testing the sampled candidates; only hash construction itself is classified as broad-phase timing.
