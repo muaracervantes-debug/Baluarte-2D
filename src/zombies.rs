@@ -1198,11 +1198,11 @@ impl ZombieCrowd {
 
     /// Displacement is expressed in tenths of a block per second: 10 = 1 block/s.
     pub fn zombie_displacement(&self) -> u16 {
-        self.zombie_displacement.max(26)
+        if self.zombie_displacement == 0 { 26 } else { self.zombie_displacement }
     }
 
     pub fn zombie_max_health(&self) -> u16 {
-        self.zombie_max_health.max(20)
+        if self.zombie_max_health == 0 { 20 } else { self.zombie_max_health }
     }
 
     pub fn set_zombie_force(&mut self, value: u16) {
@@ -5373,6 +5373,36 @@ mod tests {
         let normalized = config.sanitized();
         assert_eq!(normalized.cell_capacity_soft_start, 8);
         assert_eq!(normalized.cell_capacity_hard_limit, 8);
+    }
+
+
+    #[test]
+    fn zombie_runtime_stats_update_speed_force_and_existing_health() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 2).unwrap();
+        crowd.set_zombie_force(7);
+        crowd.set_zombie_displacement(10);
+        crowd.set_zombie_max_health(80);
+        assert_eq!(crowd.zombie_force(), 7);
+        assert_eq!(crowd.zombie_displacement(), 10);
+        assert_eq!(crowd.zombie_max_health(), 80);
+        assert_eq!(crowd.zombie_health, vec![80, 80]);
+    }
+
+    #[test]
+    fn turret_damage_reduces_zombie_health_before_killing_it() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
+        crowd.set_zombie_max_health(50);
+        let target = crowd.positions[0];
+        crowd.rebuild_spatial_hash();
+        for remaining in [30, 10] {
+            assert_eq!(crowd.damage_zombie_intersecting_segment(target, target, 2.0, 20), Some(target));
+            assert_eq!(crowd.zombie_health[0], remaining);
+            assert_eq!(crowd.len(), 1);
+        }
+        assert_eq!(crowd.damage_zombie_intersecting_segment(target, target, 2.0, 20), Some(target));
+        assert_eq!(crowd.len(), 0);
     }
 
     #[test]
