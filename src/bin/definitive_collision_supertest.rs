@@ -43,12 +43,18 @@ enum ScenarioSelection {
     All,
     Compact,
     Overlap,
+    Wall,
+    Gate,
+    Open,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Scenario {
     CompactStatic,
     InitialOverlap,
+    PressureWall,
+    NarrowGate,
+    OpenField,
 }
 
 impl Scenario {
@@ -56,6 +62,9 @@ impl Scenario {
         match self {
             Self::CompactStatic => "compact_static",
             Self::InitialOverlap => "initial_overlap",
+            Self::PressureWall => "pressure_against_wall",
+            Self::NarrowGate => "pressure_through_narrow_gate",
+            Self::OpenField => "controlled_pressure_open_field",
         }
     }
 
@@ -63,6 +72,7 @@ impl Scenario {
         match self {
             Self::CompactStatic => 8.0,
             Self::InitialOverlap => 0.0,
+            Self::PressureWall | Self::NarrowGate | Self::OpenField => 8.0,
         }
     }
 
@@ -72,6 +82,28 @@ impl Scenario {
                 "Dense deterministic grid with overlapping hitboxes; no voluntary movement or navigation.",
             Self::InitialOverlap =>
                 "All zombies begin at the same point; no voluntary movement or navigation.",
+            Self::PressureWall =>
+                "A compact crowd receives a fixed external push toward a solid navigation wall; no steering or pathfinding.",
+            Self::NarrowGate =>
+                "A compact crowd receives a fixed external push toward a wall with a three-cell opening; no steering or pathfinding.",
+            Self::OpenField =>
+                "A compact crowd receives the same fixed external push in an unobstructed field; control for pressure scenarios.",
+        }
+    }
+
+    fn center(self) -> Vec2 {
+        match self {
+            Self::PressureWall | Self::NarrowGate | Self::OpenField => Vec2::new(-3_000.0, 0.0),
+            _ => Vec2::ZERO,
+        }
+    }
+
+    fn apply_step(self, crowd: &mut ZombieCrowd) -> ZombieFrameDiagnostics {
+        match self {
+            Self::PressureWall | Self::NarrowGate | Self::OpenField =>
+                crowd.benchmark_collision_pressure_step(Vec2::X, 82.0, FIXED_STEP_SECONDS),
+            Self::CompactStatic | Self::InitialOverlap =>
+                crowd.benchmark_collision_only_step(FIXED_STEP_SECONDS),
         }
     }
 }
@@ -204,11 +236,20 @@ fn git_commit() -> String {
 fn make_crowd(population: usize, scenario: Scenario, config: CrowdBehaviorConfig) -> Result<ZombieCrowd, Box<dyn Error>> {
     let mut crowd = ZombieCrowd::default();
     crowd.set_behavior_config(config);
-    let spawned = crowd.spawn_debug_zombies(Vec2::ZERO, population)?;
+    let center = scenario.center();
+    let spawned = crowd.spawn_debug_zombies(center, population)?;
     if spawned != population {
         return Err(format!("spawn incompleto: solicitado {population}, criado {spawned}").into());
     }
-    crowd.arrange_debug_zombies(Vec2::ZERO, scenario.spacing());
+    crowd.arrange_debug_zombies(center, scenario.spacing());
+    if matches!(scenario, Scenario::PressureWall | Scenario::NarrowGate) {
+        for wall_y in -64..=64 {
+            let opening = matches!(scenario, Scenario::NarrowGate) && (-1..=1).contains(&wall_y);
+            if !opening {
+                crowd.set_navigation_cell_blocked(0, wall_y, true);
+            }
+        }
+    }
     Ok(crowd)
 }
 
@@ -224,7 +265,7 @@ fn run_repetition(
     let mut warmup_crowd = make_crowd(options.zombies, scenario, case.config)?;
     let mut warmup_frames = 0usize;
     while warmup_started.elapsed().as_secs() < options.warmup_seconds {
-        warmup_crowd.benchmark_collision_only_step(FIXED_STEP_SECONDS);
+        scenario.apply_step(&mut warmup_crowd);
         warmup_frames += 1;
     }
     let warmup_wall_ms = warmup_started.elapsed().as_secs_f64() * 1_000.0;
@@ -238,7 +279,7 @@ fn run_repetition(
     let mut measured_frames = 0usize;
     let mut last_frame = ZombieFrameDiagnostics::default();
     while measure_started.elapsed().as_secs() < options.measure_seconds {
-        last_frame = crowd.benchmark_collision_only_step(FIXED_STEP_SECONDS);
+        last_frame = scenario.apply_step(&mut crowd);
         update_samples.push(last_frame.total_update_ms);
         hash_samples.push(last_frame.spatial_hash_ms);
         collision_samples.push(last_frame.collision_ms);
@@ -288,11 +329,14 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
                     "all" => ScenarioSelection::All,
                     "compact" => ScenarioSelection::Compact,
                     "overlap" => ScenarioSelection::Overlap,
+                    "wall" => ScenarioSelection::Wall,
+                    "gate" => ScenarioSelection::Gate,
+                    "open" => ScenarioSelection::Open,
                     other => return Err(format!("cenário desconhecido: {other}").into()),
                 }
             }
             "--help" | "-h" => {
-                println!("definitive-collision-supertest [--zombies N] [--warmup-seconds N] [--measure-seconds N] [--repetitions N] [--scenario all|compact|overlap] [--threads N] [--output PATH]");
+                println!("definitive-collision-supertest [--zombies N] [--warmup-seconds N] [--measure-seconds N] [--repetitions N] [--scenario all|compact|overlap|wall|gate|open] [--threads N] [--output PATH]");
                 std::process::exit(0);
             }
             other => return Err(format!("argumento desconhecido: {other}").into()),
@@ -311,9 +355,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let started_at_unix_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let scenarios: Vec<Scenario> = match options.scenario {
-        ScenarioSelection::All => vec![Scenario::CompactStatic, Scenario::InitialOverlap],
+        ScenarioSelection::All => vec![
+            Scenario::CompactStatic,
+            Scenario::InitialOverlap,
+            Scenario::PressureWall,
+            Scenario::NarrowGate,
+            Scenario::OpenField,
+        ],
         ScenarioSelection::Compact => vec![Scenario::CompactStatic],
         ScenarioSelection::Overlap => vec![Scenario::InitialOverlap],
+        ScenarioSelection::Wall => vec![Scenario::PressureWall],
+        ScenarioSelection::Gate => vec![Scenario::NarrowGate],
+        ScenarioSelection::Open => vec![Scenario::OpenField],
     };
     let cases = test_cases();
     let mut report = Report {
