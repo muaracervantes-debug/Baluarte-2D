@@ -478,8 +478,7 @@ impl PauseMenu {
             }
         }
 
-        if self.selected_tab == PauseTab::System && layout.content.contains(self.cursor_position)
-        {
+        if self.selected_tab == PauseTab::System && layout.content.contains(self.cursor_position) {
             let center_x = viewport.x * 0.5;
             let scale = layout.scale;
             if self.system_category == SystemCategory::Hitbox {
@@ -492,9 +491,13 @@ impl PauseMenu {
                 }
             } else {
                 for (index, _) in MOVEMENT_SOLVERS.iter().enumerate() {
-                    let column_x = center_x + if index < 5 { -155.0 * scale } else { 155.0 * scale };
-                    let row_y =
-                        layout.input_label_y + (55.0 + (index % 5) as f32 * 58.0) * scale;
+                    let column_x = center_x
+                        + if index < 5 {
+                            -155.0 * scale
+                        } else {
+                            155.0 * scale
+                        };
+                    let row_y = layout.input_label_y + (55.0 + (index % 5) as f32 * 58.0) * scale;
                     if (self.cursor_position.x - column_x).abs() <= 145.0 * scale
                         && (self.cursor_position.y - row_y).abs() <= 26.0 * scale
                     {
