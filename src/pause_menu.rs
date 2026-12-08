@@ -12,6 +12,12 @@ pub enum PauseMenuAction {
     Spawn(usize),
     RemoveAllStructures,
     ToggleFreeBuild,
+    PlayerSpeedUp,
+    PlayerSpeedDown,
+    TimeSpeedUp,
+    TimeSpeedDown,
+    ResourcesAdd,
+    ResourcesSubtract,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +233,12 @@ impl PauseMenu {
             match (self.selected_tab, key) {
                 (PauseTab::Structures, KeyCode::KeyR) => return PauseMenuAction::RemoveAllStructures,
                 (PauseTab::Structures, KeyCode::KeyF) => return PauseMenuAction::ToggleFreeBuild,
+                (PauseTab::Player, KeyCode::ArrowRight | KeyCode::Equal | KeyCode::NumpadAdd) => return PauseMenuAction::PlayerSpeedUp,
+                (PauseTab::Player, KeyCode::ArrowLeft | KeyCode::Minus | KeyCode::NumpadSubtract) => return PauseMenuAction::PlayerSpeedDown,
+                (PauseTab::Time, KeyCode::ArrowRight | KeyCode::Equal | KeyCode::NumpadAdd) => return PauseMenuAction::TimeSpeedUp,
+                (PauseTab::Time, KeyCode::ArrowLeft | KeyCode::Minus | KeyCode::NumpadSubtract) => return PauseMenuAction::TimeSpeedDown,
+                (PauseTab::Resources, KeyCode::KeyU) => return PauseMenuAction::ResourcesAdd,
+                (PauseTab::Resources, KeyCode::KeyJ) => return PauseMenuAction::ResourcesSubtract,
                 _ => {}
             }
             return PauseMenuAction::None;
