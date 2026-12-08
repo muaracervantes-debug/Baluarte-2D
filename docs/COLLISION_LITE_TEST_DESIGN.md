@@ -1,6 +1,6 @@
 # Teste Lite de Colisão — desenho da implementação
 
-Status: implementação em andamento  
+Status: primeira implementação do runner em andamento; ainda não liberada para execução do usuário  
 Branch: `benchmark/collision-lite`  
 Base: `benchmark/local-technique-matrix`
 
@@ -107,3 +107,35 @@ O teste só será liberado para execução do usuário quando:
 4. o JSON for parseável e incluir todos os parâmetros;
 5. o CI estiver verde;
 6. os métodos com implementação compartilhada estiverem explicitamente rotulados como variantes.
+
+
+## Estado da implementação (primeira etapa)
+
+Arquivos adicionados nesta branch:
+- `src/bin/collision_lite.rs`: runner headless inicial.
+- `scripts/run_collision_lite.bat` e `.ps1`: launchers Windows.
+- `.github/workflows/collision-lite.yml`: teste automatizado, smoke test JSON e build Windows.
+- `src/zombies.rs`: API de benchmark para substituir posições por uma formação determinística e ler as posições sem cópia.
+
+O runner inicial inclui 16 perfis:
+- Controle desativado.
+- Kernel posicional legado (1 passe).
+- Perfis PBD-style (2 e 4 passes).
+- Perfil HardBody (8 passes).
+- Híbrido PBD + SPH.
+- Steering + Separation Continuous e OverlapOnly.
+- Soft Separation.
+- ORCA Inspired e implementação ORCA/RVO2 do projeto.
+- SPH, Density Pressure, Aggregate Dynamics, Continuum Congestion e Aggregate UIC-inspired.
+
+### Limitações deliberadas desta primeira entrega
+
+- Cenários implementados agora: `initial_overlap`, `dense_pack` e `open_pressure`.
+- Parede e gargalo ainda não estão implementados no runner.
+- Os dados de qualidade reutilizam `ZombieBehaviorMetrics`, que amostra até 4.096 agentes; não são contagens exatas de pares ou contatos.
+- O runner usa o caminho real de `ZombieCrowd::update` sem renderização. Portanto, para os perfis de prevenção, mede também a etapa de direção local e integração, e não apenas o custo isolado do kernel.
+- O cenário de pressão aberta é movimento em direção a um alvo comum; ainda não equivale a um protocolo completo de fluxo com entrada/saída e medição de throughput.
+- A trilha de resolução física e a trilha de prevenção estão identificadas separadamente pelos metadados, mas o JSON ainda não agrega médias entre repetições.
+- O caso de detecção sem resolução não foi implementado porque o pipeline atual não expõe uma etapa pública de detecção sem aplicação.
+
+Essas limitações são escritas no próprio JSON para evitar interpretar a primeira versão como o teste definitivo. O runner só será liberado depois de CI, smoke test e validação das métricas.
