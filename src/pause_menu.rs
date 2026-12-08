@@ -259,6 +259,9 @@ pub struct PauseMenu {
     cursor_position: Vec2,
     message: String,
     selected_tab: PauseTab,
+    system_category: SystemCategory,
+    selected_hitbox: HitboxMode,
+    selected_movement: Option<CrowdSolver>,
 }
 
 impl PauseMenu {
@@ -280,6 +283,18 @@ impl PauseMenu {
 
     pub fn selected_tab(&self) -> PauseTab {
         self.selected_tab
+    }
+
+    pub fn system_category(&self) -> SystemCategory {
+        self.system_category
+    }
+
+    pub fn selected_hitbox(&self) -> HitboxMode {
+        self.selected_hitbox
+    }
+
+    pub fn selected_movement(&self) -> CrowdSolver {
+        self.selected_movement.unwrap_or(CrowdSolver::Steering)
     }
 
     pub fn message(&self) -> &str {
@@ -493,7 +508,7 @@ impl PauseMenu {
     }
     fn choose_movement(&mut self, index: usize) -> PauseMenuAction {
         let solver = MOVEMENT_SOLVERS[index];
-        self.selected_movement = solver;
+        self.selected_movement = Some(solver);
         PauseMenuAction::SetMovement(solver)
     }
 
