@@ -3254,6 +3254,9 @@ impl ZombieCrowd {
         let config = self.behavior_config;
         if config.collision_enabled {
             let collision_started = Instant::now();
+            // Hash rebuilds are timed separately; subtract iterative rebuild time
+            // from the collision phase so the reported phases never overlap.
+            let mut iterative_spatial_hash_ms = 0.0_f64;
             let pbd_solver = matches!(
                 config.solver,
                 CrowdSolver::Pbd | CrowdSolver::PbdSph | CrowdSolver::HardBody
@@ -3271,8 +3274,9 @@ impl ZombieCrowd {
                 if iteration > 0 {
                     let hash_started = Instant::now();
                     self.rebuild_spatial_hash();
-                    diagnostics.spatial_hash_ms +=
-                        hash_started.elapsed().as_secs_f64() * 1_000.0;
+                    let rebuild_ms = hash_started.elapsed().as_secs_f64() * 1_000.0;
+                    diagnostics.spatial_hash_ms += rebuild_ms;
+                    iterative_spatial_hash_ms += rebuild_ms;
                 }
 
                 let alive = &self.alive;
@@ -3357,8 +3361,10 @@ impl ZombieCrowd {
                     }
                 }
             }
-            diagnostics.collision_ms =
-                collision_started.elapsed().as_secs_f64() * 1_000.0;
+            diagnostics.collision_ms = (collision_started.elapsed().as_secs_f64()
+                * 1_000.0
+                - iterative_spatial_hash_ms)
+                .max(0.0);
             diagnostics.parallel_execution = parallel;
         }
 
