@@ -286,7 +286,11 @@ impl BuildMenu {
     }
 
     pub fn remove_all_structures(&mut self) -> Vec<(BuildingKind, GridCell)> {
-        let removed = self.structures.iter().map(|(&cell, structure)| (structure.kind, cell)).collect();
+        let removed = self
+            .structures
+            .iter()
+            .map(|(&cell, structure)| (structure.kind, cell))
+            .collect();
         self.structures.clear();
         self.occupied_cells.clear();
         self.projectiles.clear();

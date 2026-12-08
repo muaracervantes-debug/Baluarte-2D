@@ -86,9 +86,10 @@ impl DayNightCycle {
 
     pub fn set_time_of_day_minutes(&mut self, minutes: u32) {
         let minutes = minutes % MINUTES_PER_DAY;
-        let elapsed_game_minutes = (minutes + MINUTES_PER_DAY - START_TIME_MINUTES) % MINUTES_PER_DAY;
-        self.elapsed_seconds = elapsed_game_minutes as f64 / MINUTES_PER_DAY as f64
-            * self.cycle_duration_seconds;
+        let elapsed_game_minutes =
+            (minutes + MINUTES_PER_DAY - START_TIME_MINUTES) % MINUTES_PER_DAY;
+        self.elapsed_seconds =
+            elapsed_game_minutes as f64 / MINUTES_PER_DAY as f64 * self.cycle_duration_seconds;
     }
 
     /// Current in-game time as minutes since midnight, in the range 0..1440.

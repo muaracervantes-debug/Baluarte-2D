@@ -437,10 +437,12 @@ impl App {
                 let removed = self.build_menu.remove_all_structures();
                 for (kind, anchor) in removed {
                     for cell in kind.footprint_cells(anchor) {
-                        self.zombies.set_navigation_cell_blocked(cell.x, cell.y, false);
+                        self.zombies
+                            .set_navigation_cell_blocked(cell.x, cell.y, false);
                     }
                 }
-                self.pause_menu.set_message("TODAS AS ESTRUTURAS FORAM REMOVIDAS");
+                self.pause_menu
+                    .set_message("TODAS AS ESTRUTURAS FORAM REMOVIDAS");
             }
             PauseMenuAction::ToggleFreeBuild => {
                 let enabled = !self.build_menu.free_build();
@@ -453,30 +455,47 @@ impl App {
             }
             PauseMenuAction::PlayerSpeedUp => {
                 self.player.set_speed(self.player.speed() + 20.0);
-                self.pause_menu.set_message(format!("VELOCIDADE DO PLAYER: {:.0}", self.player.speed()));
+                self.pause_menu
+                    .set_message(format!("VELOCIDADE DO PLAYER: {:.0}", self.player.speed()));
             }
             PauseMenuAction::PlayerSpeedDown => {
                 self.player.set_speed(self.player.speed() - 20.0);
-                self.pause_menu.set_message(format!("VELOCIDADE DO PLAYER: {:.0}", self.player.speed()));
+                self.pause_menu
+                    .set_message(format!("VELOCIDADE DO PLAYER: {:.0}", self.player.speed()));
             }
             PauseMenuAction::TimeSpeedUp => {
-                self.day_night.set_speed_multiplier(self.day_night.speed_multiplier() + 0.25);
-                self.pause_menu.set_message(format!("VELOCIDADE DO TEMPO: {:.2}X", self.day_night.speed_multiplier()));
+                self.day_night
+                    .set_speed_multiplier(self.day_night.speed_multiplier() + 0.25);
+                self.pause_menu.set_message(format!(
+                    "VELOCIDADE DO TEMPO: {:.2}X",
+                    self.day_night.speed_multiplier()
+                ));
             }
             PauseMenuAction::TimeSpeedDown => {
-                self.day_night.set_speed_multiplier(self.day_night.speed_multiplier() - 0.25);
-                self.pause_menu.set_message(format!("VELOCIDADE DO TEMPO: {:.2}X", self.day_night.speed_multiplier()));
+                self.day_night
+                    .set_speed_multiplier(self.day_night.speed_multiplier() - 0.25);
+                self.pause_menu.set_message(format!(
+                    "VELOCIDADE DO TEMPO: {:.2}X",
+                    self.day_night.speed_multiplier()
+                ));
             }
             PauseMenuAction::ResourcesAdd => {
-                self.resources.add(ResourceInventory { wood: 100, stone: 100, iron: 100, coal: 100 });
-                self.pause_menu.set_message("ADICIONADOS 100 DE CADA RECURSO");
+                self.resources.add(ResourceInventory {
+                    wood: 100,
+                    stone: 100,
+                    iron: 100,
+                    coal: 100,
+                });
+                self.pause_menu
+                    .set_message("ADICIONADOS 100 DE CADA RECURSO");
             }
             PauseMenuAction::ResourcesSubtract => {
                 self.resources.wood = self.resources.wood.saturating_sub(100);
                 self.resources.stone = self.resources.stone.saturating_sub(100);
                 self.resources.iron = self.resources.iron.saturating_sub(100);
                 self.resources.coal = self.resources.coal.saturating_sub(100);
-                self.pause_menu.set_message("REMOVIDOS ATE 100 DE CADA RECURSO");
+                self.pause_menu
+                    .set_message("REMOVIDOS ATE 100 DE CADA RECURSO");
             }
             PauseMenuAction::Resume => {
                 self.input.reset();
@@ -604,7 +623,10 @@ impl App {
                     // same event thread, so the recipe cannot become stale here.
                     if !self.build_menu.free_build() {
                         let spent = self.resources.try_spend(cost);
-                        debug_assert!(spent, "resources changed between recipe check and deduction");
+                        debug_assert!(
+                            spent,
+                            "resources changed between recipe check and deduction"
+                        );
                     }
                     for cell in footprint {
                         self.zombies
