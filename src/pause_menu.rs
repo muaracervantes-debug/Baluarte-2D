@@ -508,6 +508,8 @@ impl PauseMenu {
             if rect.contains(self.cursor_position) {
                 self.selected_tab = PauseTab::ALL[index];
                 self.input_focused = false;
+                self.numeric_field = None;
+                self.quantity_input.clear();
                 return PauseMenuAction::None;
             }
         }
@@ -585,6 +587,10 @@ impl PauseMenu {
     }
 
     pub fn numeric_input(&self) -> &str { &self.quantity_input }
+
+    pub fn numeric_field_selected(&self, index: usize) -> bool {
+        NumericField::for_tab(self.selected_tab).get(index).copied() == self.numeric_field
+    }
 
     pub fn numeric_field_label(&self, index: usize) -> &'static str {
         match NumericField::for_tab(self.selected_tab).get(index) {
