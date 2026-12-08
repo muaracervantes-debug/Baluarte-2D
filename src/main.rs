@@ -451,6 +451,33 @@ impl App {
                     "CONSTRUCAO GRATUITA: DESATIVADA"
                 });
             }
+            PauseMenuAction::PlayerSpeedUp => {
+                self.player.set_speed(self.player.speed() + 20.0);
+                self.pause_menu.set_message(format!("VELOCIDADE DO PLAYER: {:.0}", self.player.speed()));
+            }
+            PauseMenuAction::PlayerSpeedDown => {
+                self.player.set_speed(self.player.speed() - 20.0);
+                self.pause_menu.set_message(format!("VELOCIDADE DO PLAYER: {:.0}", self.player.speed()));
+            }
+            PauseMenuAction::TimeSpeedUp => {
+                self.day_night.set_speed_multiplier(self.day_night.speed_multiplier() + 0.25);
+                self.pause_menu.set_message(format!("VELOCIDADE DO TEMPO: {:.2}X", self.day_night.speed_multiplier()));
+            }
+            PauseMenuAction::TimeSpeedDown => {
+                self.day_night.set_speed_multiplier(self.day_night.speed_multiplier() - 0.25);
+                self.pause_menu.set_message(format!("VELOCIDADE DO TEMPO: {:.2}X", self.day_night.speed_multiplier()));
+            }
+            PauseMenuAction::ResourcesAdd => {
+                self.resources.add(ResourceInventory { wood: 100, stone: 100, iron: 100, coal: 100 });
+                self.pause_menu.set_message("ADICIONADOS 100 DE CADA RECURSO");
+            }
+            PauseMenuAction::ResourcesSubtract => {
+                self.resources.wood = self.resources.wood.saturating_sub(100);
+                self.resources.stone = self.resources.stone.saturating_sub(100);
+                self.resources.iron = self.resources.iron.saturating_sub(100);
+                self.resources.coal = self.resources.coal.saturating_sub(100);
+                self.pause_menu.set_message("REMOVIDOS ATE 100 DE CADA RECURSO");
+            }
             PauseMenuAction::Resume => {
                 self.input.reset();
                 self.simulation_accumulator = 0.0;
