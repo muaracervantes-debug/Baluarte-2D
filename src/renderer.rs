@@ -880,7 +880,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         if let Some(menu) = pause_menu {
             terrain_vertex_count = 0;
             let ui_started = capture_metrics.then(Instant::now);
-            append_pause_menu(&mut self.vertices, viewport, zombie_count, menu);
+            append_pause_menu(&mut self.vertices, viewport, zombie_count, menu, player, build_menu);
             metrics.pause_menu_drawn = true;
             metrics.ui_build_ms = elapsed_ms(ui_started);
             world_vertex_count = 0;
@@ -2160,11 +2160,32 @@ const PAUSE_RESUME_HOVER_COLOR: [f32; 4] = [0.20, 0.25, 0.31, 1.0];
 const PAUSE_INPUT_COLOR: [f32; 4] = [0.015, 0.022, 0.035, 1.0];
 const PAUSE_INPUT_BORDER_COLOR: [f32; 4] = [0.26, 0.31, 0.38, 1.0];
 
+fn append_numeric_setting(
+    vertices: &mut Vec<Vertex>,
+    viewport: Vec2,
+    menu: &PauseMenu,
+    index: usize,
+    label: &str,
+    current_value: &str,
+    scale: f32,
+) {
+    let rect = menu.numeric_field_rect(viewport, index);
+    append_centered_text(vertices, viewport, rect.left - 112.0 * scale, rect.top + 13.0 * scale, label, 1.25 * scale, PAUSE_TEXT_COLOR);
+    let selected = menu.numeric_field_selected(index);
+    append_screen_rect(vertices, viewport, rect, if selected || rect.contains(menu.cursor_position()) { PAUSE_ACCENT_COLOR } else { PAUSE_INPUT_BORDER_COLOR });
+    let inner = UiRect { left: rect.left + 2.0 * scale, top: rect.top + 2.0 * scale, width: rect.width - 4.0 * scale, height: rect.height - 4.0 * scale };
+    append_screen_rect(vertices, viewport, inner, PAUSE_INPUT_COLOR);
+    let value = if selected && !menu.numeric_input().is_empty() { menu.numeric_input() } else { current_value };
+    append_centered_text(vertices, viewport, rect.center_x(), rect.top + 11.0 * scale, value, 1.7 * scale, PAUSE_TEXT_COLOR);
+}
+
 fn append_pause_menu(
     vertices: &mut Vec<Vertex>,
     viewport: Vec2,
     zombie_count: usize,
     menu: &PauseMenu,
+    player: &Player,
+    build_menu: &BuildMenu,
 ) {
     let layout = menu.layout(viewport);
     let scale = layout.scale;
@@ -2317,62 +2338,20 @@ fn append_pause_menu(
             );
         }
         PauseTab::Player => {
-            append_centered_text(
-                vertices,
-                viewport,
-                center,
-                layout.count_y,
-                "PLAYER",
-                2.5 * scale,
-                PAUSE_TEXT_COLOR,
-            );
-            append_centered_text(
-                vertices,
-                viewport,
-                center,
-                layout.input_label_y,
-                "VELOCIDADE: SETAS ESQUERDA/DIREITA",
-                1.6 * scale,
-                PAUSE_MUTED_TEXT_COLOR,
-            );
-            append_centered_text(
-                vertices,
-                viewport,
-                center,
-                layout.message_y,
-                "CONFIGURACOES EM IMPLEMENTACAO",
-                1.8 * scale,
-                PAUSE_MUTED_TEXT_COLOR,
-            );
+            append_centered_text(vertices, viewport, center, layout.count_y, "PLAYER", 2.5 * scale, PAUSE_TEXT_COLOR);
+            append_numeric_setting(vertices, viewport, menu, 0, "VIDA DO PLAYER", &player.health().to_string(), scale);
+            append_numeric_setting(vertices, viewport, menu, 1, "VELOCIDADE", &format!("{:.0}", player.speed()), scale);
+            append_centered_text(vertices, viewport, center, layout.message_y, if menu.message().is_empty() { "SELECIONE UM CAMPO, DIGITE O VALOR E PRESSIONE ENTER" } else { menu.message() }, 1.35 * scale, PAUSE_MUTED_TEXT_COLOR);
         }
         PauseTab::Structures => {
-            append_centered_text(
-                vertices,
-                viewport,
-                center,
-                layout.count_y,
-                "ESTRUTURAS",
-                2.5 * scale,
-                PAUSE_TEXT_COLOR,
-            );
-            append_centered_text(
-                vertices,
-                viewport,
-                center,
-                layout.input_label_y,
-                "R: REMOVER TODAS  |  F: CONSTRUCAO GRATUITA",
-                1.6 * scale,
-                PAUSE_MUTED_TEXT_COLOR,
-            );
-            append_centered_text(
-                vertices,
-                viewport,
-                center,
-                layout.message_y,
-                "R e F funcionam enquanto esta aba estiver selecionada.",
-                1.45 * scale,
-                PAUSE_MUTED_TEXT_COLOR,
-            );
+            append_centered_text(vertices, viewport, center, layout.count_y, "ESTRUTURAS", 2.5 * scale, PAUSE_TEXT_COLOR);
+            append_numeric_setting(vertices, viewport, menu, 0, "VIDA DO MURO", &build_menu.structure_health(BuildingKind::Wall).to_string(), scale);
+            append_numeric_setting(vertices, viewport, menu, 1, "VIDA DA TORRETA", &build_menu.structure_health(BuildingKind::Turret).to_string(), scale);
+            append_numeric_setting(vertices, viewport, menu, 2, "VIDA DO ALARME", &build_menu.structure_health(BuildingKind::Alarm).to_string(), scale);
+            append_numeric_setting(vertices, viewport, menu, 3, "VIDA DA MINERADORA", &build_menu.structure_health(BuildingKind::Mineradora).to_string(), scale);
+            append_numeric_setting(vertices, viewport, menu, 4, "DANO DA TORRETA", &build_menu.turret_damage().to_string(), scale);
+            append_numeric_setting(vertices, viewport, menu, 5, "ATAQUES/SEGUNDO", &format!("{:.1}", build_menu.turret_attacks_per_second()), scale);
+            append_centered_text(vertices, viewport, center, layout.message_y, if menu.message().is_empty() { "R: REMOVER TODAS | F: CONSTRUCAO GRATUITA" } else { menu.message() }, 1.25 * scale, PAUSE_MUTED_TEXT_COLOR);
         }
         PauseTab::Time => {
             append_centered_text(
