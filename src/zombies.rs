@@ -1989,6 +1989,38 @@ impl ZombieCrowd {
         self.rebuild_spatial_hash();
     }
 
+    /// Places living debug zombies in a deterministic square grid.
+    /// Unlike spawn placement, this intentionally permits overlapping hitboxes.
+    pub fn arrange_debug_zombies(&mut self, center: Vec2, spacing_world: f32) {
+        if self.is_empty() {
+            return;
+        }
+        let spacing = spacing_world.max(0.0);
+        let columns = (self.alive_count as f64).sqrt().ceil() as usize;
+        let rows = self.alive_count.div_ceil(columns);
+        let half_width = columns.saturating_sub(1) as f32 * 0.5;
+        let half_height = rows.saturating_sub(1) as f32 * 0.5;
+        let mut living_index = 0usize;
+        for index in 0..self.positions.len() {
+            if self.alive[index] == 0 {
+                continue;
+            }
+            let column = (living_index % columns) as f32;
+            let row = (living_index / columns) as f32;
+            let position = center
+                + Vec2::new(
+                    (column - half_width) * spacing,
+                    (row - half_height) * spacing,
+                );
+            self.positions[index] = position;
+            self.previous_positions[index] = position;
+            self.velocities[index] = Vec2::ZERO;
+            self.next_velocities[index] = Vec2::ZERO;
+            living_index += 1;
+        }
+        self.rebuild_spatial_hash();
+    }
+
     /// Places every living debug zombie at exactly the same point.
     /// Intended for controlled crowd-behavior stress tests.
     pub fn stack_debug_zombies(&mut self, position: Vec2) {
