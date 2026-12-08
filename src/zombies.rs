@@ -3203,6 +3203,29 @@ impl ZombieCrowd {
         self.last_diagnostics = diagnostics;
     }
 
+    /// Applies a deterministic external push, then runs the isolated collision
+    /// phase. This is a benchmark-only pressure source: it does not use steering,
+    /// target selection, pathfinding, or movement AI.
+    pub fn benchmark_collision_pressure_step(
+        &mut self,
+        direction: Vec2,
+        speed: f32,
+        delta_seconds: f32,
+    ) -> ZombieFrameDiagnostics {
+        let displacement = direction.normalize_or_zero() * speed.max(0.0) * delta_seconds.max(0.0);
+        for index in 0..self.positions.len() {
+            if self.alive[index] == 0 {
+                continue;
+            }
+            self.previous_positions[index] = self.positions[index];
+            let candidate = self.positions[index] + displacement;
+            if self.navigation.is_walkable(NavCell::from_world(candidate)) {
+                self.positions[index] = candidate;
+            }
+        }
+        self.benchmark_collision_only_step(delta_seconds)
+    }
+
     /// Runs only the collision broad/narrow phase and positional solver.
     ///
     /// This benchmark entry point deliberately skips steering, navigation,
