@@ -555,6 +555,7 @@ impl PauseMenu {
             for (index, field) in layout.zombie_stat_fields.iter().enumerate() {
                 if field.contains(self.cursor_position) {
                     self.input_focused = false;
+                    self.zombie_stat_inputs[index].clear();
                     self.numeric_field_focused = Some(index);
                     return PauseMenuAction::None;
                 }
@@ -660,6 +661,29 @@ fn key_to_digit(key: KeyCode) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn zombie_stat_fields_accept_numeric_values_and_emit_the_matching_actions() {
+        let viewport = Vec2::new(1280.0, 720.0);
+        let mut menu = PauseMenu::default();
+        menu.toggle();
+        let layout = menu.layout(viewport);
+        let cases = [
+            (0, [KeyCode::Digit1, KeyCode::Digit5], PauseMenuAction::SetZombieForce(15)),
+            (1, [KeyCode::Digit1, KeyCode::Digit0], PauseMenuAction::SetZombieDisplacement(10)),
+            (2, [KeyCode::Digit8, KeyCode::Digit0], PauseMenuAction::SetZombieLife(80)),
+        ];
+        for (index, keys, expected) in cases {
+            menu.set_cursor_position(Vec2::new(
+                layout.zombie_stat_fields[index].center_x(),
+                layout.zombie_stat_fields[index].top + 10.0,
+            ));
+            assert_eq!(menu.handle_mouse_click(viewport), PauseMenuAction::None);
+            for key in keys { menu.handle_key(key, true); }
+            assert_eq!(menu.handle_key(KeyCode::Enter, true), expected);
+        }
+    }
 
     #[test]
     fn menu_starts_closed_and_escape_toggle_state_is_consistent() {
