@@ -1192,22 +1192,34 @@ impl ZombieCrowd {
         self.alive_count == 0
     }
 
-    pub fn zombie_force(&self) -> u16 { self.zombie_force.max(1) }
+    pub fn zombie_force(&self) -> u16 {
+        self.zombie_force.max(1)
+    }
 
     /// Displacement is expressed in tenths of a block per second: 10 = 1 block/s.
-    pub fn zombie_displacement(&self) -> u16 { self.zombie_displacement.max(26) }
+    pub fn zombie_displacement(&self) -> u16 {
+        self.zombie_displacement.max(26)
+    }
 
-    pub fn zombie_max_health(&self) -> u16 { self.zombie_max_health.max(20) }
+    pub fn zombie_max_health(&self) -> u16 {
+        self.zombie_max_health.max(20)
+    }
 
-    pub fn set_zombie_force(&mut self, value: u16) { self.zombie_force = value.max(1); }
+    pub fn set_zombie_force(&mut self, value: u16) {
+        self.zombie_force = value.max(1);
+    }
 
-    pub fn set_zombie_displacement(&mut self, value: u16) { self.zombie_displacement = value.max(1); }
+    pub fn set_zombie_displacement(&mut self, value: u16) {
+        self.zombie_displacement = value.max(1);
+    }
 
     pub fn set_zombie_max_health(&mut self, value: u16) {
         self.zombie_max_health = value.max(1);
         let health = self.zombie_max_health;
         for (current, alive) in self.zombie_health.iter_mut().zip(&self.alive) {
-            if *alive != 0 { *current = health; }
+            if *alive != 0 {
+                *current = health;
+            }
         }
     }
 
@@ -1518,7 +1530,11 @@ impl ZombieCrowd {
     /// Applies damage to the closest zombie intersected by a projectile.
     /// Returns the impact position even when the zombie survives.
     pub fn damage_zombie_intersecting_segment(
-        &mut self, start: Vec2, end: Vec2, hit_radius: f32, damage: u16,
+        &mut self,
+        start: Vec2,
+        end: Vec2,
+        hit_radius: f32,
+        damage: u16,
     ) -> Option<Vec2> {
         let radius = hit_radius.max(0.0);
         let padding = Vec2::splat(radius);
@@ -1530,16 +1546,27 @@ impl ZombieCrowd {
         let mut hit: Option<(usize, f32)> = None;
         for cell_y in min_cell.y..=max_cell.y {
             for cell_x in min_cell.x..=max_cell.x {
-                let Some(bucket) = self.spatial_buckets.get(&NavCell { x: cell_x, y: cell_y }) else { continue; };
+                let Some(bucket) = self.spatial_buckets.get(&NavCell {
+                    x: cell_x,
+                    y: cell_y,
+                }) else {
+                    continue;
+                };
                 for &index in bucket {
-                    if self.alive[index] == 0 { continue; }
+                    if self.alive[index] == 0 {
+                        continue;
+                    }
                     let position = self.positions[index];
                     let t = if segment_length_squared > 0.0001 {
                         ((position - start).dot(segment) / segment_length_squared).clamp(0.0, 1.0)
-                    } else { 0.0 };
+                    } else {
+                        0.0
+                    };
                     let closest = start + segment * t;
                     let distance_squared = position.distance_squared(closest);
-                    if distance_squared <= radius_squared && hit.is_none_or(|(_, best)| distance_squared < best) {
+                    if distance_squared <= radius_squared
+                        && hit.is_none_or(|(_, best)| distance_squared < best)
+                    {
                         hit = Some((index, distance_squared));
                     }
                 }
@@ -1548,7 +1575,11 @@ impl ZombieCrowd {
         let (index, _) = hit?;
         let position = self.positions[index];
         self.zombie_health[index] = self.zombie_health[index].saturating_sub(damage.max(1));
-        if self.zombie_health[index] == 0 { Some(self.mark_zombie_dead(index)) } else { Some(position) }
+        if self.zombie_health[index] == 0 {
+            Some(self.mark_zombie_dead(index))
+        } else {
+            Some(position)
+        }
     }
 
     fn mark_zombie_dead(&mut self, index: usize) -> Vec2 {

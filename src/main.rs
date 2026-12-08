@@ -435,15 +435,18 @@ impl App {
             PauseMenuAction::None => {}
             PauseMenuAction::SetZombieForce(value) => {
                 self.zombies.set_zombie_force(value);
-                self.pause_menu.set_message(format!("FORCA DOS ZUMBIS: {value}"));
+                self.pause_menu
+                    .set_message(format!("FORCA DOS ZUMBIS: {value}"));
             }
             PauseMenuAction::SetZombieDisplacement(value) => {
                 self.zombies.set_zombie_displacement(value);
-                self.pause_menu.set_message(format!("DESLOCAMENTO DOS ZUMBIS: {value}"));
+                self.pause_menu
+                    .set_message(format!("DESLOCAMENTO DOS ZUMBIS: {value}"));
             }
             PauseMenuAction::SetZombieLife(value) => {
                 self.zombies.set_zombie_max_health(value);
-                self.pause_menu.set_message(format!("VIDA DOS ZUMBIS: {value}"));
+                self.pause_menu
+                    .set_message(format!("VIDA DOS ZUMBIS: {value}"));
             }
             PauseMenuAction::RemoveAllStructures => {
                 let removed = self.build_menu.remove_all_structures();

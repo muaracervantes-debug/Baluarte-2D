@@ -2306,7 +2306,10 @@ fn append_pause_menu(
                 ("FORCA (DANO)", "1"),
                 ("DESLOCAMENTO (10 = 1 BLOCO/S)", "26"),
                 ("VIDA", "20"),
-            ].iter().enumerate() {
+            ]
+            .iter()
+            .enumerate()
+            {
                 let field = layout.zombie_stat_fields[index];
                 append_centered_text(
                     vertices,

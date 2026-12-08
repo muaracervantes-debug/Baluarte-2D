@@ -290,7 +290,10 @@ impl PauseMenu {
     }
 
     pub fn zombie_stat_input(&self, index: usize) -> &str {
-        self.zombie_stat_inputs.get(index).map(String::as_str).unwrap_or("")
+        self.zombie_stat_inputs
+            .get(index)
+            .map(String::as_str)
+            .unwrap_or("")
     }
 
     pub fn numeric_field_focused(&self, index: usize) -> bool {
