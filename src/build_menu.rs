@@ -471,8 +471,7 @@ impl BuildMenu {
             for cell in structure.kind.footprint_cells(anchor) {
                 for face in 0..4 {
                     damage = damage.saturating_add(
-                        (zombies.zombie_attackers_on_face(cell.x, cell.y, face) as u16)
-                            .saturating_mul(zombies.zombie_force()),
+                        zombies.zombie_attack_damage_on_face(cell.x, cell.y, face),
                     );
                 }
             }
