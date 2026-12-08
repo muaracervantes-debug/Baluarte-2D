@@ -2365,7 +2365,6 @@ impl ZombieCrowd {
             self.portal_flow_fields.clear();
         }
 
-        let zombie_displacements = &self.zombie_displacements;
         let tick = self.simulation_tick;
         self.simulation_tick = self.simulation_tick.wrapping_add(1);
 
@@ -2541,6 +2540,7 @@ impl ZombieCrowd {
         diagnostics.parallel_execution = parallel;
         let behavior_config = self.behavior_config;
         let aggregate_uic_grid = &self.aggregate_uic_grid;
+        let zombie_displacements = &self.zombie_displacements;
         let positions = &self.positions;
         let velocities = &self.velocities;
         let alive = &self.alive;
