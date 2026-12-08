@@ -904,6 +904,11 @@ pub struct ZombieFrameDiagnostics {
     pub spatial_hash_ms: f64,
     pub steering_ms: f64,
     pub integration_ms: f64,
+    /// Neighbor lookup and geometric contact detection; excludes hash rebuilds.
+    pub collision_narrow_phase_ms: f64,
+    /// Positional correction calculation and application; excludes contact detection.
+    pub collision_resolution_ms: f64,
+    /// Compatibility aggregate: narrow phase + positional resolution.
     pub collision_ms: f64,
     pub stuck_detection_ms: f64,
     pub sleeping_zombies: usize,
@@ -1180,6 +1185,8 @@ pub struct ZombieCrowd {
     previous_positions: Vec<Vec2>,
     velocities: Vec<Vec2>,
     next_velocities: Vec<Vec2>,
+    // Reused per-zombie nearest-contact scratch, populated by the isolated benchmark.
+    collision_contacts: Vec<[(f32, usize); MAX_BEHAVIOR_NEIGHBORS]>,
     // Low-pass state for the experimental soft-separation response.
     separation_memory: Vec<Vec2>,
     // Consecutive congestion ticks and next scheduled wake tick for experimental sleeping.
@@ -1986,6 +1993,38 @@ impl ZombieCrowd {
             living_index += 1;
         }
 
+        self.rebuild_spatial_hash();
+    }
+
+    /// Places living debug zombies in a deterministic square grid.
+    /// Unlike spawn placement, this intentionally permits overlapping hitboxes.
+    pub fn arrange_debug_zombies(&mut self, center: Vec2, spacing_world: f32) {
+        if self.is_empty() {
+            return;
+        }
+        let spacing = spacing_world.max(0.0);
+        let columns = (self.alive_count as f64).sqrt().ceil() as usize;
+        let rows = self.alive_count.div_ceil(columns);
+        let half_width = columns.saturating_sub(1) as f32 * 0.5;
+        let half_height = rows.saturating_sub(1) as f32 * 0.5;
+        let mut living_index = 0usize;
+        for index in 0..self.positions.len() {
+            if self.alive[index] == 0 {
+                continue;
+            }
+            let column = (living_index % columns) as f32;
+            let row = (living_index / columns) as f32;
+            let position = center
+                + Vec2::new(
+                    (column - half_width) * spacing,
+                    (row - half_height) * spacing,
+                );
+            self.positions[index] = position;
+            self.previous_positions[index] = position;
+            self.velocities[index] = Vec2::ZERO;
+            self.next_velocities[index] = Vec2::ZERO;
+            living_index += 1;
+        }
         self.rebuild_spatial_hash();
     }
 
@@ -3072,6 +3111,7 @@ impl ZombieCrowd {
                 // Reborrow navigation after rebuilding the spatial hash; the previous
                 // borrow was used by movement integration above.
                 let navigation = &self.navigation;
+                let contact_sets = &self.collision_contacts;
                 if parallel {
                     let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
                     self.next_velocities[..zombie_count]
@@ -3169,6 +3209,229 @@ impl ZombieCrowd {
         diagnostics.navigation_revision = self.navigation.revision;
         diagnostics.total_update_ms = update_started.elapsed().as_secs_f64() * 1_000.0;
         self.last_diagnostics = diagnostics;
+    }
+
+    /// Applies a deterministic external push, then runs the isolated collision
+    /// phase. This is a benchmark-only pressure source: it does not use steering,
+    /// target selection, pathfinding, or movement AI.
+    pub fn benchmark_collision_pressure_step(
+        &mut self,
+        direction: Vec2,
+        speed: f32,
+        delta_seconds: f32,
+    ) -> ZombieFrameDiagnostics {
+        let displacement = direction.normalize_or_zero() * speed.max(0.0) * delta_seconds.max(0.0);
+        for index in 0..self.positions.len() {
+            if self.alive[index] == 0 {
+                continue;
+            }
+            self.previous_positions[index] = self.positions[index];
+            let candidate = self.positions[index] + displacement;
+            if self.navigation.is_walkable(NavCell::from_world(candidate)) {
+                self.positions[index] = candidate;
+            }
+        }
+        self.benchmark_collision_only_step(delta_seconds)
+    }
+
+    /// Runs only the collision broad/narrow phase and positional solver.
+    ///
+    /// This benchmark entry point deliberately skips steering, navigation,
+    /// movement integration, stuck detection, and rendering. Every living
+    /// zombie is eligible for collision work on every call, so results do not
+    /// depend on the production distance-LOD schedule.
+    pub fn benchmark_collision_only_step(&mut self, delta_seconds: f32) -> ZombieFrameDiagnostics {
+        let update_started = Instant::now();
+        let zombie_count = self.positions.len();
+        let mut diagnostics = ZombieFrameDiagnostics::default();
+        if zombie_count == 0 || delta_seconds <= 0.0 {
+            self.last_diagnostics = diagnostics;
+            return diagnostics;
+        }
+
+        self.collision_due
+            .iter_mut()
+            .zip(self.alive.iter())
+            .for_each(|(due, &alive)| *due = u8::from(alive != 0));
+
+        let spatial_started = Instant::now();
+        self.rebuild_spatial_hash();
+        diagnostics.spatial_hash_ms =
+            spatial_started.elapsed().as_secs_f64() * 1_000.0;
+
+        let config = self.behavior_config;
+        if config.collision_enabled {
+            let collision_started = Instant::now();
+            // Hash rebuilds are timed separately; subtract iterative rebuild time
+            // from the collision phase so the reported phases never overlap.
+            let mut iterative_spatial_hash_ms = 0.0_f64;
+            let pbd_solver = matches!(
+                config.solver,
+                CrowdSolver::Pbd | CrowdSolver::PbdSph | CrowdSolver::HardBody
+            );
+            let iterations = if config.solver == CrowdSolver::HardBody {
+                8
+            } else if pbd_solver {
+                config.pbd_iterations
+            } else {
+                1
+            };
+            let parallel = zombie_count >= self.parallel_min_zombies();
+
+            for iteration in 0..iterations {
+                if iteration > 0 {
+                    let hash_started = Instant::now();
+                    self.rebuild_spatial_hash();
+                    let rebuild_ms = hash_started.elapsed().as_secs_f64() * 1_000.0;
+                    diagnostics.spatial_hash_ms += rebuild_ms;
+                    iterative_spatial_hash_ms += rebuild_ms;
+                }
+
+                self.collision_contacts.resize(
+                    zombie_count,
+                    [(f32::MAX, usize::MAX); MAX_BEHAVIOR_NEIGHBORS],
+                );
+                let alive = &self.alive;
+                let positions = &self.positions;
+                let buckets = &self.spatial_buckets;
+                let narrow_started = Instant::now();
+                if parallel {
+                    let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
+                    self.collision_contacts[..zombie_count]
+                        .par_chunks_mut(chunk_size)
+                        .enumerate()
+                        .for_each(|(chunk_index, contact_chunk)| {
+                            let start = chunk_index * chunk_size;
+                            for (offset, contacts) in contact_chunk.iter_mut().enumerate() {
+                                let index = start + offset;
+                                *contacts = if alive[index] != 0 {
+                                    Self::collision_contacts_from(
+                                        positions, buckets, index, positions[index], config,
+                                    )
+                                } else {
+                                    [(f32::MAX, usize::MAX); MAX_BEHAVIOR_NEIGHBORS]
+                                };
+                            }
+                        });
+                } else {
+                    for index in 0..zombie_count {
+                        self.collision_contacts[index] = if self.alive[index] != 0 {
+                            Self::collision_contacts_from(
+                                &self.positions,
+                                &self.spatial_buckets,
+                                index,
+                                self.positions[index],
+                                config,
+                            )
+                        } else {
+                            [(f32::MAX, usize::MAX); MAX_BEHAVIOR_NEIGHBORS]
+                        };
+                    }
+                }
+                diagnostics.collision_narrow_phase_ms +=
+                    narrow_started.elapsed().as_secs_f64() * 1_000.0;
+
+                let resolution_started = Instant::now();
+                let navigation = &self.navigation;
+                if parallel {
+                    let chunk_size = zombie_count.div_ceil(rayon::current_num_threads());
+                    self.next_velocities[..zombie_count]
+                        .par_chunks_mut(chunk_size)
+                        .enumerate()
+                        .for_each(|(chunk_index, corrections)| {
+                            let start = chunk_index * chunk_size;
+                            for (offset, correction) in corrections.iter_mut().enumerate() {
+                                let index = start + offset;
+                                *correction = if alive[index] != 0 {
+                                    Self::collision_resolution_from(
+                                        positions,
+                                        index,
+                                        positions[index],
+                                        &contact_sets[index],
+                                        config,
+                                    )
+                                } else {
+                                    Vec2::ZERO
+                                };
+                            }
+                        });
+                    self.positions[..zombie_count]
+                        .par_iter_mut()
+                        .zip(self.next_velocities[..zombie_count].par_iter())
+                        .zip(self.alive[..zombie_count].par_iter())
+                        .for_each(|((position, correction), &is_alive)| {
+                            if is_alive == 0 {
+                                return;
+                            }
+                            let candidate = *position + *correction;
+                            if navigation.is_walkable(NavCell::from_world(candidate)) {
+                                *position = candidate;
+                            }
+                        });
+                } else {
+                    for index in 0..zombie_count {
+                        self.next_velocities[index] = if self.alive[index] != 0 {
+                            Self::collision_resolution_from(
+                                &self.positions,
+                                index,
+                                self.positions[index],
+                                &contact_sets[index],
+                                config,
+                            )
+                        } else {
+                            Vec2::ZERO
+                        };
+                    }
+                    for index in 0..zombie_count {
+                        if self.alive[index] == 0 {
+                            continue;
+                        }
+                        let candidate = self.positions[index] + self.next_velocities[index];
+                        if self.navigation.is_walkable(NavCell::from_world(candidate)) {
+                            self.positions[index] = candidate;
+                        }
+                    }
+                }
+                diagnostics.collision_resolution_ms +=
+                    resolution_started.elapsed().as_secs_f64() * 1_000.0;
+            }
+
+            if pbd_solver {
+                if parallel {
+                    self.positions[..zombie_count]
+                        .par_iter()
+                        .zip(self.previous_positions[..zombie_count].par_iter())
+                        .zip(self.velocities[..zombie_count].par_iter_mut())
+                        .zip(self.alive[..zombie_count].par_iter())
+                        .for_each(|(((position, previous), velocity), &is_alive)| {
+                            if is_alive != 0 {
+                                *velocity = (*position - *previous) / delta_seconds;
+                            }
+                        });
+                } else {
+                    for index in 0..zombie_count {
+                        if self.alive[index] != 0 {
+                            self.velocities[index] =
+                                (self.positions[index] - self.previous_positions[index]) / delta_seconds;
+                        }
+                    }
+                }
+            }
+            diagnostics.collision_ms = diagnostics.collision_narrow_phase_ms
+                + diagnostics.collision_resolution_ms;
+            // Retain the outer timer as a sanity check for unclassified overhead.
+            let _collision_wall_ms = (collision_started.elapsed().as_secs_f64() * 1_000.0
+                - iterative_spatial_hash_ms)
+                .max(0.0);
+            diagnostics.parallel_execution = parallel;
+        }
+
+        diagnostics.zombie_count = self.alive_count;
+        diagnostics.horde_count = self.alive_count.div_ceil(HORDE_MAX_SIZE);
+        diagnostics.spatial_bucket_count = self.spatial_buckets.len();
+        diagnostics.total_update_ms = update_started.elapsed().as_secs_f64() * 1_000.0;
+        self.last_diagnostics = diagnostics;
+        diagnostics
     }
 
     fn update_interval(distance_squared: f32) -> u64 {
@@ -4061,13 +4324,13 @@ impl ZombieCrowd {
         (preferred_velocity + avoidance * ZOMBIE_SPEED).clamp_length_max(ZOMBIE_SPEED)
     }
 
-    fn collision_correction_from(
+    fn collision_contacts_from(
         positions: &[Vec2],
         spatial_buckets: &HashMap<NavCell, Vec<usize>>,
         index: usize,
         position: Vec2,
         config: CrowdBehaviorConfig,
-    ) -> Vec2 {
+    ) -> [(f32, usize); MAX_BEHAVIOR_NEIGHBORS] {
         let cell = Self::spatial_cell(position);
         let minimum_distance_squared = config.collision_diameter * config.collision_diameter;
         let neighbor_limit = if config.solver == CrowdSolver::HardBody {
@@ -4119,9 +4382,23 @@ impl ZombieCrowd {
                 }
             }
         }
+        nearest
+    }
 
+    fn collision_resolution_from(
+        positions: &[Vec2],
+        index: usize,
+        position: Vec2,
+        contacts: &[(f32, usize); MAX_BEHAVIOR_NEIGHBORS],
+        config: CrowdBehaviorConfig,
+    ) -> Vec2 {
+        let neighbor_limit = if config.solver == CrowdSolver::HardBody {
+            MAX_BEHAVIOR_NEIGHBORS
+        } else {
+            config.max_collision_neighbors.min(MAX_BEHAVIOR_NEIGHBORS)
+        };
         let mut correction = Vec2::ZERO;
-        for (distance_squared, other_index) in nearest.into_iter().take(neighbor_limit) {
+        for (distance_squared, other_index) in contacts.iter().copied().take(neighbor_limit) {
             if other_index == usize::MAX {
                 continue;
             }
@@ -4140,6 +4417,20 @@ impl ZombieCrowd {
         } else {
             correction
         }
+    }
+
+    // Production keeps the same single-call semantics; the benchmark calls the
+    // two phases separately so their CPU costs can be timed without overlap.
+    fn collision_correction_from(
+        positions: &[Vec2],
+        spatial_buckets: &HashMap<NavCell, Vec<usize>>,
+        index: usize,
+        position: Vec2,
+        config: CrowdBehaviorConfig,
+    ) -> Vec2 {
+        let contacts =
+            Self::collision_contacts_from(positions, spatial_buckets, index, position, config);
+        Self::collision_resolution_from(positions, index, position, &contacts, config)
     }
 
     fn spatial_cell(position: Vec2) -> NavCell {

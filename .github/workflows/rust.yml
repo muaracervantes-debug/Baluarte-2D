@@ -46,6 +46,8 @@ jobs:
         run: cargo test --all-targets
       - name: Smoke-test independent crowd behavior benchmark
         run: cargo run --release --bin crowd_behavior_benchmark -- --quick --zombies 1000 --output target/crowd-behavior-smoke.json
+      - name: Smoke-test isolated collision supertest
+        run: cargo run --release --bin definitive_collision_supertest -- --zombies 200 --warmup-seconds 1 --measure-seconds 2 --repetitions 1 --scenario compact --output target/collision-supertest-smoke.json
 
   build-windows:
     runs-on: windows-latest
@@ -55,7 +57,7 @@ jobs:
       - name: Build Windows executable
         env:
           BALUARTE_GIT_COMMIT: ${{ github.sha }}
-        run: cargo build --release --bin baluarte-2d --bin crowd_behavior_benchmark
+        run: cargo build --release --bin baluarte-2d --bin crowd_behavior_benchmark --bin definitive_collision_supertest
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:

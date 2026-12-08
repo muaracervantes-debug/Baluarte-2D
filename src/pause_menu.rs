@@ -133,7 +133,7 @@ impl NumericField {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PauseMenuAction {
     None,
     Resume,
@@ -197,8 +197,7 @@ pub struct UiRect {
 
 impl UiRect {
     pub fn contains(self, point: Vec2) -> bool {
-        point.x >= self.left
-            && point.x <= self.left + self.width
+        point.x >= self.left            && point.x <= self.left + self.width
             && point.y >= self.top
             && point.y <= self.top + self.height
     }
@@ -397,8 +396,7 @@ impl PauseMenu {
                 (PauseTab::Time, KeyCode::ArrowRight | KeyCode::Equal | KeyCode::NumpadAdd) => {
                     return PauseMenuAction::TimeSpeedUp
                 }
-                (PauseTab::Time, KeyCode::ArrowLeft | KeyCode::Minus | KeyCode::NumpadSubtract) => {
-                    return PauseMenuAction::TimeSpeedDown
+                (PauseTab::Time, KeyCode::ArrowLeft | KeyCode::Minus | KeyCode::NumpadSubtract) => {                    return PauseMenuAction::TimeSpeedDown
                 }
                 (PauseTab::Resources, KeyCode::KeyU) => return PauseMenuAction::ResourcesAdd,
                 (PauseTab::Resources, KeyCode::KeyJ) => return PauseMenuAction::ResourcesSubtract,
@@ -597,8 +595,7 @@ impl PauseMenu {
         };
         let start_y =
             layout.content.top + if row_count > 2.0 { 116.0 } else { 170.0 } * layout.scale;
-        UiRect {
-            left: layout.content.left + 390.0 * layout.scale,
+        UiRect {            left: layout.content.left + 390.0 * layout.scale,
             top: start_y + index as f32 * row_height * layout.scale,
             width: 190.0 * layout.scale,
             height: 38.0 * layout.scale,
@@ -797,8 +794,7 @@ mod tests {
     }
 
     #[test]
-    fn input_overflow_is_reported_and_cannot_spawn_a_truncated_quantity() {
-        let mut menu = PauseMenu::default();
+    fn input_overflow_is_reported_and_cannot_spawn_a_truncated_quantity() {        let mut menu = PauseMenu::default();
         menu.toggle();
 
         for _ in 0..=MAX_INPUT_DIGITS {
