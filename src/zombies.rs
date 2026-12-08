@@ -65,8 +65,8 @@ pub enum SeparationMode {
     Disabled,
 }
 
-/// Experimental crowd solvers used only by the independent behavior benchmark.
-/// The production default remains the original steering + positional correction.
+/// Runtime crowd solver selected by the game configuration or behavior benchmark.
+/// Steering is the production default; the other variants are selectable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CrowdSolver {
