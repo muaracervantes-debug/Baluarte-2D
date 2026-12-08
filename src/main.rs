@@ -465,23 +465,32 @@ impl App {
             }
             PauseMenuAction::SetPlayerHealth(value) => {
                 self.player.set_health(value);
-                self.pause_menu.set_message(format!("VIDA DO PLAYER: {}", self.player.health()));
+                self.pause_menu
+                    .set_message(format!("VIDA DO PLAYER: {}", self.player.health()));
             }
             PauseMenuAction::SetPlayerSpeed(value) => {
                 self.player.set_speed(value);
-                self.pause_menu.set_message(format!("VELOCIDADE DO PLAYER: {:.0}", self.player.speed()));
+                self.pause_menu
+                    .set_message(format!("VELOCIDADE DO PLAYER: {:.0}", self.player.speed()));
             }
             PauseMenuAction::SetStructureHealth(kind, value) => {
                 self.build_menu.set_structure_health(kind, value);
-                self.pause_menu.set_message(format!("VIDA DE {}: {}", kind.label(), value));
+                self.pause_menu
+                    .set_message(format!("VIDA DE {}: {}", kind.label(), value));
             }
             PauseMenuAction::SetTurretDamage(value) => {
                 self.build_menu.set_turret_damage(value);
-                self.pause_menu.set_message(format!("DANO DA TORRETA: {}", self.build_menu.turret_damage()));
+                self.pause_menu.set_message(format!(
+                    "DANO DA TORRETA: {}",
+                    self.build_menu.turret_damage()
+                ));
             }
             PauseMenuAction::SetTurretRate(value) => {
                 self.build_menu.set_turret_attacks_per_second(value);
-                self.pause_menu.set_message(format!("ATAQUES DA TORRETA/SEGUNDO: {:.1}", self.build_menu.turret_attacks_per_second()));
+                self.pause_menu.set_message(format!(
+                    "ATAQUES DA TORRETA/SEGUNDO: {:.1}",
+                    self.build_menu.turret_attacks_per_second()
+                ));
             }
             PauseMenuAction::TimeSpeedUp => {
                 self.day_night

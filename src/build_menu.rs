@@ -451,7 +451,10 @@ impl BuildMenu {
         for cell in kind.footprint_cells(anchor) {
             self.occupied_cells.insert(cell, anchor);
         }
-        self.structures.insert(anchor, PlacedStructure::new(kind, self.structure_health(kind)));
+        self.structures.insert(
+            anchor,
+            PlacedStructure::new(kind, self.structure_health(kind)),
+        );
         true
     }
 

@@ -1,6 +1,9 @@
 //! Pause overlay and numeric zombie-spawn controls.
 
-use crate::{build_menu::BuildingKind, zombies::{CrowdSolver, SeparationMode}};
+use crate::{
+    build_menu::BuildingKind,
+    zombies::{CrowdSolver, SeparationMode},
+};
 use glam::Vec2;
 use winit::keyboard::KeyCode;
 
@@ -118,8 +121,12 @@ impl NumericField {
         match tab {
             PauseTab::Player => &[Self::PlayerHealth, Self::PlayerSpeed],
             PauseTab::Structures => &[
-                Self::WallHealth, Self::TurretHealth, Self::AlarmHealth,
-                Self::MineradoraHealth, Self::TurretDamage, Self::TurretRate,
+                Self::WallHealth,
+                Self::TurretHealth,
+                Self::AlarmHealth,
+                Self::MineradoraHealth,
+                Self::TurretDamage,
+                Self::TurretRate,
             ],
             _ => &[],
         }
@@ -545,8 +552,15 @@ impl PauseMenu {
         }
 
         if matches!(self.selected_tab, PauseTab::Player | PauseTab::Structures) {
-            for (index, field) in NumericField::for_tab(self.selected_tab).iter().copied().enumerate() {
-                if self.numeric_field_rect(viewport, index).contains(self.cursor_position) {
+            for (index, field) in NumericField::for_tab(self.selected_tab)
+                .iter()
+                .copied()
+                .enumerate()
+            {
+                if self
+                    .numeric_field_rect(viewport, index)
+                    .contains(self.cursor_position)
+                {
                     self.numeric_field = Some(field);
                     self.quantity_input.clear();
                     self.input_focused = true;
@@ -576,8 +590,13 @@ impl PauseMenu {
     pub fn numeric_field_rect(&self, viewport: Vec2, index: usize) -> UiRect {
         let layout = PauseMenuLayout::new(viewport);
         let row_count = NumericField::for_tab(self.selected_tab).len().max(1) as f32;
-        let row_height = if self.selected_tab == PauseTab::Structures { 48.0 } else { 76.0 };
-        let start_y = layout.content.top + if row_count > 2.0 { 116.0 } else { 170.0 } * layout.scale;
+        let row_height = if self.selected_tab == PauseTab::Structures {
+            48.0
+        } else {
+            76.0
+        };
+        let start_y =
+            layout.content.top + if row_count > 2.0 { 116.0 } else { 170.0 } * layout.scale;
         UiRect {
             left: layout.content.left + 390.0 * layout.scale,
             top: start_y + index as f32 * row_height * layout.scale,
@@ -586,7 +605,9 @@ impl PauseMenu {
         }
     }
 
-    pub fn numeric_input(&self) -> &str { &self.quantity_input }
+    pub fn numeric_input(&self) -> &str {
+        &self.quantity_input
+    }
 
     pub fn numeric_field_selected(&self, index: usize) -> bool {
         NumericField::for_tab(self.selected_tab).get(index).copied() == self.numeric_field
@@ -646,13 +667,31 @@ impl PauseMenu {
             self.numeric_field = None;
             self.message.clear();
             return match field {
-                NumericField::PlayerHealth => PauseMenuAction::SetPlayerHealth(value.min(u16::MAX as f32) as u16),
-                NumericField::PlayerSpeed => PauseMenuAction::SetPlayerSpeed(value.clamp(1.0, 2_000.0)),
-                NumericField::WallHealth => PauseMenuAction::SetStructureHealth(BuildingKind::Wall, value.min(u16::MAX as f32) as u16),
-                NumericField::TurretHealth => PauseMenuAction::SetStructureHealth(BuildingKind::Turret, value.min(u16::MAX as f32) as u16),
-                NumericField::AlarmHealth => PauseMenuAction::SetStructureHealth(BuildingKind::Alarm, value.min(u16::MAX as f32) as u16),
-                NumericField::MineradoraHealth => PauseMenuAction::SetStructureHealth(BuildingKind::Mineradora, value.min(u16::MAX as f32) as u16),
-                NumericField::TurretDamage => PauseMenuAction::SetTurretDamage(value.min(u16::MAX as f32) as u16),
+                NumericField::PlayerHealth => {
+                    PauseMenuAction::SetPlayerHealth(value.min(u16::MAX as f32) as u16)
+                }
+                NumericField::PlayerSpeed => {
+                    PauseMenuAction::SetPlayerSpeed(value.clamp(1.0, 2_000.0))
+                }
+                NumericField::WallHealth => PauseMenuAction::SetStructureHealth(
+                    BuildingKind::Wall,
+                    value.min(u16::MAX as f32) as u16,
+                ),
+                NumericField::TurretHealth => PauseMenuAction::SetStructureHealth(
+                    BuildingKind::Turret,
+                    value.min(u16::MAX as f32) as u16,
+                ),
+                NumericField::AlarmHealth => PauseMenuAction::SetStructureHealth(
+                    BuildingKind::Alarm,
+                    value.min(u16::MAX as f32) as u16,
+                ),
+                NumericField::MineradoraHealth => PauseMenuAction::SetStructureHealth(
+                    BuildingKind::Mineradora,
+                    value.min(u16::MAX as f32) as u16,
+                ),
+                NumericField::TurretDamage => {
+                    PauseMenuAction::SetTurretDamage(value.min(u16::MAX as f32) as u16)
+                }
                 NumericField::TurretRate => PauseMenuAction::SetTurretRate(value.clamp(0.1, 20.0)),
             };
         }
