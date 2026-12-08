@@ -2433,33 +2433,23 @@ fn append_pause_menu(
             );
         }
         PauseTab::System => {
-            append_centered_text(
-                vertices,
-                viewport,
-                center,
-                layout.count_y,
-                "SISTEMA",
-                2.5 * scale,
-                PAUSE_TEXT_COLOR,
-            );
-            append_centered_text(
-                vertices,
-                viewport,
-                center,
-                layout.input_label_y,
-                "OPCOES DE SELECAO EXCLUSIVA",
-                1.6 * scale,
-                PAUSE_MUTED_TEXT_COLOR,
-            );
-            append_centered_text(
-                vertices,
-                viewport,
-                center,
-                layout.message_y,
-                "GRUPOS E OPCOES SERAO CONFIGURADOS DEPOIS",
-                1.5 * scale,
-                PAUSE_MUTED_TEXT_COLOR,
-            );
+            use crate::pause_menu::{movement_solver_label, HitboxMode, SystemCategory, MOVEMENT_SOLVERS};
+            append_centered_text(vertices, viewport, center, layout.count_y, "SISTEMA: H (HITBOX) / M (MOVIMENTACAO)", 1.65 * scale, PAUSE_TEXT_COLOR);
+            let hitbox = menu.system_category() == SystemCategory::Hitbox;
+            append_centered_text(vertices, viewport, center, layout.input_label_y, if hitbox { "HITBOX ATIVO - TECLAS 1 A 5" } else { "MOVIMENTACAO ATIVA - TECLAS 1 A 0" }, 1.4 * scale, PAUSE_ACCENT_COLOR);
+            if hitbox {
+                for (i, mode) in HitboxMode::ALL.iter().enumerate() {
+                    let marker = if *mode == menu.selected_hitbox() { ">" } else { " " };
+                    append_centered_text(vertices, viewport, center, layout.input_label_y + (42.0 + i as f32 * 48.0) * scale, &format!("{} {} - {}", marker, i + 1, mode.label()), 1.35 * scale, PAUSE_TEXT_COLOR);
+                }
+            } else {
+                for (i, solver) in MOVEMENT_SOLVERS.iter().enumerate() {
+                    let marker = if *solver == menu.selected_movement() { ">" } else { " " };
+                    let key = if i == 9 { "0".to_owned() } else { (i + 1).to_string() };
+                    append_centered_text(vertices, viewport, center, layout.input_label_y + (28.0 + i as f32 * 37.0) * scale, &format!("{} {} - {}", marker, key, movement_solver_label(*solver)), 1.1 * scale, PAUSE_TEXT_COLOR);
+                }
+            }
+            append_centered_text(vertices, viewport, center, layout.message_y, menu.message(), 1.2 * scale, PAUSE_MUTED_TEXT_COLOR);
         }
     }
 
