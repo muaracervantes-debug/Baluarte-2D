@@ -1198,11 +1198,19 @@ impl ZombieCrowd {
 
     /// Displacement is expressed in tenths of a block per second: 10 = 1 block/s.
     pub fn zombie_displacement(&self) -> u16 {
-        if self.zombie_displacement == 0 { 26 } else { self.zombie_displacement }
+        if self.zombie_displacement == 0 {
+            26
+        } else {
+            self.zombie_displacement
+        }
     }
 
     pub fn zombie_max_health(&self) -> u16 {
-        if self.zombie_max_health == 0 { 20 } else { self.zombie_max_health }
+        if self.zombie_max_health == 0 {
+            20
+        } else {
+            self.zombie_max_health
+        }
     }
 
     pub fn set_zombie_force(&mut self, value: u16) {
@@ -5375,7 +5383,6 @@ mod tests {
         assert_eq!(normalized.cell_capacity_hard_limit, 8);
     }
 
-
     #[test]
     fn zombie_runtime_stats_update_speed_force_and_existing_health() {
         let mut crowd = ZombieCrowd::default();
@@ -5397,11 +5404,17 @@ mod tests {
         let target = crowd.positions[0];
         crowd.rebuild_spatial_hash();
         for remaining in [30, 10] {
-            assert_eq!(crowd.damage_zombie_intersecting_segment(target, target, 2.0, 20), Some(target));
+            assert_eq!(
+                crowd.damage_zombie_intersecting_segment(target, target, 2.0, 20),
+                Some(target)
+            );
             assert_eq!(crowd.zombie_health[0], remaining);
             assert_eq!(crowd.len(), 1);
         }
-        assert_eq!(crowd.damage_zombie_intersecting_segment(target, target, 2.0, 20), Some(target));
+        assert_eq!(
+            crowd.damage_zombie_intersecting_segment(target, target, 2.0, 20),
+            Some(target)
+        );
         assert_eq!(crowd.len(), 0);
     }
 

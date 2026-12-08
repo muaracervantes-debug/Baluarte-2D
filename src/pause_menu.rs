@@ -662,7 +662,6 @@ fn key_to_digit(key: KeyCode) -> Option<char> {
 mod tests {
     use super::*;
 
-
     #[test]
     fn zombie_stat_fields_accept_numeric_values_and_emit_the_matching_actions() {
         let viewport = Vec2::new(1280.0, 720.0);
@@ -670,9 +669,21 @@ mod tests {
         menu.toggle();
         let layout = menu.layout(viewport);
         let cases = [
-            (0, [KeyCode::Digit1, KeyCode::Digit5], PauseMenuAction::SetZombieForce(15)),
-            (1, [KeyCode::Digit1, KeyCode::Digit0], PauseMenuAction::SetZombieDisplacement(10)),
-            (2, [KeyCode::Digit8, KeyCode::Digit0], PauseMenuAction::SetZombieLife(80)),
+            (
+                0,
+                [KeyCode::Digit1, KeyCode::Digit5],
+                PauseMenuAction::SetZombieForce(15),
+            ),
+            (
+                1,
+                [KeyCode::Digit1, KeyCode::Digit0],
+                PauseMenuAction::SetZombieDisplacement(10),
+            ),
+            (
+                2,
+                [KeyCode::Digit8, KeyCode::Digit0],
+                PauseMenuAction::SetZombieLife(80),
+            ),
         ];
         for (index, keys, expected) in cases {
             menu.set_cursor_position(Vec2::new(
@@ -680,7 +691,9 @@ mod tests {
                 layout.zombie_stat_fields[index].top + 10.0,
             ));
             assert_eq!(menu.handle_mouse_click(viewport), PauseMenuAction::None);
-            for key in keys { menu.handle_key(key, true); }
+            for key in keys {
+                menu.handle_key(key, true);
+            }
             assert_eq!(menu.handle_key(KeyCode::Enter, true), expected);
         }
     }
