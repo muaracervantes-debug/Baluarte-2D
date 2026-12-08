@@ -501,13 +501,15 @@ impl App {
                 let mut config = self.zombies.behavior_config();
                 mode.apply(&mut config);
                 self.zombies.set_behavior_config(config);
-                self.pause_menu.set_message(format!("HITBOX: {}", mode.label()));
+                self.pause_menu
+                    .set_message(format!("HITBOX: {}", mode.label()));
             }
             PauseMenuAction::SetMovement(solver) => {
                 let mut config = self.zombies.behavior_config();
                 config.solver = solver;
                 self.zombies.set_behavior_config(config);
-                self.pause_menu.set_message(format!("MOVIMENTACAO: {}", movement_solver_label(solver)));
+                self.pause_menu
+                    .set_message(format!("MOVIMENTACAO: {}", movement_solver_label(solver)));
             }
             PauseMenuAction::Resume => {
                 self.input.reset();

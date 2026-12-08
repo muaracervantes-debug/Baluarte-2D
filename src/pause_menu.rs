@@ -1,41 +1,103 @@
 //! Pause overlay and numeric zombie-spawn controls.
 
+use crate::zombies::{CrowdSolver, SeparationMode};
 use glam::Vec2;
 use winit::keyboard::KeyCode;
-use crate::zombies::{CrowdSolver, SeparationMode};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum SystemCategory { #[default] Hitbox, Movement }
+pub enum SystemCategory {
+    #[default]
+    Hitbox,
+    Movement,
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum HitboxMode { Solid, #[default] Push, OverlapOnly, Soft, Disabled }
+pub enum HitboxMode {
+    Solid,
+    #[default]
+    Push,
+    OverlapOnly,
+    Soft,
+    Disabled,
+}
 
 impl HitboxMode {
-    pub const ALL: [Self; 5] = [Self::Solid, Self::Push, Self::OverlapOnly, Self::Soft, Self::Disabled];
-    pub const fn label(self) -> &'static str { match self {
-        Self::Solid => "SOLIDO (HARD BODY)", Self::Push => "EMPURRAO / SEPARACAO CONTINUA",
-        Self::OverlapOnly => "SOMENTE SOBREPOSICAO", Self::Soft => "SEPARACAO SUAVE", Self::Disabled => "DESLIGADO"
-    }}
+    pub const ALL: [Self; 5] = [
+        Self::Solid,
+        Self::Push,
+        Self::OverlapOnly,
+        Self::Soft,
+        Self::Disabled,
+    ];
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "SOLIDO (HARD BODY)",
+            Self::Push => "EMPURRAO / SEPARACAO CONTINUA",
+            Self::OverlapOnly => "SOMENTE SOBREPOSICAO",
+            Self::Soft => "SEPARACAO SUAVE",
+            Self::Disabled => "DESLIGADO",
+        }
+    }
     pub fn apply(self, config: &mut crate::zombies::CrowdBehaviorConfig) {
         config.soft_separation = false;
         match self {
-            Self::Solid => { config.solver = CrowdSolver::HardBody; config.separation_mode = SeparationMode::Disabled; config.collision_enabled = true; }
-            Self::Push => { config.solver = CrowdSolver::Steering; config.separation_mode = SeparationMode::Continuous; config.collision_enabled = true; }
-            Self::OverlapOnly => { config.solver = CrowdSolver::Steering; config.separation_mode = SeparationMode::OverlapOnly; config.collision_enabled = true; }
-            Self::Soft => { config.solver = CrowdSolver::Steering; config.separation_mode = SeparationMode::Continuous; config.soft_separation = true; config.collision_enabled = true; }
-            Self::Disabled => { config.solver = CrowdSolver::Steering; config.separation_mode = SeparationMode::Disabled; config.collision_enabled = false; }
+            Self::Solid => {
+                config.solver = CrowdSolver::HardBody;
+                config.separation_mode = SeparationMode::Disabled;
+                config.collision_enabled = true;
+            }
+            Self::Push => {
+                config.solver = CrowdSolver::Steering;
+                config.separation_mode = SeparationMode::Continuous;
+                config.collision_enabled = true;
+            }
+            Self::OverlapOnly => {
+                config.solver = CrowdSolver::Steering;
+                config.separation_mode = SeparationMode::OverlapOnly;
+                config.collision_enabled = true;
+            }
+            Self::Soft => {
+                config.solver = CrowdSolver::Steering;
+                config.separation_mode = SeparationMode::Continuous;
+                config.soft_separation = true;
+                config.collision_enabled = true;
+            }
+            Self::Disabled => {
+                config.solver = CrowdSolver::Steering;
+                config.separation_mode = SeparationMode::Disabled;
+                config.collision_enabled = false;
+            }
         }
     }
 }
 
-pub const MOVEMENT_SOLVERS: [CrowdSolver; 10] = [CrowdSolver::Steering, CrowdSolver::Pbd, CrowdSolver::Sph, CrowdSolver::PbdSph, CrowdSolver::OrcaInspired, CrowdSolver::OrcaRvo2, CrowdSolver::DensityPressure, CrowdSolver::AggregateDynamics, CrowdSolver::ContinuumCongestion, CrowdSolver::AggregateUic];
-pub fn movement_solver_label(solver: CrowdSolver) -> &'static str { match solver {
-    CrowdSolver::Steering => "PADRAO (STEERING)", CrowdSolver::Pbd => "PBD", CrowdSolver::Sph => "SPH",
-    CrowdSolver::PbdSph => "PBD + SPH", CrowdSolver::OrcaInspired => "ORCA (INSPIRADO)", CrowdSolver::OrcaRvo2 => "RVO2",
-    CrowdSolver::DensityPressure => "PRESSAO DE DENSIDADE", CrowdSolver::AggregateDynamics => "DINAMICA AGREGADA",
-    CrowdSolver::ContinuumCongestion => "CONGESTIONAMENTO CONTINUO", CrowdSolver::AggregateUic => "UIC AGREGADO", CrowdSolver::HardBody => "HARD BODY"
-}}
-
+pub const MOVEMENT_SOLVERS: [CrowdSolver; 10] = [
+    CrowdSolver::Steering,
+    CrowdSolver::Pbd,
+    CrowdSolver::Sph,
+    CrowdSolver::PbdSph,
+    CrowdSolver::OrcaInspired,
+    CrowdSolver::OrcaRvo2,
+    CrowdSolver::DensityPressure,
+    CrowdSolver::AggregateDynamics,
+    CrowdSolver::ContinuumCongestion,
+    CrowdSolver::AggregateUic,
+];
+pub fn movement_solver_label(solver: CrowdSolver) -> &'static str {
+    match solver {
+        CrowdSolver::Steering => "PADRAO (STEERING)",
+        CrowdSolver::Pbd => "PBD",
+        CrowdSolver::Sph => "SPH",
+        CrowdSolver::PbdSph => "PBD + SPH",
+        CrowdSolver::OrcaInspired => "ORCA (INSPIRADO)",
+        CrowdSolver::OrcaRvo2 => "RVO2",
+        CrowdSolver::DensityPressure => "PRESSAO DE DENSIDADE",
+        CrowdSolver::AggregateDynamics => "DINAMICA AGREGADA",
+        CrowdSolver::ContinuumCongestion => "CONGESTIONAMENTO CONTINUO",
+        CrowdSolver::AggregateUic => "UIC AGREGADO",
+        CrowdSolver::HardBody => "HARD BODY",
+    }
+}
 
 const MAX_INPUT_DIGITS: usize = 20;
 
@@ -286,23 +348,89 @@ impl PauseMenu {
                 }
                 (PauseTab::Resources, KeyCode::KeyU) => return PauseMenuAction::ResourcesAdd,
                 (PauseTab::Resources, KeyCode::KeyJ) => return PauseMenuAction::ResourcesSubtract,
-                (PauseTab::System, KeyCode::KeyH) => { self.system_category = SystemCategory::Hitbox; return PauseMenuAction::None; }
-                (PauseTab::System, KeyCode::KeyM) => { self.system_category = SystemCategory::Movement; return PauseMenuAction::None; }
-                (PauseTab::System, KeyCode::Digit1 | KeyCode::Numpad1) if self.system_category == SystemCategory::Hitbox => return self.choose_hitbox(0),
-                (PauseTab::System, KeyCode::Digit2 | KeyCode::Numpad2) if self.system_category == SystemCategory::Hitbox => return self.choose_hitbox(1),
-                (PauseTab::System, KeyCode::Digit3 | KeyCode::Numpad3) if self.system_category == SystemCategory::Hitbox => return self.choose_hitbox(2),
-                (PauseTab::System, KeyCode::Digit4 | KeyCode::Numpad4) if self.system_category == SystemCategory::Hitbox => return self.choose_hitbox(3),
-                (PauseTab::System, KeyCode::Digit5 | KeyCode::Numpad5) if self.system_category == SystemCategory::Hitbox => return self.choose_hitbox(4),
-                (PauseTab::System, KeyCode::Digit1 | KeyCode::Numpad1) if self.system_category == SystemCategory::Movement => return self.choose_movement(0),
-                (PauseTab::System, KeyCode::Digit2 | KeyCode::Numpad2) if self.system_category == SystemCategory::Movement => return self.choose_movement(1),
-                (PauseTab::System, KeyCode::Digit3 | KeyCode::Numpad3) if self.system_category == SystemCategory::Movement => return self.choose_movement(2),
-                (PauseTab::System, KeyCode::Digit4 | KeyCode::Numpad4) if self.system_category == SystemCategory::Movement => return self.choose_movement(3),
-                (PauseTab::System, KeyCode::Digit5 | KeyCode::Numpad5) if self.system_category == SystemCategory::Movement => return self.choose_movement(4),
-                (PauseTab::System, KeyCode::Digit6 | KeyCode::Numpad6) if self.system_category == SystemCategory::Movement => return self.choose_movement(5),
-                (PauseTab::System, KeyCode::Digit7 | KeyCode::Numpad7) if self.system_category == SystemCategory::Movement => return self.choose_movement(6),
-                (PauseTab::System, KeyCode::Digit8 | KeyCode::Numpad8) if self.system_category == SystemCategory::Movement => return self.choose_movement(7),
-                (PauseTab::System, KeyCode::Digit9 | KeyCode::Numpad9) if self.system_category == SystemCategory::Movement => return self.choose_movement(8),
-                (PauseTab::System, KeyCode::Digit0 | KeyCode::Numpad0) if self.system_category == SystemCategory::Movement => return self.choose_movement(9),
+                (PauseTab::System, KeyCode::KeyH) => {
+                    self.system_category = SystemCategory::Hitbox;
+                    return PauseMenuAction::None;
+                }
+                (PauseTab::System, KeyCode::KeyM) => {
+                    self.system_category = SystemCategory::Movement;
+                    return PauseMenuAction::None;
+                }
+                (PauseTab::System, KeyCode::Digit1 | KeyCode::Numpad1)
+                    if self.system_category == SystemCategory::Hitbox =>
+                {
+                    return self.choose_hitbox(0)
+                }
+                (PauseTab::System, KeyCode::Digit2 | KeyCode::Numpad2)
+                    if self.system_category == SystemCategory::Hitbox =>
+                {
+                    return self.choose_hitbox(1)
+                }
+                (PauseTab::System, KeyCode::Digit3 | KeyCode::Numpad3)
+                    if self.system_category == SystemCategory::Hitbox =>
+                {
+                    return self.choose_hitbox(2)
+                }
+                (PauseTab::System, KeyCode::Digit4 | KeyCode::Numpad4)
+                    if self.system_category == SystemCategory::Hitbox =>
+                {
+                    return self.choose_hitbox(3)
+                }
+                (PauseTab::System, KeyCode::Digit5 | KeyCode::Numpad5)
+                    if self.system_category == SystemCategory::Hitbox =>
+                {
+                    return self.choose_hitbox(4)
+                }
+                (PauseTab::System, KeyCode::Digit1 | KeyCode::Numpad1)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(0)
+                }
+                (PauseTab::System, KeyCode::Digit2 | KeyCode::Numpad2)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(1)
+                }
+                (PauseTab::System, KeyCode::Digit3 | KeyCode::Numpad3)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(2)
+                }
+                (PauseTab::System, KeyCode::Digit4 | KeyCode::Numpad4)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(3)
+                }
+                (PauseTab::System, KeyCode::Digit5 | KeyCode::Numpad5)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(4)
+                }
+                (PauseTab::System, KeyCode::Digit6 | KeyCode::Numpad6)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(5)
+                }
+                (PauseTab::System, KeyCode::Digit7 | KeyCode::Numpad7)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(6)
+                }
+                (PauseTab::System, KeyCode::Digit8 | KeyCode::Numpad8)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(7)
+                }
+                (PauseTab::System, KeyCode::Digit9 | KeyCode::Numpad9)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(8)
+                }
+                (PauseTab::System, KeyCode::Digit0 | KeyCode::Numpad0)
+                    if self.system_category == SystemCategory::Movement =>
+                {
+                    return self.choose_movement(9)
+                }
                 _ => {}
             }
             return PauseMenuAction::None;
@@ -359,10 +487,14 @@ impl PauseMenu {
     }
 
     fn choose_hitbox(&mut self, index: usize) -> PauseMenuAction {
-        let mode = HitboxMode::ALL[index]; self.selected_hitbox = mode; PauseMenuAction::SetHitbox(mode)
+        let mode = HitboxMode::ALL[index];
+        self.selected_hitbox = mode;
+        PauseMenuAction::SetHitbox(mode)
     }
     fn choose_movement(&mut self, index: usize) -> PauseMenuAction {
-        let solver = MOVEMENT_SOLVERS[index]; self.selected_movement = solver; PauseMenuAction::SetMovement(solver)
+        let solver = MOVEMENT_SOLVERS[index];
+        self.selected_movement = solver;
+        PauseMenuAction::SetMovement(solver)
     }
 
     fn request_spawn(&mut self) -> PauseMenuAction {
