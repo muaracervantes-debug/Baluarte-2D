@@ -4388,6 +4388,39 @@ mod tests {
     }
 
     #[test]
+    fn pbd_solver_resolves_overlaps_with_runtime_position_projection() {
+        let mut crowd = ZombieCrowd::default();
+        crowd.spawn_debug_zombies(Vec2::ZERO, 2).unwrap();
+
+        crowd.positions[0] = Vec2::ZERO;
+        crowd.positions[1] = Vec2::ZERO;
+        crowd.previous_positions[0] = Vec2::ZERO;
+        crowd.previous_positions[1] = Vec2::ZERO;
+        crowd.velocities[0] = Vec2::ZERO;
+        crowd.velocities[1] = Vec2::ZERO;
+        crowd.rebuild_spatial_hash();
+
+        let mut config = crowd.behavior_config();
+        config.solver = CrowdSolver::Pbd;
+        config.pbd_iterations = 4;
+        config.separation_mode = SeparationMode::Disabled;
+        config.collision_enabled = true;
+        crowd.set_behavior_config(config);
+
+        crowd.update(0.05, Vec2::new(500.0, 0.0));
+
+        let distance = crowd.positions[0].distance(crowd.positions[1]);
+        assert!(
+            distance >= config.collision_diameter - 0.5,
+            "PBD did not project overlapping zombies apart: distance={distance}"
+        );
+        assert!(
+            crowd.velocities.iter().take(2).any(|velocity| velocity.length() > 0.0),
+            "PBD must reconstruct velocity from corrected positions"
+        );
+    }
+
+    #[test]
     fn visible_render_extraction_skips_offscreen_zombies() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 3).unwrap();
