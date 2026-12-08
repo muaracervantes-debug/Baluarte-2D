@@ -1,0 +1,227 @@
+# Superteste definitivo de colisão — Baluarte 2D
+
+## Status
+
+- Documento de especificação do benchmark.
+- Esta branch parte de `feat/collision-freeze-sleep-wake` para preservar o material experimental de colisão.
+- Este documento **não afirma que todas as técnicas estejam prontas, corretas ou ativadas no jogo**.
+- A implementação executável do superteste ainda precisa ser construída e validada contra esta especificação.
+- Não integrar automaticamente esta branch à `main`; revisar o código e os resultados primeiro.
+
+## Objetivo e escopo
+
+Medir exclusivamente o custo e a qualidade dos sistemas locais de interação entre zumbis: busca de vizinhos, detecção de contato/sobreposição, prevenção de sobreposição, resolução de contatos e otimizações dessas etapas.
+
+Ficam fora deste benchmark: Flow Field, navegação hierárquica, Portal Navigation, planejamento de rotas, escolha de destino e qualidade da navegação global. A movimentação voluntária só pode ser usada como uma entrada controlada no cenário de pressão; o algoritmo de navegação não pode variar entre casos.
+
+## Inventário auditado no código experimental
+
+O código em `src/zombies.rs` da branch de origem contém um enum `CrowdSolver` com:
+
+- `Steering`: repulsão/separação local.
+- `Pbd`: Position Based Dynamics.
+- `Sph`: resposta baseada em Smoothed Particle Hydrodynamics.
+- `PbdSph`: combinação PBD + SPH.
+- `OrcaInspired`: aproximação inspirada em ORCA; não deve ser apresentada como ORCA/RVO2 completo.
+- `OrcaRvo2`: implementação experimental identificada como ORCA/RVO2.
+- `DensityPressure`: resposta baseada em densidade/pressão.
+- `AggregateDynamics`: dinâmica agregada.
+- `ContinuumCongestion`: modelo contínuo de congestionamento.
+- `AggregateUic`: modelo agregado inspirado em UIC. Os comentários do código esclarecem que é inspirado em UIC, não uma reprodução integral do método acadêmico.
+- `HardBody`: contatos sólidos com restrições posicionais iterativas, sem repulsão de steering.
+
+O enum separado `SeparationMode` contém `Continuous`, `OverlapOnly` e `Disabled`. São modos de separação, não solvers independentes.
+
+### Otimizações e parâmetros auditados
+
+- Spatial Hash: estrutura broad-phase para localizar candidatos próximos; não é, por si só, um solver.
+- Soft Separation: suavização temporal da resposta de separação.
+- Stuck Detection: detecção de entidades persistentemente bloqueadas.
+- Sleep/Wake e Stuck Sleep: suspensão/reativação de atualizações.
+- Collision Freeze: congela zumbis bloqueados mantendo-os registrados como sólidos no Spatial Hash; disponível na branch experimental de origem.
+- Staggered Updates: distribui trabalho de atualização entre frames.
+- Staggered Wake: distribui verificações de reativação.
+- Cell Capacity: penalização de movimento em células congestionadas, com parâmetros de início suave, limite rígido e penalidade.
+- Event-driven movement: atualização orientada a eventos; otimização de atualização, não algoritmo de colisão.
+
+`cell_capacity_hard_5` não foi encontrado como identificador literal. O código possui `cell_capacity_hard_limit` configurável; testar limite 5 é uma configuração dessa técnica, não uma implementação distinta.
+
+## Categorias do benchmark
+
+Não comparar todos os itens como se fossem algoritmos equivalentes.
+
+### Grupo A — referência e métodos de resposta
+
+1. Referência real da branch oficial `main`, identificada por inspeção do código antes de iniciar a implementação do runner. Não presumir que seja colisão sólida.
+2. Steering/separação contínua.
+3. Overlap-only.
+4. PBD.
+5. SPH.
+6. PBD + SPH.
+7. ORCA-inspired.
+8. ORCA/RVO2.
+9. Density Pressure.
+10. Aggregate Dynamics.
+11. Continuum Congestion.
+12. Aggregate UIC.
+13. HardBody.
+14. Separação desativada, como controle negativo.
+15. Resolução de contato desativada, como controle negativo, se existir caminho independente no código.
+
+Cada caso deve alterar apenas o solver/modo sob teste. Todos os demais parâmetros devem permanecer idênticos e ser gravados no JSON.
+
+### Grupo B — otimizações broad-phase e frequência
+
+Avaliar isoladamente, sempre sobre uma referência funcional e sem alterar o solver:
+
+- Spatial Hash versus busca de referência/controle, quando tecnicamente viável.
+- Collision Freeze ligado/desligado.
+- Sleep/Wake ligado/desligado.
+- Stuck Detection ligado/desligado.
+- Staggered Updates ligado/desligado.
+- Staggered Wake ligado/desligado.
+- Event-driven movement ligado/desligado.
+- Cell Capacity desligado, limite rígido 5 e outros limites relevantes documentados.
+
+Não combinar otimizações antes de conhecer seu efeito individual. Spatial Hash deve ser avaliado como busca de candidatos, não como resolução de colisão.
+
+### Grupo C — combinações
+
+Combinar apenas os melhores métodos do Grupo A com as otimizações aprovadas/promissoras do Grupo B. Usar uma matriz reduzida e explícita; não gerar todas as combinações possíveis sem critério.
+
+## Cenários
+
+Todos os cenários devem usar população, semente, geometria e posições iniciais determinísticas. A simulação não pode gerar zumbis espontaneamente.
+
+1. **Compactação estática:** 100.000 zumbis em uma formação compacta, encostados. Sem velocidade voluntária, navegação ou alteração de destino. Medir busca/detecção e custo de manter contatos. Este cenário não substitui o teste de resolução sob pressão.
+2. **Sobreposição inicial controlada:** 100.000 zumbis posicionados com penetração conhecida. Medir se e quanto o solver corrige as sobreposições, sem movimento voluntário.
+3. **Pressão frontal:** zumbis recebem a mesma velocidade de entrada controlada e são impedidos de avançar por uma barreira/crowd compacto. A navegação permanece desligada.
+4. **Gargalo:** fluxo de entrada idêntico contra uma passagem estreita. Medir contatos, estabilidade e throughput local.
+5. **Pressão contra parede:** entrada controlada contra uma parede sólida, sem planejamento de rota.
+6. **Campo aberto:** população distribuída e movimento de entrada simples, usado para medir o custo-base sem compactação.
+
+O cenário principal é Compactação estática. Pressão frontal e sobreposição inicial são indispensáveis para evitar que um método pareça eficiente simplesmente por não executar resolução.
+
+## Testes de isolamento de custo
+
+Executar controles com população e renderização equivalentes:
+
+1. Renderização ligada, simulação local desligada.
+2. Renderização ligada, Spatial Hash/broad-phase ativo, detecção desligada quando possível.
+3. Broad-phase + detecção de contato, sem correção/resolução.
+4. Broad-phase + detecção + resolução.
+5. Simulação sem renderização, para medir o custo puro da simulação.
+6. Benchmark integrado com renderização, para medir o resultado real no jogo.
+
+Se o código não permitir desligar uma etapa independentemente, implementar um controle explícito ou registrar a limitação. Não inferir o custo de detecção a partir do tempo total de atualização.
+
+## Protocolo temporal
+
+### Rodada padrão — todas as configurações
+
+- Build Release.
+- 30 segundos de aquecimento por execução, excluídos das métricas.
+- 60 segundos de medição por execução.
+- 5 repetições por configuração.
+- Reinicializar cenário, população, semente e estado do solver entre repetições.
+- Fazer limpeza completa entre casos.
+- Alternar/rotacionar a ordem dos casos entre repetições para reduzir viés térmico.
+- Registrar tempo real de parede e tempo simulado. A medição deve durar 60 segundos de relógio, não apenas 60 segundos simulados, especialmente quando o jogo está lento.
+
+Tempo nominal por configuração: 7 min 30 s de aquecimento + medição, sem contar preparação e limpeza.
+
+### Validação final — finalistas
+
+- 60 segundos de aquecimento.
+- 5 minutos de medição.
+- 3 repetições.
+- Mesmo hardware, resolução, build, configurações e condições.
+- Repetir também o cenário de maior pressão e o cenário estático.
+
+## Condições controladas
+
+- Executar todos os casos na mesma máquina e na mesma versão de build.
+- Registrar commit SHA, perfil Release, sistema operacional, CPU, RAM, GPU, resolução, modo de janela, VSync e limites de FPS.
+- Manter o VSync e o limitador de FPS iguais entre casos; preferir VSync desligado e sem limitador para medir capacidade, desde que isso seja mantido em todas as execuções.
+- Desativar spawn natural, ciclo dia/noite e sistemas não relacionados.
+- Usar a mesma semente e exatamente o mesmo layout.
+- Não permitir que coleta de métricas excessiva se torne o gargalo. Medir seu próprio custo e usar amostragem consistente.
+- Rodar os testes funcionais automatizados antes da bateria. Se falharem, marcar a configuração como inválida, não como lenta.
+
+## Métricas obrigatórias
+
+### Desempenho
+
+- FPS médio, mediano, P05/P95.
+- Tempo por frame médio, mediano, P95, P99 e máximo.
+- Tempo de CPU por etapa.
+- CPU total, RAM e GPU, com método/fonte de coleta identificado.
+- Tempo de preparação, aquecimento, medição e coleta de diagnóstico.
+
+### Trabalho de colisão
+
+- Número de pares candidatos gerados pela broad-phase.
+- Número de pares únicos efetivamente testados.
+- Número de contatos/sobreposições detectados.
+- Número de correções posicionais/impulsos aplicados.
+- Número médio e máximo de vizinhos por zumbi.
+- Número de atualizações de solver/iterações.
+- Quantidade de zumbis dormindo, congelados, acordados e reativados.
+- Tempo separado de Spatial Hash, detecção, resolução e sleep/wake.
+
+### Qualidade e correção
+
+- Sobreposição residual: contagem, média, P95 e máxima profundidade.
+- Zumbis que atravessaram outros zumbis ou obstáculos.
+- Zumbis presos/sem progresso.
+- Oscilação ou tremor de posição.
+- Deslocamento total e throughput nos cenários de pressão.
+- Violações de hitbox/contato e falhas funcionais.
+
+FPS alto não aprova um método que deixa zumbis atravessarem uns aos outros ou que não corrige contatos exigidos pelo cenário.
+
+## Saída e relatório
+
+Gerar um JSON por execução e um manifesto consolidado da bateria. O relatório deve conter:
+
+- Versão do schema.
+- Commit SHA e configuração completa.
+- Cenário, solver, otimizações e parâmetros.
+- Tempos de aquecimento e medição.
+- Repetição e status.
+- Métricas brutas e agregadas.
+- Erros e motivo de invalidação.
+- Classificação final por técnica e cenário.
+
+Não salvar um registro JSON gigante por frame sem necessidade. Guardar amostras agregadas por segundo e estatísticas completas por execução; manter dados brutos de frame apenas quando forem necessários para diagnosticar lentidão.
+
+## Classificação
+
+- **Aprovada:** melhora repetível, qualidade de colisão correta e sem regressões relevantes.
+- **Promissora:** melhora ou benefício claro em um cenário, mas exige validação/combinação adicional.
+- **Neutra:** diferença dentro da variabilidade das repetições.
+- **Reprovada:** piora consistente, falha funcional ou qualidade de contato inaceitável.
+- **Inconclusiva:** execução inválida, variabilidade excessiva ou métricas insuficientes.
+
+Comparar medianas das repetições e também dispersão/intervalos. Não declarar vencedor por uma única execução ou apenas pelo FPS médio.
+
+## Critérios de conclusão
+
+O superteste só pode ser considerado concluído quando:
+
+1. Todas as técnicas encontradas foram classificadas como implementadas, incompletas, não disponíveis ou inválidas, com evidência no código.
+2. A referência da `main` foi identificada sem presumir colisão sólida.
+3. Os controles de renderização, broad-phase, detecção e resolução foram validados.
+4. Todos os casos válidos concluíram as 5 repetições padrão.
+5. Os finalistas concluíram a validação longa.
+6. Os relatórios JSON permitem reproduzir e comparar cada resultado.
+7. A conclusão separa claramente solver, broad-phase e otimizações de frequência.
+
+## Pendências antes de implementar o runner
+
+- Confirmar o comportamento real da branch `main` e nomear a referência com precisão.
+- Verificar quais variantes de `CrowdSolver` estão realmente ligadas a caminhos executáveis e se há dependências/combinações entre elas.
+- Verificar se o benchmark atual de Collision Freeze usa configurações idênticas exceto pela opção de freeze.
+- Adicionar métricas/counters de pares candidatos, pares testados e sobreposição residual, caso ainda não existam.
+- Implementar controles independentes para broad-phase, detecção e resolução.
+- Criar o executável do superteste sem alterar os benchmarks existentes F6–F9.
