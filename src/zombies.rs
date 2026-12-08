@@ -41,7 +41,7 @@ const ZOMBIE_HEALTH_LEVELS: [u16; 5] = [20, 30, 40, 50, 60];
 /// Stable pseudo-random selection keeps group attributes reproducible.
 /// A value is rerolled if it matches the previous group, so every five zombies
 /// the force, displacement, and health all change.
-fn zombie_stat_roll(group: usize, salt: u64) -> usize {
+fn zombie_stat_roll_raw(group: usize, salt: u64) -> usize {
     let mut value = (group as u64)
         .wrapping_add(salt)
         .wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -50,21 +50,26 @@ fn zombie_stat_roll(group: usize, salt: u64) -> usize {
     ((value ^ (value >> 31)) % 5) as usize
 }
 
-fn zombie_group_stats(group: usize) -> (u16, u16, u16) {
-    let mut force = zombie_stat_roll(group, 0x243f_6a88_85a3_08d3);
-    let mut displacement = zombie_stat_roll(group, 0x1319_8a2e_0370_7344);
-    let mut health = zombie_stat_roll(group, 0xa409_3822_299f_31d0);
-    if group > 0 {
-        if force == zombie_stat_roll(group - 1, 0x243f_6a88_85a3_08d3) {
-            force = (force + 1) % 5;
-        }
-        if displacement == zombie_stat_roll(group - 1, 0x1319_8a2e_0370_7344) {
-            displacement = (displacement + 1) % 5;
-        }
-        if health == zombie_stat_roll(group - 1, 0xa409_3822_299f_31d0) {
-            health = (health + 1) % 5;
-        }
+fn zombie_stat_roll(group: usize, salt: u64) -> usize {
+    let current = zombie_stat_roll_raw(group, salt);
+    if group == 0 {
+        return current;
     }
+    let mut previous = zombie_stat_roll_raw(group - 1, salt);
+    if group > 1 && previous == zombie_stat_roll_raw(group - 2, salt) {
+        previous = (previous + 1) % 5;
+    }
+    if current == previous {
+        (current + 1) % 5
+    } else {
+        current
+    }
+}
+
+fn zombie_group_stats(group: usize) -> (u16, u16, u16) {
+    let force = zombie_stat_roll(group, 0x243f_6a88_85a3_08d3);
+    let displacement = zombie_stat_roll(group, 0x1319_8a2e_0370_7344);
+    let health = zombie_stat_roll(group, 0xa409_3822_299f_31d0);
     (
         ZOMBIE_FORCE_LEVELS[force],
         ZOMBIE_DISPLACEMENT_LEVELS[displacement],
