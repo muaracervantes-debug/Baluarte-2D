@@ -2360,7 +2360,7 @@ fn append_pause_menu(
                 viewport,
                 center,
                 layout.input_label_y,
-                "REMOCAO, CUSTO E ATRIBUTOS",
+                "R: REMOVER TODAS  |  F: CONSTRUCAO GRATUITA",
                 1.6 * scale,
                 PAUSE_MUTED_TEXT_COLOR,
             );
@@ -2369,8 +2369,8 @@ fn append_pause_menu(
                 viewport,
                 center,
                 layout.message_y,
-                "CONFIGURACOES EM IMPLEMENTACAO",
-                1.8 * scale,
+                "R e F funcionam enquanto esta aba estiver selecionada.",
+                1.45 * scale,
                 PAUSE_MUTED_TEXT_COLOR,
             );
         }
