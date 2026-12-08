@@ -10,6 +10,8 @@ pub enum PauseMenuAction {
     None,
     Resume,
     Spawn(usize),
+    RemoveAllStructures,
+    ToggleFreeBuild,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -222,6 +224,11 @@ impl PauseMenu {
         }
 
         if !self.input_focused {
+            match (self.selected_tab, key) {
+                (PauseTab::Structures, KeyCode::KeyR) => return PauseMenuAction::RemoveAllStructures,
+                (PauseTab::Structures, KeyCode::KeyF) => return PauseMenuAction::ToggleFreeBuild,
+                _ => {}
+            }
             return PauseMenuAction::None;
         }
 
