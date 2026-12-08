@@ -34,6 +34,22 @@ pub const DEFAULT_PARALLEL_MIN_ZOMBIES: usize = 2_048;
 const DEBUG_WAVE_SIZE: usize = 1_000;
 const ZOMBIE_SPEED: f32 = 82.0;
 
+const ZOMBIE_FORCE_LEVELS: [u16; 5] = [10, 20, 30, 40, 50];
+const ZOMBIE_DISPLACEMENT_LEVELS: [u16; 5] = [10, 15, 20, 25, 30];
+const ZOMBIE_HEALTH_LEVELS: [u16; 5] = [20, 30, 40, 50, 60];
+
+/// All five zombies in a spawn group share the same three rolled attributes.
+/// The staggered permutations make consecutive groups change all three stats
+/// while keeping the result deterministic and reproducible in tests.
+fn zombie_group_stats(group: usize) -> (u16, u16, u16) {
+    (
+        ZOMBIE_FORCE_LEVELS[group % 5],
+        ZOMBIE_DISPLACEMENT_LEVELS[(group * 3) % 5],
+        ZOMBIE_HEALTH_LEVELS[(group * 2) % 5],
+    )
+}
+
+
 // Simulation LOD: close zombies receive full 20 Hz steering and collision;
 // medium zombies update that expensive logic at 10 Hz; distant zombies at 4 Hz.
 const NEAR_SIMULATION_RADIUS: f32 = 384.0;
@@ -1145,9 +1161,9 @@ pub struct ZombieCrowd {
     collision_due: Vec<u8>,
     alive: Vec<u8>,
     zombie_health: Vec<u16>,
-    zombie_force: u16,
-    zombie_displacement: u16,
-    zombie_max_health: u16,
+    zombie_forces: Vec<u16>,
+    zombie_displacements: Vec<u16>,
+    spawn_sequence: usize,
     alive_count: usize,
     // Night groups retain an independent destination per zombie.
     custom_targets: Vec<Option<Vec2>>,
@@ -1190,45 +1206,6 @@ impl ZombieCrowd {
 
     pub fn is_empty(&self) -> bool {
         self.alive_count == 0
-    }
-
-    pub fn zombie_force(&self) -> u16 {
-        self.zombie_force.max(1)
-    }
-
-    /// Displacement is expressed in tenths of a block per second: 10 = 1 block/s.
-    pub fn zombie_displacement(&self) -> u16 {
-        if self.zombie_displacement == 0 {
-            26
-        } else {
-            self.zombie_displacement
-        }
-    }
-
-    pub fn zombie_max_health(&self) -> u16 {
-        if self.zombie_max_health == 0 {
-            20
-        } else {
-            self.zombie_max_health
-        }
-    }
-
-    pub fn set_zombie_force(&mut self, value: u16) {
-        self.zombie_force = value.max(1);
-    }
-
-    pub fn set_zombie_displacement(&mut self, value: u16) {
-        self.zombie_displacement = value.max(1);
-    }
-
-    pub fn set_zombie_max_health(&mut self, value: u16) {
-        self.zombie_max_health = value.max(1);
-        let health = self.zombie_max_health;
-        for (current, alive) in self.zombie_health.iter_mut().zip(&self.alive) {
-            if *alive != 0 {
-                *current = health;
-            }
-        }
     }
 
     /// Overrides the Rayon activation threshold. Use None for the production
@@ -1622,6 +1599,8 @@ impl ZombieCrowd {
                 self.collision_due[write] = self.collision_due[read];
                 self.custom_targets[write] = self.custom_targets[read];
                 self.zombie_health[write] = self.zombie_health[read];
+                self.zombie_forces[write] = self.zombie_forces[read];
+                self.zombie_displacements[write] = self.zombie_displacements[read];
             }
             self.alive[write] = 1;
             write += 1;
@@ -1637,6 +1616,8 @@ impl ZombieCrowd {
         self.collision_due.truncate(write);
         self.alive.truncate(write);
         self.zombie_health.truncate(write);
+        self.zombie_forces.truncate(write);
+        self.zombie_displacements.truncate(write);
         self.custom_targets.truncate(write);
         self.alive_count = write;
 
@@ -1973,6 +1954,8 @@ impl ZombieCrowd {
         self.previous_positions.try_reserve(requested)?;
         self.alive.try_reserve(requested)?;
         self.zombie_health.try_reserve(requested)?;
+        self.zombie_forces.try_reserve(requested)?;
+        self.zombie_displacements.try_reserve(requested)?;
         self.custom_targets.try_reserve(requested)?;
         self.velocities.try_reserve(requested)?;
         self.next_velocities.try_reserve(requested)?;
@@ -2110,7 +2093,11 @@ impl ZombieCrowd {
             self.positions.push(position);
             self.previous_positions.push(position);
             self.alive.push(1);
-            self.zombie_health.push(self.zombie_max_health());
+            let (force, displacement, health) = zombie_group_stats(self.spawn_sequence / 5);
+            self.zombie_health.push(health);
+            self.zombie_forces.push(force);
+            self.zombie_displacements.push(displacement);
+            self.spawn_sequence += 1;
             self.custom_targets.push(None);
             self.alive_count += 1;
             self.velocities.push(Vec2::ZERO);
@@ -2168,6 +2155,9 @@ impl ZombieCrowd {
         self.collision_due.clear();
         self.alive.clear();
         self.zombie_health.clear();
+        self.zombie_forces.clear();
+        self.zombie_displacements.clear();
+        self.spawn_sequence = 0;
         self.custom_targets.clear();
         self.structure_targets.clear();
         self.spatial_entries.clear();
@@ -2286,8 +2276,7 @@ impl ZombieCrowd {
             self.portal_flow_fields.clear();
         }
 
-        let movement_speed_scale =
-            (self.zombie_displacement() as f32 * (NAV_CELL_WORLD_SIZE / 10.0)) / ZOMBIE_SPEED;
+        let zombie_displacements = &self.zombie_displacements;
         let tick = self.simulation_tick;
         self.simulation_tick = self.simulation_tick.wrapping_add(1);
 
@@ -2701,6 +2690,9 @@ impl ZombieCrowd {
                                 }
                             }
                             *due = 1;
+                            let movement_speed_scale = (zombie_displacements[index] as f32
+                                * (NAV_CELL_WORLD_SIZE / 10.0))
+                                / ZOMBIE_SPEED;
                             *next_velocity = computed_velocity * movement_speed_scale;
                         }
                     },
@@ -2883,6 +2875,9 @@ impl ZombieCrowd {
                     }
                 }
                 self.collision_due[index] = 1;
+                let movement_speed_scale = (self.zombie_displacements[index] as f32
+                    * (NAV_CELL_WORLD_SIZE / 10.0))
+                    / ZOMBIE_SPEED;
                 self.next_velocities[index] = computed_velocity * movement_speed_scale;
             }
         }
@@ -5384,16 +5379,25 @@ mod tests {
     }
 
     #[test]
-    fn zombie_runtime_stats_update_speed_force_and_existing_health() {
+    fn zombie_attributes_change_for_each_group_of_five() {
         let mut crowd = ZombieCrowd::default();
-        crowd.spawn_debug_zombies(Vec2::ZERO, 2).unwrap();
-        crowd.set_zombie_force(7);
-        crowd.set_zombie_displacement(10);
-        crowd.set_zombie_max_health(80);
-        assert_eq!(crowd.zombie_force(), 7);
-        assert_eq!(crowd.zombie_displacement(), 10);
-        assert_eq!(crowd.zombie_max_health(), 80);
-        assert_eq!(crowd.zombie_health, vec![80, 80]);
+        crowd.spawn_debug_zombies(Vec2::ZERO, 10).unwrap();
+        assert_eq!(crowd.zombie_forces.len(), 10);
+        assert_eq!(crowd.zombie_displacements.len(), 10);
+        for start in [0, 5] {
+            assert!(crowd.zombie_forces[start..start + 5]
+                .iter().all(|value| *value == crowd.zombie_forces[start]));
+            assert!(crowd.zombie_displacements[start..start + 5]
+                .iter().all(|value| *value == crowd.zombie_displacements[start]));
+            assert!(crowd.zombie_health[start..start + 5]
+                .iter().all(|value| *value == crowd.zombie_health[start]));
+        }
+        assert_ne!(crowd.zombie_forces[0], crowd.zombie_forces[5]);
+        assert_ne!(crowd.zombie_displacements[0], crowd.zombie_displacements[5]);
+        assert_ne!(crowd.zombie_health[0], crowd.zombie_health[5]);
+        assert!(crowd.zombie_forces.iter().all(|v| ZOMBIE_FORCE_LEVELS.contains(v)));
+        assert!(crowd.zombie_displacements.iter().all(|v| ZOMBIE_DISPLACEMENT_LEVELS.contains(v)));
+        assert!(crowd.zombie_health.iter().all(|v| ZOMBIE_HEALTH_LEVELS.contains(v)));
     }
 
     #[test]
