@@ -38,9 +38,8 @@ const ZOMBIE_FORCE_LEVELS: [u16; 5] = [10, 20, 30, 40, 50];
 const ZOMBIE_DISPLACEMENT_LEVELS: [u16; 5] = [10, 15, 20, 25, 30];
 const ZOMBIE_HEALTH_LEVELS: [u16; 5] = [20, 30, 40, 50, 60];
 
-/// All five zombies in a spawn group share the same three rolled attributes.
-/// The staggered permutations make consecutive groups change all three stats
-/// while keeping the result deterministic and reproducible in tests.
+/// All five zombies in a spawn group share the same three attributes.
+/// Staggered cycles change all three stats between consecutive groups.
 fn zombie_group_stats(group: usize) -> (u16, u16, u16) {
     (
         ZOMBIE_FORCE_LEVELS[group % 5],
@@ -5466,19 +5465,18 @@ mod tests {
     fn turret_damage_reduces_zombie_health_before_killing_it() {
         let mut crowd = ZombieCrowd::default();
         crowd.spawn_debug_zombies(Vec2::ZERO, 1).unwrap();
-        crowd.set_zombie_max_health(50);
         let target = crowd.positions[0];
         crowd.rebuild_spatial_hash();
-        for remaining in [30, 10] {
+        for remaining in [15, 10, 5] {
             assert_eq!(
-                crowd.damage_zombie_intersecting_segment(target, target, 2.0, 20),
+                crowd.damage_zombie_intersecting_segment(target, target, 2.0, 5),
                 Some(target)
             );
             assert_eq!(crowd.zombie_health[0], remaining);
             assert_eq!(crowd.len(), 1);
         }
         assert_eq!(
-            crowd.damage_zombie_intersecting_segment(target, target, 2.0, 20),
+            crowd.damage_zombie_intersecting_segment(target, target, 2.0, 5),
             Some(target)
         );
         assert_eq!(crowd.len(), 0);
