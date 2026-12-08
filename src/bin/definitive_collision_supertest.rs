@@ -181,9 +181,11 @@ impl Summary {
 struct RepetitionReport {
     repetition: usize,
     warmup_seconds_requested: u64,
+    warmup_setup_ms: f64,
     warmup_wall_ms: f64,
     warmup_frames: usize,
     measurement_seconds_requested: u64,
+    measurement_setup_ms: f64,
     measurement_wall_ms: f64,
     measured_frames: usize,
     measured_simulation_seconds: f64,
@@ -262,8 +264,10 @@ fn run_repetition(
 ) -> Result<RepetitionReport, Box<dyn Error>> {
     // Warm the machine and code paths on a disposable copy. The measured crowd
     // is rebuilt afterward so warm-up cannot erase the initial-overlap scenario.
-    let warmup_started = Instant::now();
+    let warmup_setup_started = Instant::now();
     let mut warmup_crowd = make_crowd(options.zombies, scenario, case.config)?;
+    let warmup_setup_ms = warmup_setup_started.elapsed().as_secs_f64() * 1_000.0;
+    let warmup_started = Instant::now();
     let mut warmup_frames = 0usize;
     while warmup_started.elapsed().as_secs() < options.warmup_seconds {
         scenario.apply_step(&mut warmup_crowd);
@@ -272,7 +276,9 @@ fn run_repetition(
     let warmup_wall_ms = warmup_started.elapsed().as_secs_f64() * 1_000.0;
     drop(warmup_crowd);
 
+    let measurement_setup_started = Instant::now();
     let mut crowd = make_crowd(options.zombies, scenario, case.config)?;
+    let measurement_setup_ms = measurement_setup_started.elapsed().as_secs_f64() * 1_000.0;
     let mut update_samples = Vec::new();
     let mut hash_samples = Vec::new();
     let mut collision_samples = Vec::new();
@@ -292,9 +298,11 @@ fn run_repetition(
     Ok(RepetitionReport {
         repetition,
         warmup_seconds_requested: options.warmup_seconds,
+        warmup_setup_ms,
         warmup_wall_ms,
         warmup_frames,
         measurement_seconds_requested: options.measure_seconds,
+        measurement_setup_ms,
         measurement_wall_ms,
         measured_frames,
         measured_simulation_seconds: measured_frames as f64 * FIXED_STEP_SECONDS as f64,
