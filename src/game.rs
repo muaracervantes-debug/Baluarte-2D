@@ -73,6 +73,16 @@ impl Player {
         self.size
     }
 
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    pub fn set_speed(&mut self, speed: f32) {
+        if speed.is_finite() {
+            self.speed = speed.clamp(1.0, 2_000.0);
+        }
+    }
+
     pub fn update(&mut self, direction: Vec2, delta_seconds: f32) {
         let direction = direction.normalize_or_zero();
         self.position += direction * self.speed * delta_seconds.max(0.0);
