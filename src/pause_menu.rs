@@ -106,9 +106,6 @@ pub enum PauseMenuAction {
     None,
     Resume,
     Spawn(usize),
-    SetZombieForce(u16),
-    SetZombieDisplacement(u16),
-    SetZombieLife(u16),
     RemoveAllStructures,
     ToggleFreeBuild,
     PlayerSpeedUp,
@@ -182,7 +179,6 @@ pub struct PauseMenuLayout {
     pub content: UiRect,
     pub input_field: UiRect,
     pub spawn_button: UiRect,
-    pub zombie_stat_fields: [UiRect; 3],
     pub resume_button: UiRect,
     pub heading_y: f32,
     pub count_y: f32,
@@ -239,12 +235,6 @@ impl PauseMenuLayout {
                 width: 560.0 * scale,
                 height: 52.0 * scale,
             },
-            zombie_stat_fields: std::array::from_fn(|index| UiRect {
-                left: left + (235.0 + index as f32 * 215.0) * scale,
-                top: top + 382.0 * scale,
-                width: 185.0 * scale,
-                height: 44.0 * scale,
-            }),
             resume_button: UiRect {
                 left: left + 270.0 * scale,
                 top: top + 480.0 * scale,
@@ -264,8 +254,6 @@ impl PauseMenuLayout {
 pub struct PauseMenu {
     paused: bool,
     quantity_input: String,
-    zombie_stat_inputs: [String; 3],
-    numeric_field_focused: Option<usize>,
     input_focused: bool,
     input_overflowed: bool,
     cursor_position: Vec2,
@@ -287,17 +275,6 @@ impl PauseMenu {
 
     pub fn input_focused(&self) -> bool {
         self.input_focused
-    }
-
-    pub fn zombie_stat_input(&self, index: usize) -> &str {
-        self.zombie_stat_inputs
-            .get(index)
-            .map(String::as_str)
-            .unwrap_or("")
-    }
-
-    pub fn numeric_field_focused(&self, index: usize) -> bool {
-        self.numeric_field_focused == Some(index)
     }
 
     pub fn cursor_position(&self) -> Vec2 {
@@ -331,8 +308,6 @@ impl PauseMenu {
     pub fn toggle(&mut self) {
         self.paused = !self.paused;
         self.quantity_input.clear();
-        self.zombie_stat_inputs = std::array::from_fn(|_| String::new());
-        self.numeric_field_focused = None;
         self.input_focused = self.paused;
         self.input_overflowed = false;
         self.message.clear();
@@ -344,17 +319,9 @@ impl PauseMenu {
         }
 
         match key {
-            KeyCode::Enter | KeyCode::NumpadEnter => {
-                return if self.numeric_field_focused.is_some() {
-                    self.request_zombie_stat_update()
-                } else {
-                    self.request_spawn()
-                };
-            }
+            KeyCode::Enter | KeyCode::NumpadEnter => return self.request_spawn(),
             KeyCode::Backspace => {
-                if let Some(index) = self.numeric_field_focused {
-                    self.zombie_stat_inputs[index].pop();
-                } else if self.input_focused {
+                if self.input_focused {
                     if self.input_overflowed {
                         self.input_overflowed = false;
                     } else {
@@ -365,9 +332,7 @@ impl PauseMenu {
                 return PauseMenuAction::None;
             }
             KeyCode::Delete => {
-                if let Some(index) = self.numeric_field_focused {
-                    self.zombie_stat_inputs[index].clear();
-                } else if self.input_focused {
+                if self.input_focused {
                     self.quantity_input.clear();
                     self.input_overflowed = false;
                 }
@@ -487,12 +452,7 @@ impl PauseMenu {
         }
 
         if let Some(digit) = key_to_digit(key) {
-            if let Some(index) = self.numeric_field_focused {
-                if self.zombie_stat_inputs[index].len() < 5 {
-                    self.zombie_stat_inputs[index].push(digit);
-                    self.message.clear();
-                }
-            } else if self.input_focused {
+            if self.input_focused {
                 if self.quantity_input.len() >= MAX_INPUT_DIGITS {
                     self.input_overflowed = true;
                     self.message = "VALOR EXCEDE O TAMANHO PERMITIDO".to_owned();
@@ -516,7 +476,6 @@ impl PauseMenu {
             if rect.contains(self.cursor_position) {
                 self.selected_tab = PauseTab::ALL[index];
                 self.input_focused = false;
-                self.numeric_field_focused = None;
                 return PauseMenuAction::None;
             }
         }
@@ -551,19 +510,7 @@ impl PauseMenu {
             }
         }
 
-        if self.selected_tab == PauseTab::Zombies {
-            for (index, field) in layout.zombie_stat_fields.iter().enumerate() {
-                if field.contains(self.cursor_position) {
-                    self.input_focused = false;
-                    self.zombie_stat_inputs[index].clear();
-                    self.numeric_field_focused = Some(index);
-                    return PauseMenuAction::None;
-                }
-            }
-        }
-
         if layout.spawn_button.contains(self.cursor_position) {
-            self.numeric_field_focused = None;
             self.input_focused = true;
             return self.request_spawn();
         }
@@ -576,7 +523,6 @@ impl PauseMenu {
         }
 
         self.input_focused = layout.input_field.contains(self.cursor_position);
-        self.numeric_field_focused = None;
         PauseMenuAction::None
     }
 
@@ -597,27 +543,6 @@ impl PauseMenu {
         let solver = MOVEMENT_SOLVERS[index];
         self.selected_movement = Some(solver);
         PauseMenuAction::SetMovement(solver)
-    }
-
-    fn request_zombie_stat_update(&mut self) -> PauseMenuAction {
-        let Some(index) = self.numeric_field_focused else {
-            return PauseMenuAction::None;
-        };
-        let value = match self.zombie_stat_inputs[index].parse::<u16>() {
-            Ok(value) if value > 0 => value,
-            _ => {
-                self.message = "INFORME UM NUMERO INTEIRO MAIOR QUE ZERO".to_owned();
-                return PauseMenuAction::None;
-            }
-        };
-        self.numeric_field_focused = None;
-        self.message.clear();
-        match index {
-            0 => PauseMenuAction::SetZombieForce(value),
-            1 => PauseMenuAction::SetZombieDisplacement(value),
-            2 => PauseMenuAction::SetZombieLife(value),
-            _ => PauseMenuAction::None,
-        }
     }
 
     fn request_spawn(&mut self) -> PauseMenuAction {
@@ -661,42 +586,6 @@ fn key_to_digit(key: KeyCode) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn zombie_stat_fields_accept_numeric_values_and_emit_the_matching_actions() {
-        let viewport = Vec2::new(1280.0, 720.0);
-        let mut menu = PauseMenu::default();
-        menu.toggle();
-        let layout = menu.layout(viewport);
-        let cases = [
-            (
-                0,
-                [KeyCode::Digit1, KeyCode::Digit5],
-                PauseMenuAction::SetZombieForce(15),
-            ),
-            (
-                1,
-                [KeyCode::Digit1, KeyCode::Digit0],
-                PauseMenuAction::SetZombieDisplacement(10),
-            ),
-            (
-                2,
-                [KeyCode::Digit8, KeyCode::Digit0],
-                PauseMenuAction::SetZombieLife(80),
-            ),
-        ];
-        for (index, keys, expected) in cases {
-            menu.set_cursor_position(Vec2::new(
-                layout.zombie_stat_fields[index].center_x(),
-                layout.zombie_stat_fields[index].top + 10.0,
-            ));
-            assert_eq!(menu.handle_mouse_click(viewport), PauseMenuAction::None);
-            for key in keys {
-                menu.handle_key(key, true);
-            }
-            assert_eq!(menu.handle_key(KeyCode::Enter, true), expected);
-        }
-    }
 
     #[test]
     fn menu_starts_closed_and_escape_toggle_state_is_consistent() {
