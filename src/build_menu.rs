@@ -247,6 +247,7 @@ pub struct BuildMenu {
     structures: HashMap<GridCell, PlacedStructure>,
     occupied_cells: HashMap<GridCell, GridCell>,
     projectiles: Vec<TurretProjectile>,
+    free_build: bool,
 }
 
 impl BuildMenu {
@@ -274,6 +275,22 @@ impl BuildMenu {
 
     pub fn projectiles(&self) -> &[TurretProjectile] {
         &self.projectiles
+    }
+
+    pub fn free_build(&self) -> bool {
+        self.free_build
+    }
+
+    pub fn set_free_build(&mut self, enabled: bool) {
+        self.free_build = enabled;
+    }
+
+    pub fn remove_all_structures(&mut self) -> Vec<(BuildingKind, GridCell)> {
+        let removed = self.structures.iter().map(|(&cell, structure)| (structure.kind, cell)).collect();
+        self.structures.clear();
+        self.occupied_cells.clear();
+        self.projectiles.clear();
+        removed
     }
 
     pub fn set_cursor_position(&mut self, position: Vec2) {
