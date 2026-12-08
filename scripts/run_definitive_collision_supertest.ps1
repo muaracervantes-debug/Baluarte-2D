@@ -12,7 +12,7 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 cargo build --release --bin definitive_collision_supertest
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$args = @(
+$benchArgs = @(
     "--zombies", "$Zombies",
     "--warmup-seconds", "$WarmupSeconds",
     "--measure-seconds", "$MeasureSeconds",
@@ -20,6 +20,6 @@ $args = @(
     "--scenario", "$Scenario",
     "--output", "$Output"
 )
-if ($Threads -gt 0) { $args += @("--threads", "$Threads") }
-& "target/release/definitive_collision_supertest.exe" @args
+if ($Threads -gt 0) { $benchArgs += @("--threads", "$Threads") }
+& "target/release/definitive_collision_supertest.exe" @benchArgs
 exit $LASTEXITCODE
