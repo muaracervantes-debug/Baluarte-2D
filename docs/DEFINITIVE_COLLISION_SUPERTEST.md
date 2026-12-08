@@ -283,3 +283,14 @@ Portanto, esta é uma primeira bateria reproduzível de colisão isolada, não u
 
 
 **Atualização de escopo:** os cenários de parede, gargalo e campo aberto agora usam uma força externa constante aplicada diretamente ao deslocamento, sem ativar steering ou navegação. O gargalo tem abertura de três células de navegação. Isso testa pressão mecânica simplificada, não o comportamento de fluxo emergente de um solver de navegação.
+
+
+## Timing semantics update (2026-12-08)
+
+The collision-only timing was corrected so iterative Spatial Hash rebuilds are not counted twice:
+- `spatial_hash_ms` includes the initial rebuild and any rebuilds between solver iterations.
+- `collision_ms` excludes those iterative rebuild durations.
+- `collision_ms` still combines neighbor candidate lookup, distance/overlap tests, correction calculation, and position application. It is **not** a pure narrow-phase or pure solver timer.
+- Therefore the two reported phase times no longer intentionally overlap, but they still do not provide separate narrow-phase and resolution measurements. Those require further instrumentation inside the collision kernel and a separate correction/application phase boundary.
+
+The initial Spatial Hash build happens before the collision timer starts and is measured only in `spatial_hash_ms`. The total update timer includes both phases and other benchmark-step overhead.
