@@ -1144,6 +1144,10 @@ pub struct ZombieCrowd {
     sleeping_until_tick: Vec<u64>,
     collision_due: Vec<u8>,
     alive: Vec<u8>,
+    zombie_health: Vec<u16>,
+    zombie_force: u16,
+    zombie_displacement: u16,
+    zombie_max_health: u16,
     alive_count: usize,
     // Night groups retain an independent destination per zombie.
     custom_targets: Vec<Option<Vec2>>,
@@ -1186,6 +1190,25 @@ impl ZombieCrowd {
 
     pub fn is_empty(&self) -> bool {
         self.alive_count == 0
+    }
+
+    pub fn zombie_force(&self) -> u16 { self.zombie_force.max(1) }
+
+    /// Displacement is expressed in tenths of a block per second: 10 = 1 block/s.
+    pub fn zombie_displacement(&self) -> u16 { self.zombie_displacement.max(26) }
+
+    pub fn zombie_max_health(&self) -> u16 { self.zombie_max_health.max(20) }
+
+    pub fn set_zombie_force(&mut self, value: u16) { self.zombie_force = value.max(1); }
+
+    pub fn set_zombie_displacement(&mut self, value: u16) { self.zombie_displacement = value.max(1); }
+
+    pub fn set_zombie_max_health(&mut self, value: u16) {
+        self.zombie_max_health = value.max(1);
+        let health = self.zombie_max_health;
+        for (current, alive) in self.zombie_health.iter_mut().zip(&self.alive) {
+            if *alive != 0 { *current = health; }
+        }
     }
 
     /// Overrides the Rayon activation threshold. Use None for the production
@@ -1492,6 +1515,42 @@ impl ZombieCrowd {
         Some(self.mark_zombie_dead(index))
     }
 
+    /// Applies damage to the closest zombie intersected by a projectile.
+    /// Returns the impact position even when the zombie survives.
+    pub fn damage_zombie_intersecting_segment(
+        &mut self, start: Vec2, end: Vec2, hit_radius: f32, damage: u16,
+    ) -> Option<Vec2> {
+        let radius = hit_radius.max(0.0);
+        let padding = Vec2::splat(radius);
+        let min_cell = Self::spatial_cell(start.min(end) - padding);
+        let max_cell = Self::spatial_cell(start.max(end) + padding);
+        let segment = end - start;
+        let segment_length_squared = segment.length_squared();
+        let radius_squared = radius * radius;
+        let mut hit: Option<(usize, f32)> = None;
+        for cell_y in min_cell.y..=max_cell.y {
+            for cell_x in min_cell.x..=max_cell.x {
+                let Some(bucket) = self.spatial_buckets.get(&NavCell { x: cell_x, y: cell_y }) else { continue; };
+                for &index in bucket {
+                    if self.alive[index] == 0 { continue; }
+                    let position = self.positions[index];
+                    let t = if segment_length_squared > 0.0001 {
+                        ((position - start).dot(segment) / segment_length_squared).clamp(0.0, 1.0)
+                    } else { 0.0 };
+                    let closest = start + segment * t;
+                    let distance_squared = position.distance_squared(closest);
+                    if distance_squared <= radius_squared && hit.is_none_or(|(_, best)| distance_squared < best) {
+                        hit = Some((index, distance_squared));
+                    }
+                }
+            }
+        }
+        let (index, _) = hit?;
+        let position = self.positions[index];
+        self.zombie_health[index] = self.zombie_health[index].saturating_sub(damage.max(1));
+        if self.zombie_health[index] == 0 { Some(self.mark_zombie_dead(index)) } else { Some(position) }
+    }
+
     fn mark_zombie_dead(&mut self, index: usize) -> Vec2 {
         let killed_position = self.positions[index];
         self.alive[index] = 0;
@@ -1523,6 +1582,7 @@ impl ZombieCrowd {
                 self.sleeping_until_tick[write] = self.sleeping_until_tick[read];
                 self.collision_due[write] = self.collision_due[read];
                 self.custom_targets[write] = self.custom_targets[read];
+                self.zombie_health[write] = self.zombie_health[read];
             }
             self.alive[write] = 1;
             write += 1;
@@ -1537,6 +1597,7 @@ impl ZombieCrowd {
         self.sleeping_until_tick.truncate(write);
         self.collision_due.truncate(write);
         self.alive.truncate(write);
+        self.zombie_health.truncate(write);
         self.custom_targets.truncate(write);
         self.alive_count = write;
 
@@ -1872,6 +1933,7 @@ impl ZombieCrowd {
         self.positions.try_reserve(requested)?;
         self.previous_positions.try_reserve(requested)?;
         self.alive.try_reserve(requested)?;
+        self.zombie_health.try_reserve(requested)?;
         self.custom_targets.try_reserve(requested)?;
         self.velocities.try_reserve(requested)?;
         self.next_velocities.try_reserve(requested)?;
@@ -2009,6 +2071,7 @@ impl ZombieCrowd {
             self.positions.push(position);
             self.previous_positions.push(position);
             self.alive.push(1);
+            self.zombie_health.push(self.zombie_max_health());
             self.custom_targets.push(None);
             self.alive_count += 1;
             self.velocities.push(Vec2::ZERO);
@@ -2065,6 +2128,7 @@ impl ZombieCrowd {
         self.sleeping_until_tick.clear();
         self.collision_due.clear();
         self.alive.clear();
+        self.zombie_health.clear();
         self.custom_targets.clear();
         self.structure_targets.clear();
         self.spatial_entries.clear();
@@ -2183,6 +2247,8 @@ impl ZombieCrowd {
             self.portal_flow_fields.clear();
         }
 
+        let movement_speed_scale =
+            (self.zombie_displacement() as f32 * (NAV_CELL_WORLD_SIZE / 10.0)) / ZOMBIE_SPEED;
         let tick = self.simulation_tick;
         self.simulation_tick = self.simulation_tick.wrapping_add(1);
 
@@ -2596,7 +2662,7 @@ impl ZombieCrowd {
                                 }
                             }
                             *due = 1;
-                            *next_velocity = computed_velocity;
+                            *next_velocity = computed_velocity * movement_speed_scale;
                         }
                     },
                 );
@@ -2778,7 +2844,7 @@ impl ZombieCrowd {
                     }
                 }
                 self.collision_due[index] = 1;
-                self.next_velocities[index] = computed_velocity;
+                self.next_velocities[index] = computed_velocity * movement_speed_scale;
             }
         }
 
