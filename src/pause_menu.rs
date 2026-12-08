@@ -352,6 +352,7 @@ mod tests {
         let mut menu = PauseMenu::default();
         menu.toggle();
 
+        menu.handle_key(KeyCode::Digit0, true);
         assert_eq!(
             menu.handle_key(KeyCode::Enter, true),
             PauseMenuAction::Spawn(0)
