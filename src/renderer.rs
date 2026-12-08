@@ -2440,16 +2440,18 @@ fn append_pause_menu(
             if hitbox {
                 for (i, mode) in HitboxMode::ALL.iter().enumerate() {
                     let marker = if *mode == menu.selected_hitbox() { ">" } else { " " };
-                    append_centered_text(vertices, viewport, center, layout.input_label_y + (42.0 + i as f32 * 48.0) * scale, &format!("{} {} - {}", marker, i + 1, mode.label()), 1.35 * scale, PAUSE_TEXT_COLOR);
+                    append_centered_text(vertices, viewport, center, layout.input_label_y + (48.0 + i as f32 * 48.0) * scale, &format!("{} {} - {}", marker, i + 1, mode.label()), 1.3 * scale, PAUSE_TEXT_COLOR);
                 }
             } else {
                 for (i, solver) in MOVEMENT_SOLVERS.iter().enumerate() {
                     let marker = if *solver == menu.selected_movement() { ">" } else { " " };
                     let key = if i == 9 { "0".to_owned() } else { (i + 1).to_string() };
-                    append_centered_text(vertices, viewport, center, layout.input_label_y + (28.0 + i as f32 * 37.0) * scale, &format!("{} {} - {}", marker, key, movement_solver_label(*solver)), 1.1 * scale, PAUSE_TEXT_COLOR);
+                    let x = center + if i < 5 { -155.0 * scale } else { 155.0 * scale };
+                    let y = layout.input_label_y + (55.0 + (i % 5) as f32 * 58.0) * scale;
+                    append_centered_text(vertices, viewport, x, y, &format!("{} {} - {}", marker, key, movement_solver_label(*solver)), 1.05 * scale, PAUSE_TEXT_COLOR);
                 }
             }
-            append_centered_text(vertices, viewport, center, layout.message_y, menu.message(), 1.2 * scale, PAUSE_MUTED_TEXT_COLOR);
+            append_centered_text(vertices, viewport, center, layout.message_y + 55.0 * scale, menu.message(), 1.1 * scale, PAUSE_MUTED_TEXT_COLOR);
         }
     }
 
